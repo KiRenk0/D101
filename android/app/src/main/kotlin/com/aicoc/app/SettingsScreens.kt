@@ -109,7 +109,7 @@ class SettingsScreen(app: AppModel) : Screen(app) {
                     Buttons {
                         Btn("导出全部", icon = Icons.Export, busy = "正在打包…") {
                             val data = io { Backup.export(store) }
-                            if (app.saveFile("AI跑团桌备份-${DateFormat.format("yyyy-MM-dd", System.currentTimeMillis())}.zip", data)) app.say("备份已导出")
+                            if (app.saveFile("D101备份-${DateFormat.format("yyyy-MM-dd", System.currentTimeMillis())}.zip", data)) app.say("备份已导出")
                         }
                         Btn("导入备份", icon = Icons.Import, busy = "正在导入…") {
                             val file = app.pickFiles().firstOrNull() ?: return@Btn

@@ -24,7 +24,7 @@ public static class Program
         using var single = new Mutex(true, $"AiCoc-{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(DataDir.ToLowerInvariant())))[..16]}", out var first);
         if (!first)
         {
-            MessageBox.Show("AI跑团桌已经在运行。", "AI跑团桌");
+            MessageBox.Show("D101 已经在运行。", "D101");
             return 0;
         }
         var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
@@ -45,7 +45,7 @@ public static class Program
         catch (Exception e)
         {
             LogError(e);
-            MessageBox.Show($"无法打开本地数据：{e.Message}\n\n位置：{DataDir}", "AI跑团桌", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show($"无法打开本地数据：{e.Message}\n\n位置：{DataDir}", "D101", MessageBoxButton.OK, MessageBoxImage.Error);
             return 1;
         }
         using (store)

@@ -3,11 +3,11 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
-    <AssemblyName>AiCoc</AssemblyName>
+    <AssemblyName>D101</AssemblyName>
     <RootNamespace>AiCoc.App</RootNamespace>
-    <Product>AI跑团桌</Product>
-    <AssemblyTitle>AI跑团桌</AssemblyTitle>
-    <Version>0.3.0</Version>
+    <Product>D101</Product>
+    <AssemblyTitle>D101</AssemblyTitle>
+    <Version>0.3.1</Version>
     <ApplicationIcon>icon.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>

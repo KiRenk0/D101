@@ -1,6 +1,15 @@
-# AI跑团桌 使用说明
+# D101
 
-用自己的大模型接口跑团。支持《克苏鲁的呼唤》第七版（COC7）、《龙与地下城》第五版（D&D 5e）、《赛博朋克 RED》，以及可以自己定义的“通用规则”。Windows 和 Android 各有一个原生软件，存档可以互相导入。
+用自己的大模型接口跑团的桌面与手机软件。你可以当玩家，让 AI 主持；也可以当 KP，让 AI 扮演队友或给你当助理。Windows 和 Android 各有一个原生软件，存档可以互相导入。
+
+- **四套规则**：《克苏鲁的呼唤》第七版（COC7）、《龙与地下城》第五版（D&D 5e）、《赛博朋克 RED》，以及能导入自己规则书的“通用规则”。
+- **骰子不作假**：掷骰、数值和规则判定都由程序执行，AI 只能提出请求。
+- **三种玩法**：一个人加 AI、几个人共用一台设备、局域网联机。
+- **自带材料**：角色卡、模组、故事书和规则书都能上传，角色卡也可以交给 AI 制作。
+- **自选模型**：支持 OpenAI 兼容接口、Anthropic 和 Gemini，也能用 Ollama、LM Studio 里的本机模型；可以设置思考开关与强度。
+- **自选外观**：三套主题，界面字体和内容字体分别选择。
+
+> D101 原名“AI跑团桌”，从 0.3.1 起更名。旧版可以直接升级，角色卡和存档都会保留。
 
 ## 安装
 
@@ -8,14 +17,15 @@
 
 | 文件 | 说明 |
 |---|---|
-| `AIcoc-…-win-setup.exe` | Windows 安装版。双击安装，可以选择安装位置 |
-| `AIcoc-…-win-portable.zip` | Windows 便携版。解压整个文件夹，运行里面的 `AiCoc.exe` |
-| `AIcoc-…-android.apk` | 传到手机上安装，需要 Android 8.0 或更高版本 |
+| `D101-…-win-setup.exe` | Windows 安装版。双击安装，可以选择安装位置 |
+| `D101-…-win-portable.zip` | Windows 便携版。解压整个文件夹，运行里面的 `D101.exe` |
+| `D101-…-android.apk` | 传到手机上安装，需要 Android 8.0 或更高版本 |
 
 - Windows 需要 64 位的 Windows 10 或 11，不用另装 .NET。
 - 软件没有购买代码签名证书，Windows 首次运行可能提示“已保护你的电脑”。点“更多信息”，再点“仍要运行”。
 - Windows 端的角色卡和存档都在程序所在位置的 `data` 文件夹里。不想占用 C 盘，就把软件装到或解压到其他盘。
 - 升级时直接安装新版即可，数据会保留。便携版请把旧的 `data` 文件夹移到新版里。
+- 从“AI跑团桌”升级时也一样：安装版会替换旧程序和旧快捷方式，手机版会直接覆盖。
 
 ## 第一次使用
 
@@ -89,7 +99,7 @@
 
 | 字段 | 含义 |
 |---|---|
-| `format` | 必填，固定为 `aicoc-rules` |
+| `format` | 必填，固定为 `aicoc-rules`（沿用更名前的写法，以便旧文件通用） |
 | `title` | 书名，不写就用文件名 |
 | `text`、`sheet` | 规则正文和规则要点，至少要有一项 |
 | `system` | 适用规则：`custom`、`coc7`、`dnd5e` 或 `cpred`，可以不写 |
@@ -168,6 +178,7 @@ D&D 部分：This work includes material taken from the System Reference Documen
 ## 给开发者
 
 - `windows/`：C# / WPF（Fluent）。`android/`：Kotlin / Compose（Material 3）。
+- 代码里的 `AiCoc`、`com.aicoc`、`aicoc://` 等是更名前的内部名称。它们关系到覆盖升级、联机链接和旧文件，所以没有改。
 - `shared/data`：两端共用的规则数据、提示词和示例。`shared/spec`：两端都要通过的规则用例，改规则时先改这里。
 - 脚本在 Windows 的 Git Bash 里运行。工具、缓存和临时文件都放在 `.tools/`，不进版本库。
 - Windows 端需要 .NET 10 SDK：`dotnet build windows/AiCoc.App`，测试用 `dotnet test windows/AiCoc.Tests`。

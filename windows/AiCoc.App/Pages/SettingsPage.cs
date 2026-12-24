@@ -261,7 +261,7 @@ public sealed class SettingsPage : PageView
             Ui.Btn("导出全部", async () =>
             {
                 var data = await Task.Run(() => Backup.Export(S.Store));
-                if (Ui.SaveFile($"AI跑团桌备份-{DateTime.Now:yyyy-MM-dd}.zip", data)) Shell.Toast("备份已导出");
+                if (Ui.SaveFile($"D101备份-{DateTime.Now:yyyy-MM-dd}.zip", data)) Shell.Toast("备份已导出");
             }, icon: Icon.ArrowExport24, busy: "正在打包…"),
             Ui.Btn("导入备份", async () =>
             {

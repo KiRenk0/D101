@@ -45,11 +45,11 @@ public sealed class Shell : FluentWindow
     public Shell()
     {
         Current = this;
-        Title = "AI跑团桌";
+        Title = "D101";
         (Width, Height, MinWidth, MinHeight) = (1280, 840, 940, 620);
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         ExtendsContentIntoTitleBar = true;
-        Icon = System.Windows.Media.Imaging.BitmapFrame.Create(new Uri("pack://application:,,,/AiCoc;component/icon.ico"));
+        Icon = System.Windows.Media.Imaging.BitmapFrame.Create(new Uri("pack://application:,,,/D101;component/icon.ico"));
         this.Res(FontFamilyProperty, "Body").Res(ForegroundProperty, "Ink");
         FontSize = 14;
 
@@ -79,7 +79,7 @@ public sealed class Shell : FluentWindow
 
         _root.RowDefinitions.Add(new() { Height = GridLength.Auto });
         _root.RowDefinitions.Add(new());
-        _root.Children.Add(new TitleBar { Title = "AI跑团桌", Icon = new ImageIcon { Source = Icon, Width = 18, Height = 18 } });
+        _root.Children.Add(new TitleBar { Title = "D101", Icon = new ImageIcon { Source = Icon, Width = 18, Height = 18 } });
         Grid.SetRow(columns, 1);
         _root.Children.Add(columns);
         foreach (var layer in new FrameworkElement[] { _dialogs, _confirms, _snackbars })
