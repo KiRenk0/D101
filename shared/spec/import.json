@@ -1,0 +1,1668 @@
+[
+ {
+  "fn": "parseTextCard",
+  "in": ".st 林默--力量50str50敏捷55体质60体型65外貌45智力70灵感70意志60教育75知识75幸运40san60hp12侦查60图书馆70格斗（斗殴）45射击:手枪50自创技能30",
+  "out": {
+   "draft": {
+    "source": "text",
+    "attrs": {
+     "STR": 50,
+     "DEX": 55,
+     "CON": 60,
+     "SIZ": 65,
+     "APP": 45,
+     "INT": 70,
+     "POW": 60,
+     "EDU": 75
+    },
+    "skills": {
+     "侦查": 60,
+     "图书馆使用": 70,
+     "格斗:斗殴": 45,
+     "射击:手枪": 50,
+     "自创技能": 30
+    },
+    "weapons": [],
+    "items": [],
+    "backstory": "",
+    "warnings": [],
+    "name": "林默",
+    "luck": 40,
+    "san": 60,
+    "hp": 12
+   },
+   "review": [],
+   "character": {
+    "id": "<id>",
+    "name": "林默",
+    "playerName": "",
+    "occupation": "",
+    "age": 25,
+    "gender": "",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 65,
+     "DEX": 55,
+     "APP": 45,
+     "INT": 70,
+     "POW": 60,
+     "EDU": 75
+    },
+    "luck": 40,
+    "hp": 12,
+    "mp": 12,
+    "san": 60,
+    "skills": {
+     "侦查": 60,
+     "图书馆使用": 70,
+     "格斗:斗殴": 45,
+     "射击:手枪": 50,
+     "自创技能": 30
+    },
+    "weapons": [],
+    "items": [],
+    "cash": "",
+    "backstory": "",
+    "source": "text"
+   }
+  }
+ },
+ {
+  "fn": "parseTextCard",
+  "in": "姓名：周岚  性别：女  年龄：28\n职业：记者\nSTR 50 CON：60 体型=65\n敏捷 DEX 55\nAPP45 INT70 POW60 EDU75 幸运：55\nHP：11/12\n侦查 60/30/12\n手枪 1D10 射程15\n【背景故事】\n1919年来到上海。\n思想与信念：真相高于一切",
+  "out": {
+   "draft": {
+    "source": "text",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 65,
+     "DEX": 55,
+     "APP": 45,
+     "INT": 70,
+     "POW": 60,
+     "EDU": 75
+    },
+    "skills": {
+     "侦查": 60
+    },
+    "weapons": [],
+    "items": [],
+    "backstory": "【背景故事】\n1919年来到上海。\n【思想与信念】真相高于一切",
+    "warnings": [
+     "有些名称不认识，已忽略：射程"
+    ],
+    "name": "周岚",
+    "gender": "女",
+    "occupation": "记者",
+    "age": 28,
+    "luck": 55,
+    "hp": 11,
+    "hpMax": 12
+   },
+   "review": [
+    "有些名称不认识，已忽略：射程"
+   ],
+   "character": {
+    "id": "<id>",
+    "name": "周岚",
+    "playerName": "",
+    "occupation": "记者",
+    "age": 28,
+    "gender": "女",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 65,
+     "DEX": 55,
+     "APP": 45,
+     "INT": 70,
+     "POW": 60,
+     "EDU": 75
+    },
+    "luck": 55,
+    "hp": 11,
+    "mp": 12,
+    "san": 60,
+    "hpMax": 12,
+    "skills": {
+     "侦查": 60
+    },
+    "weapons": [],
+    "items": [],
+    "cash": "",
+    "backstory": "【背景故事】\n1919年来到上海。\n【思想与信念】真相高于一切",
+    "source": "text"
+   }
+  }
+ },
+ {
+  "fn": "parseTextCard",
+  "in": ".st 力量12侦查25聆听40",
+  "out": {
+   "draft": {
+    "source": "text",
+    "attrs": {
+     "STR": 12
+    },
+    "skills": {
+     "侦查": 25,
+     "聆听": 40
+    },
+    "weapons": [],
+    "items": [],
+    "backstory": "",
+    "warnings": []
+   },
+   "review": [
+    "未识别到属性：体质、体型、敏捷、外貌、智力、意志、教育（暂按 50 处理）",
+    "未识别到幸运（暂按 50 处理）",
+    "未识别到姓名",
+    "力量为 12，可能是第六版数值（第七版需 ×5）"
+   ],
+   "character": {
+    "id": "<id>",
+    "name": "未命名调查员",
+    "playerName": "",
+    "occupation": "",
+    "age": 25,
+    "gender": "",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 12,
+     "CON": 50,
+     "SIZ": 50,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 50,
+     "POW": 50,
+     "EDU": 50
+    },
+    "luck": 50,
+    "hp": 10,
+    "mp": 10,
+    "san": 50,
+    "skills": {
+     "聆听": 40
+    },
+    "weapons": [],
+    "items": [],
+    "cash": "",
+    "backstory": "",
+    "source": "text"
+   }
+  }
+ },
+ {
+  "fn": "parseTextCard",
+  "in": "。st 力量：60；敏捷：70\r\n聆听 55",
+  "out": {
+   "draft": {
+    "source": "text",
+    "attrs": {
+     "STR": 60,
+     "DEX": 70
+    },
+    "skills": {
+     "聆听": 55
+    },
+    "weapons": [],
+    "items": [],
+    "backstory": "",
+    "warnings": []
+   },
+   "review": [
+    "未识别到属性：体质、体型、外貌、智力、意志、教育（暂按 50 处理）",
+    "未识别到幸运（暂按 50 处理）",
+    "未识别到姓名"
+   ],
+   "character": {
+    "id": "<id>",
+    "name": "未命名调查员",
+    "playerName": "",
+    "occupation": "",
+    "age": 25,
+    "gender": "",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 60,
+     "CON": 50,
+     "SIZ": 50,
+     "DEX": 70,
+     "APP": 50,
+     "INT": 50,
+     "POW": 50,
+     "EDU": 50
+    },
+    "luck": 50,
+    "hp": 10,
+    "mp": 10,
+    "san": 50,
+    "skills": {
+     "聆听": 55
+    },
+    "weapons": [],
+    "items": [],
+    "cash": "",
+    "backstory": "",
+    "source": "text"
+   }
+  }
+ },
+ {
+  "fn": "parseTextCard",
+  "in": "没有数据的一段话。",
+  "out": {
+   "draft": {
+    "source": "text",
+    "attrs": {},
+    "skills": {},
+    "weapons": [],
+    "items": [],
+    "backstory": "",
+    "warnings": []
+   },
+   "review": [
+    "未识别到属性：力量、体质、体型、敏捷、外貌、智力、意志、教育（暂按 50 处理）",
+    "未识别到幸运（暂按 50 处理）",
+    "未识别到姓名",
+    "未识别到技能"
+   ],
+   "character": {
+    "id": "<id>",
+    "name": "未命名调查员",
+    "playerName": "",
+    "occupation": "",
+    "age": 25,
+    "gender": "",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 50,
+     "SIZ": 50,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 50,
+     "POW": 50,
+     "EDU": 50
+    },
+    "luck": 50,
+    "hp": 10,
+    "mp": 10,
+    "san": 50,
+    "skills": {},
+    "weapons": [],
+    "items": [],
+    "cash": "",
+    "backstory": "",
+    "source": "text"
+   }
+  }
+ },
+ {
+  "fn": "parseSheets",
+  "in": [
+   {
+    "name": "说明",
+    "rows": [
+     [
+      "使用说明：力量越高越强"
+     ]
+    ]
+   },
+   {
+    "name": "人物卡",
+    "rows": [
+     [
+      "姓名",
+      null,
+      "林默",
+      {
+       "merged": true
+      },
+      {
+       "merged": true
+      },
+      null,
+      null,
+      "力量",
+      50,
+      null,
+      "敏捷",
+      55,
+      null,
+      "意志",
+      60
+     ],
+     [
+      "职业",
+      null,
+      "私家侦探",
+      {
+       "merged": true
+      },
+      {
+       "merged": true
+      },
+      null,
+      null,
+      "STR",
+      {
+       "merged": true
+      },
+      null,
+      "DEX",
+      {
+       "merged": true
+      },
+      null,
+      "POW",
+      {
+       "merged": true
+      }
+     ],
+     [
+      "年龄",
+      null,
+      32,
+      "性别",
+      "男",
+      null,
+      null,
+      "体质 CON",
+      60,
+      null,
+      "外貌\nAPP",
+      45,
+      null,
+      "教育",
+      75
+     ],
+     [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "体型",
+      65,
+      null,
+      "智力",
+      70,
+      null,
+      "幸运",
+      40
+     ],
+     [
+      "技能名称",
+      "专精",
+      "初始",
+      "成长",
+      "职业",
+      "兴趣",
+      "成功率",
+      null,
+      "技能名称",
+      "专精",
+      "初始",
+      "成长",
+      "职业",
+      "兴趣",
+      "成功率"
+     ],
+     [
+      "会计",
+      null,
+      5,
+      null,
+      null,
+      null,
+      5,
+      null,
+      "侦查 ☆",
+      null,
+      25,
+      null,
+      35,
+      null,
+      60
+     ],
+     [
+      "技艺①",
+      "摄影",
+      5,
+      null,
+      null,
+      25,
+      30,
+      null,
+      "射击",
+      "手枪",
+      20,
+      5,
+      30,
+      null,
+      null
+     ],
+     [
+      "格斗①",
+      "斗殴",
+      25,
+      null,
+      20,
+      null,
+      45,
+      null,
+      "科学①",
+      null,
+      1,
+      null,
+      null,
+      null,
+      1
+     ],
+     [
+      "武器名称",
+      null,
+      "技能",
+      null,
+      "伤害",
+      null,
+      "射程"
+     ],
+     [
+      ".38 左轮",
+      null,
+      "手枪",
+      null,
+      "1D10",
+      null,
+      "15码"
+     ],
+     [
+      "重要之人",
+      null,
+      "失踪的妹妹"
+     ]
+    ]
+   }
+  ],
+  "out": {
+   "source": "xlsx",
+   "attrs": {
+    "STR": 50,
+    "DEX": 55,
+    "POW": 60,
+    "CON": 60,
+    "APP": 45,
+    "EDU": 75,
+    "SIZ": 65,
+    "INT": 70
+   },
+   "skills": {
+    "会计": 5,
+    "技艺:摄影": 30,
+    "格斗:斗殴": 45,
+    "侦查": 60,
+    "射击:手枪": 55
+   },
+   "weapons": [
+    {
+     "name": ".38 左轮",
+     "damage": "1D10",
+     "skill": "射击:手枪",
+     "range": "15码",
+     "attacks": "1",
+     "ammo": "",
+     "malfunction": ""
+    }
+   ],
+   "items": [],
+   "backstory": "【重要之人】失踪的妹妹",
+   "warnings": [],
+   "name": "林默",
+   "occupation": "私家侦探",
+   "age": 32,
+   "gender": "男",
+   "luck": 40
+  }
+ },
+ {
+  "fn": "parseSheets",
+  "in": [
+   {
+    "name": "a",
+    "rows": [
+     [
+      "STR",
+      50,
+      25
+     ],
+     [
+      "CON",
+      60,
+      30
+     ],
+     [
+      "SIZ",
+      65,
+      32
+     ],
+     [
+      "DEX",
+      55,
+      27
+     ],
+     [
+      "APP",
+      45,
+      22
+     ],
+     [
+      "INT",
+      70,
+      35
+     ],
+     [
+      "POW",
+      60,
+      30
+     ],
+     [
+      "EDU",
+      70,
+      35
+     ],
+     [
+      "侦查",
+      60,
+      30,
+      12,
+      "聆听",
+      45,
+      22,
+      9
+     ]
+    ]
+   }
+  ],
+  "out": {
+   "source": "xlsx",
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "skills": {
+    "侦查": 60,
+    "聆听": 45
+   },
+   "weapons": [],
+   "items": [],
+   "backstory": "",
+   "warnings": [
+    "没有找到标准的技能表头，技能值是按位置推测的，请逐项核对"
+   ]
+  }
+ },
+ {
+  "fn": "parseSheets",
+  "in": [
+   {
+    "name": "a",
+    "rows": [
+     [
+      "日期",
+      3
+     ]
+    ]
+   }
+  ],
+  "out": {
+   "source": "xlsx",
+   "attrs": {},
+   "skills": {},
+   "weapons": [],
+   "items": [],
+   "backstory": "",
+   "warnings": [
+    "表格里没有找到 COC 角色卡的属性栏，请确认文件是否正确，或改用 AI 整理"
+   ]
+  }
+ },
+ {
+  "fn": "parseLorebook",
+  "in": {
+   "entries": {
+    "0": {
+     "key": [
+      "灯塔"
+     ],
+     "keysecondary": [
+      "夜晚"
+     ],
+     "selective": true,
+     "selectiveLogic": 0,
+     "comment": "灯塔",
+     "content": "灯塔夜里会亮红光",
+     "order": 10
+    },
+    "1": {
+     "key": [
+      "/老(渔夫|船长)/"
+     ],
+     "keysecondary": [],
+     "content": "他叫陈四",
+     "order": 50
+    },
+    "2": {
+     "key": [],
+     "constant": true,
+     "content": "故事发生在1925年",
+     "order": 1
+    },
+    "3": {
+     "key": [
+      "灯塔"
+     ],
+     "content": "停用",
+     "disable": true
+    },
+    "4": {
+     "key": "Fog,雾",
+     "keysecondary": [
+      "a",
+      "b"
+     ],
+     "selectiveLogic": 3,
+     "content": "全部",
+     "order": 5
+    },
+    "5": {
+     "key": [
+      "Bell"
+     ],
+     "case_sensitive": true,
+     "content": "大小写",
+     "order": 4
+    },
+    "6": {
+     "key": [
+      "雾"
+     ],
+     "keysecondary": [
+      "a",
+      "b"
+     ],
+     "selectiveLogic": 1,
+     "content": "并非全部",
+     "order": 3
+    },
+    "7": {
+     "key": [
+      "雾"
+     ],
+     "keysecondary": [
+      "a"
+     ],
+     "selectiveLogic": 2,
+     "content": "都没有",
+     "order": 2
+    }
+   }
+  },
+  "out": [
+   {
+    "id": "<id>",
+    "title": "灯塔",
+    "keys": [
+     "灯塔"
+    ],
+    "secondary": [
+     "夜晚"
+    ],
+    "logic": "any",
+    "content": "灯塔夜里会亮红光",
+    "constant": false,
+    "enabled": true,
+    "order": 10,
+    "caseSensitive": false
+   },
+   {
+    "id": "<id>",
+    "title": "/老(渔夫|船长)/",
+    "keys": [
+     "/老(渔夫|船长)/"
+    ],
+    "secondary": [],
+    "logic": "any",
+    "content": "他叫陈四",
+    "constant": false,
+    "enabled": true,
+    "order": 50,
+    "caseSensitive": false
+   },
+   {
+    "id": "<id>",
+    "title": "词条 3",
+    "keys": [],
+    "secondary": [],
+    "logic": "any",
+    "content": "故事发生在1925年",
+    "constant": true,
+    "enabled": true,
+    "order": 1,
+    "caseSensitive": false
+   },
+   {
+    "id": "<id>",
+    "title": "灯塔",
+    "keys": [
+     "灯塔"
+    ],
+    "secondary": [],
+    "logic": "any",
+    "content": "停用",
+    "constant": false,
+    "enabled": false,
+    "order": 100,
+    "caseSensitive": false
+   },
+   {
+    "id": "<id>",
+    "title": "Fog",
+    "keys": [
+     "Fog",
+     "雾"
+    ],
+    "secondary": [
+     "a",
+     "b"
+    ],
+    "logic": "all",
+    "content": "全部",
+    "constant": false,
+    "enabled": true,
+    "order": 5,
+    "caseSensitive": false
+   },
+   {
+    "id": "<id>",
+    "title": "Bell",
+    "keys": [
+     "Bell"
+    ],
+    "secondary": [],
+    "logic": "any",
+    "content": "大小写",
+    "constant": false,
+    "enabled": true,
+    "order": 4,
+    "caseSensitive": true
+   },
+   {
+    "id": "<id>",
+    "title": "雾",
+    "keys": [
+     "雾"
+    ],
+    "secondary": [
+     "a",
+     "b"
+    ],
+    "logic": "notAll",
+    "content": "并非全部",
+    "constant": false,
+    "enabled": true,
+    "order": 3,
+    "caseSensitive": false
+   },
+   {
+    "id": "<id>",
+    "title": "雾",
+    "keys": [
+     "雾"
+    ],
+    "secondary": [
+     "a"
+    ],
+    "logic": "notAny",
+    "content": "都没有",
+    "constant": false,
+    "enabled": true,
+    "order": 2,
+    "caseSensitive": false
+   }
+  ]
+ },
+ {
+  "fn": "triggerLore",
+  "in": {
+   "book": {
+    "entries": {
+     "0": {
+      "key": [
+       "灯塔"
+      ],
+      "keysecondary": [
+       "夜晚"
+      ],
+      "selective": true,
+      "selectiveLogic": 0,
+      "comment": "灯塔",
+      "content": "灯塔夜里会亮红光",
+      "order": 10
+     },
+     "1": {
+      "key": [
+       "/老(渔夫|船长)/"
+      ],
+      "keysecondary": [],
+      "content": "他叫陈四",
+      "order": 50
+     },
+     "2": {
+      "key": [],
+      "constant": true,
+      "content": "故事发生在1925年",
+      "order": 1
+     },
+     "3": {
+      "key": [
+       "灯塔"
+      ],
+      "content": "停用",
+      "disable": true
+     },
+     "4": {
+      "key": "Fog,雾",
+      "keysecondary": [
+       "a",
+       "b"
+      ],
+      "selectiveLogic": 3,
+      "content": "全部",
+      "order": 5
+     },
+     "5": {
+      "key": [
+       "Bell"
+      ],
+      "case_sensitive": true,
+      "content": "大小写",
+      "order": 4
+     },
+     "6": {
+      "key": [
+       "雾"
+      ],
+      "keysecondary": [
+       "a",
+       "b"
+      ],
+      "selectiveLogic": 1,
+      "content": "并非全部",
+      "order": 3
+     },
+     "7": {
+      "key": [
+       "雾"
+      ],
+      "keysecondary": [
+       "a"
+      ],
+      "selectiveLogic": 2,
+      "content": "都没有",
+      "order": 2
+     }
+    }
+   },
+   "text": "无关"
+  },
+  "out": [
+   "故事发生在1925年"
+  ]
+ },
+ {
+  "fn": "triggerLore",
+  "in": {
+   "book": {
+    "entries": {
+     "0": {
+      "key": [
+       "灯塔"
+      ],
+      "keysecondary": [
+       "夜晚"
+      ],
+      "selective": true,
+      "selectiveLogic": 0,
+      "comment": "灯塔",
+      "content": "灯塔夜里会亮红光",
+      "order": 10
+     },
+     "1": {
+      "key": [
+       "/老(渔夫|船长)/"
+      ],
+      "keysecondary": [],
+      "content": "他叫陈四",
+      "order": 50
+     },
+     "2": {
+      "key": [],
+      "constant": true,
+      "content": "故事发生在1925年",
+      "order": 1
+     },
+     "3": {
+      "key": [
+       "灯塔"
+      ],
+      "content": "停用",
+      "disable": true
+     },
+     "4": {
+      "key": "Fog,雾",
+      "keysecondary": [
+       "a",
+       "b"
+      ],
+      "selectiveLogic": 3,
+      "content": "全部",
+      "order": 5
+     },
+     "5": {
+      "key": [
+       "Bell"
+      ],
+      "case_sensitive": true,
+      "content": "大小写",
+      "order": 4
+     },
+     "6": {
+      "key": [
+       "雾"
+      ],
+      "keysecondary": [
+       "a",
+       "b"
+      ],
+      "selectiveLogic": 1,
+      "content": "并非全部",
+      "order": 3
+     },
+     "7": {
+      "key": [
+       "雾"
+      ],
+      "keysecondary": [
+       "a"
+      ],
+      "selectiveLogic": 2,
+      "content": "都没有",
+      "order": 2
+     }
+    }
+   },
+   "text": "我看向灯塔"
+  },
+  "out": [
+   "故事发生在1925年"
+  ]
+ },
+ {
+  "fn": "triggerLore",
+  "in": {
+   "book": {
+    "entries": {
+     "0": {
+      "key": [
+       "灯塔"
+      ],
+      "keysecondary": [
+       "夜晚"
+      ],
+      "selective": true,
+      "selectiveLogic": 0,
+      "comment": "灯塔",
+      "content": "灯塔夜里会亮红光",
+      "order": 10
+     },
+     "1": {
+      "key": [
+       "/老(渔夫|船长)/"
+      ],
+      "keysecondary": [],
+      "content": "他叫陈四",
+      "order": 50
+     },
+     "2": {
+      "key": [],
+      "constant": true,
+      "content": "故事发生在1925年",
+      "order": 1
+     },
+     "3": {
+      "key": [
+       "灯塔"
+      ],
+      "content": "停用",
+      "disable": true
+     },
+     "4": {
+      "key": "Fog,雾",
+      "keysecondary": [
+       "a",
+       "b"
+      ],
+      "selectiveLogic": 3,
+      "content": "全部",
+      "order": 5
+     },
+     "5": {
+      "key": [
+       "Bell"
+      ],
+      "case_sensitive": true,
+      "content": "大小写",
+      "order": 4
+     },
+     "6": {
+      "key": [
+       "雾"
+      ],
+      "keysecondary": [
+       "a",
+       "b"
+      ],
+      "selectiveLogic": 1,
+      "content": "并非全部",
+      "order": 3
+     },
+     "7": {
+      "key": [
+       "雾"
+      ],
+      "keysecondary": [
+       "a"
+      ],
+      "selectiveLogic": 2,
+      "content": "都没有",
+      "order": 2
+     }
+    }
+   },
+   "text": "夜晚的灯塔，老船长在"
+  },
+  "out": [
+   "他叫陈四",
+   "灯塔夜里会亮红光",
+   "故事发生在1925年"
+  ]
+ },
+ {
+  "fn": "triggerLore",
+  "in": {
+   "book": {
+    "entries": {
+     "0": {
+      "key": [
+       "灯塔"
+      ],
+      "keysecondary": [
+       "夜晚"
+      ],
+      "selective": true,
+      "selectiveLogic": 0,
+      "comment": "灯塔",
+      "content": "灯塔夜里会亮红光",
+      "order": 10
+     },
+     "1": {
+      "key": [
+       "/老(渔夫|船长)/"
+      ],
+      "keysecondary": [],
+      "content": "他叫陈四",
+      "order": 50
+     },
+     "2": {
+      "key": [],
+      "constant": true,
+      "content": "故事发生在1925年",
+      "order": 1
+     },
+     "3": {
+      "key": [
+       "灯塔"
+      ],
+      "content": "停用",
+      "disable": true
+     },
+     "4": {
+      "key": "Fog,雾",
+      "keysecondary": [
+       "a",
+       "b"
+      ],
+      "selectiveLogic": 3,
+      "content": "全部",
+      "order": 5
+     },
+     "5": {
+      "key": [
+       "Bell"
+      ],
+      "case_sensitive": true,
+      "content": "大小写",
+      "order": 4
+     },
+     "6": {
+      "key": [
+       "雾"
+      ],
+      "keysecondary": [
+       "a",
+       "b"
+      ],
+      "selectiveLogic": 1,
+      "content": "并非全部",
+      "order": 3
+     },
+     "7": {
+      "key": [
+       "雾"
+      ],
+      "keysecondary": [
+       "a"
+      ],
+      "selectiveLogic": 2,
+      "content": "都没有",
+      "order": 2
+     }
+    }
+   },
+   "text": "FOG a b"
+  },
+  "out": [
+   "全部",
+   "故事发生在1925年"
+  ]
+ },
+ {
+  "fn": "triggerLore",
+  "in": {
+   "book": {
+    "entries": {
+     "0": {
+      "key": [
+       "灯塔"
+      ],
+      "keysecondary": [
+       "夜晚"
+      ],
+      "selective": true,
+      "selectiveLogic": 0,
+      "comment": "灯塔",
+      "content": "灯塔夜里会亮红光",
+      "order": 10
+     },
+     "1": {
+      "key": [
+       "/老(渔夫|船长)/"
+      ],
+      "keysecondary": [],
+      "content": "他叫陈四",
+      "order": 50
+     },
+     "2": {
+      "key": [],
+      "constant": true,
+      "content": "故事发生在1925年",
+      "order": 1
+     },
+     "3": {
+      "key": [
+       "灯塔"
+      ],
+      "content": "停用",
+      "disable": true
+     },
+     "4": {
+      "key": "Fog,雾",
+      "keysecondary": [
+       "a",
+       "b"
+      ],
+      "selectiveLogic": 3,
+      "content": "全部",
+      "order": 5
+     },
+     "5": {
+      "key": [
+       "Bell"
+      ],
+      "case_sensitive": true,
+      "content": "大小写",
+      "order": 4
+     },
+     "6": {
+      "key": [
+       "雾"
+      ],
+      "keysecondary": [
+       "a",
+       "b"
+      ],
+      "selectiveLogic": 1,
+      "content": "并非全部",
+      "order": 3
+     },
+     "7": {
+      "key": [
+       "雾"
+      ],
+      "keysecondary": [
+       "a"
+      ],
+      "selectiveLogic": 2,
+      "content": "都没有",
+      "order": 2
+     }
+    }
+   },
+   "text": "雾 a"
+  },
+  "out": [
+   "并非全部",
+   "故事发生在1925年"
+  ]
+ },
+ {
+  "fn": "triggerLore",
+  "in": {
+   "book": {
+    "entries": {
+     "0": {
+      "key": [
+       "灯塔"
+      ],
+      "keysecondary": [
+       "夜晚"
+      ],
+      "selective": true,
+      "selectiveLogic": 0,
+      "comment": "灯塔",
+      "content": "灯塔夜里会亮红光",
+      "order": 10
+     },
+     "1": {
+      "key": [
+       "/老(渔夫|船长)/"
+      ],
+      "keysecondary": [],
+      "content": "他叫陈四",
+      "order": 50
+     },
+     "2": {
+      "key": [],
+      "constant": true,
+      "content": "故事发生在1925年",
+      "order": 1
+     },
+     "3": {
+      "key": [
+       "灯塔"
+      ],
+      "content": "停用",
+      "disable": true
+     },
+     "4": {
+      "key": "Fog,雾",
+      "keysecondary": [
+       "a",
+       "b"
+      ],
+      "selectiveLogic": 3,
+      "content": "全部",
+      "order": 5
+     },
+     "5": {
+      "key": [
+       "Bell"
+      ],
+      "case_sensitive": true,
+      "content": "大小写",
+      "order": 4
+     },
+     "6": {
+      "key": [
+       "雾"
+      ],
+      "keysecondary": [
+       "a",
+       "b"
+      ],
+      "selectiveLogic": 1,
+      "content": "并非全部",
+      "order": 3
+     },
+     "7": {
+      "key": [
+       "雾"
+      ],
+      "keysecondary": [
+       "a"
+      ],
+      "selectiveLogic": 2,
+      "content": "都没有",
+      "order": 2
+     }
+    }
+   },
+   "text": "雾"
+  },
+  "out": [
+   "并非全部",
+   "都没有",
+   "故事发生在1925年"
+  ]
+ },
+ {
+  "fn": "triggerLore",
+  "in": {
+   "book": {
+    "entries": {
+     "0": {
+      "key": [
+       "灯塔"
+      ],
+      "keysecondary": [
+       "夜晚"
+      ],
+      "selective": true,
+      "selectiveLogic": 0,
+      "comment": "灯塔",
+      "content": "灯塔夜里会亮红光",
+      "order": 10
+     },
+     "1": {
+      "key": [
+       "/老(渔夫|船长)/"
+      ],
+      "keysecondary": [],
+      "content": "他叫陈四",
+      "order": 50
+     },
+     "2": {
+      "key": [],
+      "constant": true,
+      "content": "故事发生在1925年",
+      "order": 1
+     },
+     "3": {
+      "key": [
+       "灯塔"
+      ],
+      "content": "停用",
+      "disable": true
+     },
+     "4": {
+      "key": "Fog,雾",
+      "keysecondary": [
+       "a",
+       "b"
+      ],
+      "selectiveLogic": 3,
+      "content": "全部",
+      "order": 5
+     },
+     "5": {
+      "key": [
+       "Bell"
+      ],
+      "case_sensitive": true,
+      "content": "大小写",
+      "order": 4
+     },
+     "6": {
+      "key": [
+       "雾"
+      ],
+      "keysecondary": [
+       "a",
+       "b"
+      ],
+      "selectiveLogic": 1,
+      "content": "并非全部",
+      "order": 3
+     },
+     "7": {
+      "key": [
+       "雾"
+      ],
+      "keysecondary": [
+       "a"
+      ],
+      "selectiveLogic": 2,
+      "content": "都没有",
+      "order": 2
+     }
+    }
+   },
+   "text": "bell"
+  },
+  "out": [
+   "故事发生在1925年"
+  ]
+ },
+ {
+  "fn": "triggerLore",
+  "in": {
+   "book": {
+    "entries": {
+     "0": {
+      "key": [
+       "灯塔"
+      ],
+      "keysecondary": [
+       "夜晚"
+      ],
+      "selective": true,
+      "selectiveLogic": 0,
+      "comment": "灯塔",
+      "content": "灯塔夜里会亮红光",
+      "order": 10
+     },
+     "1": {
+      "key": [
+       "/老(渔夫|船长)/"
+      ],
+      "keysecondary": [],
+      "content": "他叫陈四",
+      "order": 50
+     },
+     "2": {
+      "key": [],
+      "constant": true,
+      "content": "故事发生在1925年",
+      "order": 1
+     },
+     "3": {
+      "key": [
+       "灯塔"
+      ],
+      "content": "停用",
+      "disable": true
+     },
+     "4": {
+      "key": "Fog,雾",
+      "keysecondary": [
+       "a",
+       "b"
+      ],
+      "selectiveLogic": 3,
+      "content": "全部",
+      "order": 5
+     },
+     "5": {
+      "key": [
+       "Bell"
+      ],
+      "case_sensitive": true,
+      "content": "大小写",
+      "order": 4
+     },
+     "6": {
+      "key": [
+       "雾"
+      ],
+      "keysecondary": [
+       "a",
+       "b"
+      ],
+      "selectiveLogic": 1,
+      "content": "并非全部",
+      "order": 3
+     },
+     "7": {
+      "key": [
+       "雾"
+      ],
+      "keysecondary": [
+       "a"
+      ],
+      "selectiveLogic": 2,
+      "content": "都没有",
+      "order": 2
+     }
+    }
+   },
+   "text": "Bell"
+  },
+  "out": [
+   "大小写",
+   "故事发生在1925年"
+  ]
+ },
+ {
+  "fn": "parseTavernCard",
+  "in": {
+   "spec": "chara_card_v2",
+   "data": {
+    "name": "苏晚",
+    "description": "{{char}}是图书管理员，认识{{user}}",
+    "personality": "冷静",
+    "scenario": "",
+    "first_mes": "你好",
+    "character_book": {
+     "entries": [
+      {
+       "keys": [
+        "图书馆"
+       ],
+       "content": "藏书三万册",
+       "enabled": true,
+       "insertion_order": 5
+      }
+     ]
+    }
+   }
+  },
+  "out": {
+   "draft": {
+    "source": "tavern",
+    "attrs": {},
+    "skills": {},
+    "weapons": [],
+    "items": [],
+    "backstory": "苏晚是图书管理员，认识调查员\n\n【性格】冷静",
+    "warnings": [
+     "酒馆卡只有人设，没有 COC 数值；可以用“AI 补全数值”或手动填写"
+    ],
+    "name": "苏晚"
+   },
+   "lore": [
+    {
+     "id": "<id>",
+     "title": "图书馆",
+     "keys": [
+      "图书馆"
+     ],
+     "secondary": [],
+     "logic": "any",
+     "content": "藏书三万册",
+     "constant": false,
+     "enabled": true,
+     "order": 5,
+     "caseSensitive": false
+    }
+   ]
+  }
+ },
+ {
+  "fn": "parseTavernCard",
+  "in": {
+   "name": "甲",
+   "personality": "急躁"
+  },
+  "out": {
+   "draft": {
+    "source": "tavern",
+    "attrs": {},
+    "skills": {},
+    "weapons": [],
+    "items": [],
+    "backstory": "【性格】急躁",
+    "warnings": [
+     "酒馆卡只有人设，没有 COC 数值；可以用“AI 补全数值”或手动填写"
+    ],
+    "name": "甲"
+   },
+   "lore": []
+  }
+ },
+ {
+  "fn": "parseTavernCard",
+  "in": {
+   "a": 1
+  },
+  "error": "JSON 不是可识别的酒馆角色卡"
+ },
+ {
+  "fn": "joinPdfLines",
+  "in": "第一章 雾港\n调查员在清晨抵达码头，浓雾遮住了远处的灯\n塔。\n一位老人走来。",
+  "out": "第一章 雾港\n调查员在清晨抵达码头，浓雾遮住了远处的灯塔。\n一位老人走来。"
+ },
+ {
+  "fn": "joinPdfLines",
+  "in": "The old lighthouse keeper walked slowly toward the\nshore and then he stopped.\nEnd.",
+  "out": "The old lighthouse keeper walked slowly toward the shore and then he stopped.\nEnd."
+ },
+ {
+  "fn": "tidy",
+  "in": " a  \r\n\r\n\r\n\r\nb\u0007\t\n",
+  "out": "a\n\nb"
+ }
+]

@@ -1,0 +1,547 @@
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using AiCoc.Core.Engine;
+using AiCoc.Core.Net;
+using QRCoder;
+
+namespace AiCoc.App.Pages;
+
+/// <summary>右侧栏的一页。View 只建一次，Update 刷新内容，这样不会打断正在输入的文字。</summary>
+public abstract class SidePanel
+{
+    public abstract UIElement View { get; }
+    public abstract void Update(View v);
+
+    protected static ScrollViewer Pad(VStack body)
+    {
+        body.Margin = new(14, 4, 14, 20);
+        return Ui.Scroll(body);
+    }
+}
+
+public sealed class SheetPanel : SidePanel
+{
+    private readonly Table _t;
+    private readonly ContentControl _who = new() { Focusable = false };
+    private readonly VStack _top = new() { Spacing = 10 }, _bottom = new() { Spacing = 8 };
+    private readonly UiTextBox _search;
+    private string _seat = "";
+
+    public override UIElement View { get; }
+
+    public SheetPanel(Table t)
+    {
+        _t = t;
+        _search = Ui.Input("", _ => ShowSkills(_t.View), "查找技能").Name("查找技能");
+        View = Pad(Ui.Col(12, _who, _top, _search, _bottom));
+    }
+
+    private List<Seat> Seats(View v) => [.. v.State.Seats.Where(s => s.Character is not null && (_t.IsKp || _t.Mine.Contains(s.Id)))];
+    private Seat? Current(View v) => Seats(v) is { Count: > 0 } all ? all.Find(s => s.Id == _seat) ?? all[0] : null;
+
+    private async Task Roll(Seat seat, string skill)
+    {
+        if (await Shell.Current.Confirm($"为{seat.DisplayName}进行{skill}检定？", "通常由 KP 要求检定，主动检定的结果 KP 也会看到。", "发起检定")) await _t.Check(seat.Id, skill);
+    }
+
+    private UiButton Stat(Seat seat, string label, int value, string foot)
+    {
+        var b = Ui.Btn("", () => Roll(seat, label)).Name($"{label} {value}");
+        b.HorizontalAlignment = HorizontalAlignment.Stretch;
+        b.Padding = new(4, 6, 4, 6);
+        var body = Ui.Col(0, Ui.Text(label, 12), Ui.Num(value.ToString(), 17, true), Ui.Muted(foot, 11));
+        foreach (TextBlock x in body.Children) x.TextAlignment = TextAlignment.Center;
+        b.Content = body;
+        return b;
+    }
+
+    public override void Update(View v)
+    {
+        _top.Children.Clear();
+        var seats = Seats(v);
+        if (Current(v) is not { } seat)
+        {
+            _top.Children.Add(Ui.Muted("没有可以查看的角色卡。"));
+            _search.Visibility = Visibility.Collapsed;
+            _bottom.Children.Clear();
+            return;
+        }
+        _search.Visibility = Visibility.Visible;
+        _who.Content = seats.Count < 2 ? null : Ui.Select(seats.Select(s => new Option(s.Id, s.DisplayName)), seat.Id, id =>
+        {
+            _seat = id;
+            Update(_t.View);
+        }).Name("选择角色");
+        var c = seat.Character!;
+        var st = v.State.Status[seat.Id];
+        if (c.Rpg is not null)
+        {
+            RpgSheetView.Top(_top, _t, seat, st);
+            ShowSkills(v);
+            return;
+        }
+        var d = c.Derived;
+        _top.With(
+            Ui.Col(0, Ui.Head(c.Name, 18), Ui.Muted(string.Join(" · ", new[] { c.Occupation, $"{c.Age} 岁" }.Where(x => x.Length > 0)))),
+            new Columns { MinColumn = 74, Spacing = 6 }.With([
+                Ui.StatBox("生命", Ui.Num(st.Hp.ToString(), 17, true), Ui.Muted($"/ {d.HpMax}", 11)), Ui.StatBox("理智", Ui.Num(st.San.ToString(), 17, true), Ui.Muted($"/ {c.SanMax}", 11)),
+                Ui.StatBox("魔法", Ui.Num(st.Mp.ToString(), 17, true), Ui.Muted($"/ {d.MpMax}", 11)), Stat(seat, "幸运", st.Luck, "检定"),
+                .. Attrs.All.Select(k => Stat(seat, Rules.Name(k), c.Attrs[k], $"{c.Attrs[k] / 2}/{c.Attrs[k] / 5}")),
+            ]),
+            Ui.Muted($"移动 {d.Mov}　体格 {d.Build}　伤害加值 {d.Db}{(Prompts.Flags(st).Any() ? $"\n{string.Join('、', Prompts.Flags(st))}" : "")}"));
+        ShowSkills(v);
+    }
+
+    private void ShowSkills(View v)
+    {
+        _bottom.Children.Clear();
+        if (Current(v) is not { } seat) return;
+        var c = seat.Character!;
+        var st = v.State.Status[seat.Id];
+        var q = _search.Text.Trim();
+        if (c.Rpg is not null)
+        {
+            RpgSheetView.Bottom(_bottom, _t, seat, st, q);
+            return;
+        }
+        var names = c.Skills.Keys.Concat(st.Skills.Keys).Concat(q.Length > 0 ? Skills.All : []).Distinct().Where(n => n.Contains(q))
+            .Select(n => (Name: n, Sheet.Resolve(c, n, st).Value)).OrderByDescending(x => x.Value);
+        foreach (var (name, value) in names)
+        {
+            var b = Ui.Btn("", () => Roll(seat, name), Look.Transparent).Name($"{name} {value}");
+            b.HorizontalAlignment = HorizontalAlignment.Stretch;
+            b.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            b.Padding = new(8, 4, 8, 4);
+            b.Content = Ui.Row(Ui.Text(st.Ticked.Contains(name) ? $"{name} ✓" : name).Grow(80), Ui.Num(value.ToString(), 14, true), Ui.Muted($"{value / 2}/{value / 5}", 12));
+            _bottom.Children.Add(b);
+        }
+        if (q.Length > 0) return;
+        _bottom.Children.Add(Ui.Muted("未列出的技能按初始值计算，搜索可以找到全部技能。✓ 表示本局成功用过，结团时可以成长。", 12));
+        if (c.Weapons.Count > 0)
+            _bottom.Children.Add(Ui.Col(4, [Ui.Text("武器", 14, true), .. c.Weapons.Select(w => Ui.Col(0, Ui.Text(w.Name), Ui.Muted(string.Join(" · ", new[] { w.Skill, w.Damage, w.Range }.Where(x => x.Length > 0)), 12)))]));
+        _bottom.Children.Add(Ui.Col(4, Ui.Text("物品", 14, true), Ui.Text(st.Items.Count > 0 ? string.Join('、', st.Items) : "无")));
+        if (c.Backstory.Length > 0) _bottom.Children.Add(Ui.Col(4, Ui.Text("背景", 14, true), Ui.Text(c.Backstory, 13).Story()));
+    }
+}
+
+public sealed class CluesPanel : SidePanel
+{
+    private readonly Table _t;
+    private readonly VStack _body = new() { Spacing = 10 };
+    public override UIElement View { get; }
+
+    public CluesPanel(Table t)
+    {
+        _t = t;
+        View = Pad(_body);
+    }
+
+    public override void Update(View v)
+    {
+        _body.Children.Clear();
+        var shared = !_t.IsKp && _t.Mine.Count > 1;
+        if (v.State.Clues.Count == 0) _body.Children.Add(Ui.Muted("还没有发现线索。"));
+        foreach (var c in v.State.Clues)
+            _body.Children.Add(Ui.Note(Ui.Col(4, Ui.Head(c.Title, 15), shared && !c.Vis.IsPublic ? Ui.Muted("这是私人线索，请在对话中由本人查看。") : Ui.Text(c.Text).Story(),
+                _t.IsKp && !c.Vis.IsPublic ? Ui.Muted("并非所有人可见", 12) : null)));
+    }
+}
+
+public sealed class ModulePanel : SidePanel
+{
+    public override UIElement View { get; }
+
+    public ModulePanel(HostTable t)
+    {
+        var m = t.Library.Module;
+        var rules = t.Library.Rules.Select(r => r.Book).ToList();
+        var shown = m?.Text ?? "这一局没有模组。";
+        var text = Ui.Input(shown, _ => { }, multiline: true).Name("模组正文").Story();
+        text.IsReadOnly = true;
+        text.MaxHeight = double.PositiveInfinity;
+        text.VerticalAlignment = VerticalAlignment.Stretch;
+        var index = new VStack { Spacing = 6, Margin = new(0, 8, 0, 8) };
+        var search = Ui.Input("", q =>
+        {
+            var on = q.Trim().Length > 0;
+            index.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+            text.Text = !on ? shown
+                : string.Join("\n\n———\n\n", new[] { t.Library.SearchModule(q, 6), t.Library.SearchRules(q, 4), t.Library.SearchLore(q, 3) }.Where(x => x.Length > 0)) is { Length: > 0 } r ? r : "没有找到";
+        }, rules.Count > 0 ? "在模组、规则书和资料里查找" : "在模组和资料里查找").Name("查找模组");
+        if (rules.Count > 0)
+            index.Children.Add(Ui.Field("显示", Ui.Select(rules.Select(b => new Option(b.Id, $"规则书《{b.Title}》")).Prepend(new("", "模组")), "", v =>
+            {
+                shown = rules.Find(b => b.Id == v) is not { } b ? m?.Text ?? "这一局没有模组。"
+                    : string.Join("\n\n", new[] { b.Sheet?.ToText() ?? "", string.Join("\n\n", Library.RuleChunks(b).Select(c => c.Heading.Length > 0 ? $"# {c.Heading}\n{c.Text}" : c.Text)) }.Where(x => x.Length > 0));
+                text.Text = shown;
+            })));
+        if (m?.Index is { } x)
+            foreach (var (label, items) in new[] { ("场景", x.Scenes), ("人物", x.Npcs), ("线索", x.Clues) })
+                if (items.Count > 0) index.Children.Add(Ui.LazyFold($"{label}（{items.Count}）", () => Ui.Col(6, items.Select(UIElement? (i) => Ui.Col(0, Ui.Row(Ui.Btn(i.Name, () => search.Text = i.Name)), Ui.Muted(i.Note))))));
+        var g = new Grid { Margin = new(14, 4, 14, 14) };
+        g.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        g.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        g.RowDefinitions.Add(new());
+        foreach (var (e, row) in new (UIElement, int)[] { (search, 0), (index, 1), (text, 2) })
+        {
+            Grid.SetRow(e, row);
+            g.Children.Add(e);
+        }
+        View = g;
+    }
+
+    public override void Update(View v) { }
+}
+
+/// <summary>只有真人 KP 能看到的 AI 助理。</summary>
+public sealed class HelperPanel : SidePanel
+{
+    private readonly HostTable _t;
+    private readonly VStack _talk = new() { Spacing = 8 };
+    private readonly UiButton _ask;
+    private int _shown = -1;
+    private TextBlock? _live;
+
+    public override UIElement View { get; }
+
+    public HelperPanel(HostTable t)
+    {
+        _t = t;
+        var q = Ui.Input("", _ => { }, "例如：玩家要撬锁进镇公所，会遇到谁？", 2000, true).Name("向助理提问");
+        q.MinHeight = 64;
+        _ask = Ui.Btn("提问", async () =>
+        {
+            var text = q.Text;
+            if (text.Trim().Length == 0) return;
+            q.Text = "";
+            await _t.Ask(text);
+        }, Look.Primary, Icon.Sparkle24, "查阅中…");
+        var bottom = Ui.Col(8, q, Ui.Right(_ask));
+        bottom.Margin = new(14, 8, 14, 14);
+        var d = new DockPanel();
+        DockPanel.SetDock(bottom, Dock.Bottom);
+        d.Children.Add(bottom);
+        d.Children.Add(Pad(Ui.Col(10, Ui.Muted("只有你能看到。可以查模组、问规则，或让它帮你想 NPC 台词。"), _talk)));
+        View = d;
+    }
+
+    public override void Update(View v)
+    {
+        var talk = v.State.Events.OfType<AssistantEvent>().ToList();
+        if (talk.Count != _shown)
+        {
+            _shown = talk.Count;
+            _live = null;
+            _talk.Children.Clear();
+            foreach (var e in talk) _talk.Children.Add(Ui.Box(Ui.Rich(e.Text, 14), e.Role == "user" ? "Mine" : "Panel2", null, 12, 6));
+        }
+        if (_t.Draft is { Private: true } draft)
+        {
+            if (_live is null)
+            {
+                _live = Ui.Rich("", 14);
+                _talk.Children.Add(Ui.Box(_live, "Panel2", null, 12, 6));
+            }
+            Ui.SetRich(_live, draft.Text);
+        }
+        else if (_live is not null) _shown = -1;
+    }
+}
+
+// ---------- 主持工具 ----------
+
+/// <summary>与 AI KP 共用同一组动作，规则完全一致。</summary>
+public sealed class KpToolsPanel : SidePanel
+{
+    private enum Kind { Seat, To, Text, Area, Num, Bool, Select, Npcs, List, Weapon, Map }
+    private sealed record F(string Key, string Label, Kind Kind, string Def = "", string? Hint = null, Option[]? Options = null, bool Need = false);
+    private sealed record Form(string Name, string Label, string Go, F[] Fields, string? Action = null);
+
+    private static readonly F Who = new("investigator", "调查员", Kind.Seat), Why = new("reason", "原因（玩家可见）", Kind.Text),
+        Hard = new("difficulty", "难度", Kind.Select, "regular", Options: [new("regular", "普通"), new("hard", "困难"), new("extreme", "极难")]),
+        Bonus = new("bonus", "奖惩骰", Kind.Select, "0", Options: [new("0", "无"), new("1", "奖励 1"), new("2", "奖励 2"), new("-1", "惩罚 1"), new("-2", "惩罚 2")]);
+
+    private static readonly Form RollForm = new("roll_dice", "掷骰", "掷骰", [new("expr", "骰子", Kind.Text, "1D100", Need: true), new("label", "说明", Kind.Text, "KP 掷骰"), new("hidden", "暗骰", Kind.Bool, "1")]),
+        ClueForm = new("give_clue", "线索", "发放线索", [new("title", "标题", Kind.Text, Need: true), new("text", "内容", Kind.Area, Need: true), new("to", "给谁", Kind.To)]),
+        SceneForm = new("set_scene", "场景", "切换场景", [new("title", "地点", Kind.Text, Need: true), new("time", "时间", Kind.Text), new("description", "描述（玩家可见）", Kind.Area)]);
+
+    private static readonly Form[] CocForms =
+    [
+        new("request_check", "检定", "要求检定", [Who, new("skill", "技能或属性", Kind.Text, "侦查", Need: true), Hard, Bonus, Why, new("hidden", "暗骰，只有我知道结果", Kind.Bool)]),
+        new("san_check", "理智", "理智检定", [Who, new("loss", "损失（成功/失败）", Kind.Text, "0/1D3", Need: true), Why]),
+        new("apply_damage", "伤害", "造成伤害", [Who, new("damage", "伤害", Kind.Text, "1D6", Need: true), new("armor", "护甲", Kind.Num, "0"), Why]),
+        new("opposed_check", "对抗与近战", "判定", [Who, new("skill", "调查员技能", Kind.Text, "闪避", Need: true), new("npc", "对手", Kind.Text, Need: true), new("npc_skill", "对手技能", Kind.Text, "格斗", Need: true), new("npc_value", "对手技能值", Kind.Num, "50"),
+            new("kind", "类型", Kind.Select, "melee", Options: [new("melee", "近战攻防"), new("opposed", "一般对抗")]), new("attacker", "近战攻击方", Kind.Select, "npc", Options: [new("npc", "对手"), new("investigator", "调查员")]),
+            new("defense", "近战防守方式", Kind.Select, "dodge", Options: [new("dodge", "闪避"), new("fightback", "反击")]), Bonus]),
+        new("npc_check", "NPC 检定", "掷骰", [new("npc", "NPC", Kind.Text, Need: true), new("skill", "技能", Kind.Text, Need: true), new("value", "技能值", Kind.Num, "50"), Hard, Bonus, new("hidden", "暗骰", Kind.Bool, "1")]),
+        RollForm,
+        new("update_status", "调整状态", "应用", [Who, new("hp", "生命增减", Kind.Num, Hint: "可以填负数"), new("mp", "魔法增减", Kind.Num), new("san", "理智增减", Kind.Num), new("luck", "幸运增减", Kind.Num), new("mythos", "克苏鲁神话增加", Kind.Num),
+            new("add_items", "获得物品", Kind.List), new("remove_items", "失去物品", Kind.List), new("add_conditions", "添加状态", Kind.List), new("remove_conditions", "移除状态", Kind.List),
+            new("heal_major_wound", "重伤痊愈", Kind.Bool), new("recover_sanity", "恢复神智", Kind.Bool), Why]),
+        ClueForm, SceneForm,
+        new("combat", "开始战斗", "开始战斗", [new("npcs", "敌人与敏捷", Kind.Npcs, Hint: "每行一个，例如：食尸鬼 65")], "start"),
+    ];
+    // ---------- 其他规则 ----------
+
+    private static readonly F Pc = new("character", "角色", Kind.Seat), Npc = new("npc", "对手", Kind.Text, Need: true), Hidden = new("hidden", "暗骰，只有我知道结果", Kind.Bool),
+        Edge = new("advantage", "优势", Kind.Select, "0", Options: [new("0", "普通"), new("1", "优势"), new("-1", "劣势")]), Extra = new("modifier", "临时调整", Kind.Num, Hint: "可以填负数"),
+        Luck = new("luck", "花费幸运", Kind.Num), Arms = new("weapon", "武器", Kind.Weapon), Dice = new("dice", "检定骰", Kind.Text, "1D20", Need: true),
+        Way = new("compare", "成功条件", Kind.Select, "at_least", Options: [new("at_least", "总值不低于目标"), new("at_most", "骰子不高于数值")]);
+    private static readonly F[] Change =
+    [
+        new("resources", "资源增减", Kind.Map, Hint: "例如：1环法术位 -1，生命骰 +1"), new("add_items", "获得物品", Kind.List), new("remove_items", "失去物品", Kind.List),
+        new("add_conditions", "添加状态", Kind.List), new("remove_conditions", "移除状态", Kind.List), Why,
+    ];
+    private static Form Fight(string hint) => new("combat", "开始战斗", "掷先攻", [new("npcs", "敌人与先攻加值", Kind.Npcs, Hint: hint)], "start");
+
+    private static readonly Form[] DndForms =
+    [
+        new("request_check", "检定", "要求检定", [Pc, new("name", "技能、属性或豁免", Kind.Text, "察觉", Need: true), new("dc", "难度 DC", Kind.Num, "15", Need: true), Edge, Extra, Why, Hidden]),
+        new("attack", "角色攻击", "攻击", [Pc, Arms, new("target", "目标", Kind.Text, Need: true), new("target_ac", "目标护甲等级", Kind.Num, "13", Need: true), Edge, Extra]),
+        new("npc_attack", "敌人攻击", "攻击", [Npc, new("attack", "招式", Kind.Text, "攻击"), new("to_hit", "命中加值", Kind.Num, "4", Need: true), new("damage", "伤害", Kind.Text, "1D6+2", Need: true), new("character", "目标角色", Kind.Seat), Edge]),
+        new("apply_damage", "伤害", "造成伤害", [Pc, new("damage", "伤害", Kind.Text, "2D6", Need: true), new("half", "豁免成功，减半", Kind.Bool), Why]),
+        new("update_status", "调整状态", "应用", [Pc, new("hp", "生命增减", Kind.Num, Hint: "治疗填正数"), new("temp_hp", "临时生命", Kind.Num), .. Change]),
+        new("rest", "休息", "全队休息", [new("kind", "类型", Kind.Select, "short", Options: [new("short", "短休"), new("long", "长休")]), new("hit_dice", "每人花费生命骰", Kind.Num, "1", Hint: "只对短休有效")]),
+        new("opposed_check", "对抗", "判定", [Pc, new("name", "角色的技能", Kind.Text, "运动", Need: true), Npc, new("npc_name", "对手的技能", Kind.Text, "运动", Need: true), new("npc_modifier", "对手加值", Kind.Num, "0"), Edge]),
+        new("npc_check", "NPC 检定", "掷骰", [new("npc", "NPC", Kind.Text, Need: true), new("name", "技能", Kind.Text, Need: true), new("modifier", "加值", Kind.Num, "0"), new("dc", "难度 DC", Kind.Num, "15"), Edge, new("hidden", "暗骰", Kind.Bool, "1")]),
+        RollForm, ClueForm, SceneForm, Fight("每行一个，例如：地精 +2"),
+    ];
+    private static readonly Form[] CpForms =
+    [
+        new("request_check", "检定", "要求检定", [Pc, new("name", "技能或属性", Kind.Text, "察觉", Need: true), new("dv", "难度 DV", Kind.Num, "13", Need: true), Extra, Luck, Why, Hidden]),
+        new("attack", "角色攻击", "攻击", [Pc, Arms, new("target", "目标", Kind.Text, Need: true), new("dv", "射击难度 DV", Kind.Num, Hint: "按距离：近处 13–15，远处 20 以上"), new("defense_base", "目标闪避基础值", Kind.Num, Hint: "近战或目标能闪避时填，填了就不用 DV"),
+            new("target_sp", "目标护甲值", Kind.Num, "7"), Luck, Extra, new("head", "瞄准头部（-8，穿透伤害翻倍）", Kind.Bool)]),
+        new("npc_attack", "敌人攻击", "攻击", [Npc, new("attack", "武器", Kind.Text, "手枪"), new("base", "攻击基础值", Kind.Num, "10", Need: true), new("damage", "伤害", Kind.Text, "3D6", Need: true), new("character", "目标角色", Kind.Seat),
+            new("dv", "射击难度 DV", Kind.Num, Hint: "留空则由目标闪避"), new("melee", "近战武器（护甲减半）", Kind.Bool), new("head", "瞄准头部", Kind.Bool)]),
+        new("apply_damage", "伤害", "造成伤害", [Pc, new("damage", "伤害", Kind.Text, "2D6", Need: true), new("head", "命中头部", Kind.Bool), new("ignore_armor", "无视护甲", Kind.Bool), Why]),
+        new("update_status", "调整状态", "应用", [Pc, new("hp", "生命增减", Kind.Num, Hint: "治疗填正数"), new("luck", "幸运增减", Kind.Num), new("repair_armor", "修好护甲", Kind.Bool), .. Change.Select(f => f.Key == "resources" ? f with { Hint = "例如：人性 -3" } : f)]),
+        new("rest", "休整", "应用", [new("kind", "类型", Kind.Select, "day", Options: [new("day", "休养一天，恢复生命"), new("session", "新的一场，恢复幸运")])]),
+        new("opposed_check", "对抗", "判定", [Pc, new("name", "角色的技能", Kind.Text, "隐匿", Need: true), Npc, new("npc_name", "对手的技能", Kind.Text, "察觉", Need: true), new("npc_base", "对手基础值", Kind.Num, "10"),
+            new("attacker", "主动方", Kind.Select, "character", Options: [new("character", "角色"), new("npc", "对手")]), Luck]),
+        new("npc_check", "NPC 检定", "掷骰", [new("npc", "NPC", Kind.Text, Need: true), new("name", "技能", Kind.Text, Need: true), new("base", "基础值", Kind.Num, "10"), new("dv", "难度 DV", Kind.Num, "13"), new("hidden", "暗骰", Kind.Bool, "1")]),
+        RollForm, ClueForm, SceneForm, Fight("每行一个，例如：安保 +6"),
+    ];
+    private static readonly Form[] FreeForms =
+    [
+        new("request_check", "检定", "要求检定", [Pc, new("name", "技能或属性", Kind.Text, Need: true), Dice, Way, new("target", "目标值", Kind.Num, "15"), Extra, Why, Hidden]),
+        new("apply_damage", "伤害", "造成伤害", [Pc, new("damage", "伤害", Kind.Text, "1D6", Need: true), new("armor", "减去护甲", Kind.Num, "0"), Why]),
+        new("update_status", "调整状态", "应用", [Pc, new("hp", "生命增减", Kind.Num, Hint: "治疗填正数"), .. Change.Select(f => f.Key == "resources" ? f with { Hint = "例如：法力 -3" } : f)]),
+        new("rest", "休息", "全队充分休息", []),
+        new("npc_check", "NPC 检定", "掷骰", [new("npc", "NPC", Kind.Text, Need: true), new("name", "技能", Kind.Text, Need: true), new("value", "数值", Kind.Num, "0"), Dice, Way, new("target", "目标值", Kind.Num, "15"), new("hidden", "暗骰", Kind.Bool, "1")]),
+        RollForm, ClueForm, SceneForm, Fight("每行一个，例如：守卫 +2"),
+    ];
+
+    /// <summary>有规则书时，检定骰、成功条件和目标值按书里的填好。</summary>
+    private static Form[] Free(RuleSheet? s) => s is null ? FreeForms : [.. FreeForms.Select(f => f with
+    {
+        Fields = [.. f.Fields.Select(x => x.Key switch { "dice" => x with { Def = s.Dice }, "compare" => x with { Def = s.Low ? "at_most" : "at_least" }, "target" when s.Target is { } t => x with { Def = t.ToString() }, _ => x })],
+    })];
+
+    /// <summary>执行后保留的常用设置，其余一次性文字清空。</summary>
+    private static readonly HashSet<string> Sticky = ["character", "name", "dc", "dv", "weapon", "target", "target_ac", "target_sp", "defense_base", "attack", "to_hit", "base", "npc_name", "npc_modifier", "npc_base", "dice", "compare", "hit_dice", "investigator", "skill", "difficulty", "npc", "npc_skill", "npc_value", "value", "hidden", "expr", "label", "kind", "attacker", "defense", "loss", "damage", "bonus"];
+    private static readonly Regex MapPart = new(@"^(.+?)\s*([+-]?[0-9]{1,4})$");
+    private static readonly Regex NpcLine = new(@"^(.+?)[\s:：,，]+([+-]?[0-9]{1,3})$");
+
+    private readonly HostTable _t;
+    private readonly Dictionary<string, string> _values = [];
+    private readonly VStack _form = new() { Spacing = 10 };
+    private readonly Flow _flow = new();
+    private readonly Form[] _forms;
+    private Form _now;
+    private string _sig = "";
+
+    private readonly TextBlock _flowTitle = Ui.Text("流程", 14, true);
+
+    public override UIElement View { get; }
+
+    public KpToolsPanel(HostTable t)
+    {
+        _t = t;
+        _forms = t.System switch { RuleSystem.Dnd5e => DndForms, RuleSystem.Cpred => CpForms, RuleSystem.Custom => Free(t.Library.Check), _ => CocForms };
+        _now = _forms[0];
+        View = Pad(Ui.Col(14, Ui.Segments(_forms.Select(f => new Option(f.Name, f.Label)), _now.Name, n =>
+        {
+            _now = _forms.First(f => f.Name == n);
+            Build();
+        }), _form, _flowTitle, _flow));
+        Build();
+    }
+
+    private List<Seat> People => [.. Core.Engine.Actions.Investigators(_t.Session.State)];
+    private string Get(F f) => _values.GetValueOrDefault($"{_now.Name}.{f.Key}") ?? (f.Kind == Kind.Seat ? People.FirstOrDefault()?.Id ?? "" : f.Kind == Kind.Weapon ? Armory()[0] : f.Def);
+    private List<string> Armory() => [.. People.Find(p => p.Id == _values.GetValueOrDefault("attack.character"))?.Character!.Weapons.Select(w => w.Name) ?? People.FirstOrDefault()?.Character!.Weapons.Select(w => w.Name) ?? [], "徒手"];
+
+    public override void Update(View v)
+    {
+        var sig = string.Join(',', People.Select(p => p.Id + p.DisplayName));
+        if (sig != _sig) Build();
+        _sig = sig;
+        _flow.Children.Clear();
+        if (v.State.Combat is not null)
+            _flow.With(Ui.Btn("下一位", () => _t.Session.Act("combat", new() { ["action"] = "next" })), Ui.Btn("结束战斗", () => _t.Session.Act("combat", new() { ["action"] = "end" })));
+        if (_t.System == RuleSystem.Coc7) _flow.With(Ui.Btn("新的一天", () => _t.Session.Act("new_day", [])));
+        _flowTitle.Visibility = _flow.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void Build()
+    {
+        _form.Children.Clear();
+        if (People.Count == 0)
+        {
+            _form.Children.Add(Ui.Muted($"还没有{RpgSystem.PcOf(_t.System)}入座。"));
+            return;
+        }
+        var form = _now;
+        var fields = new Columns { MinColumn = 150, Spacing = 10 };
+        foreach (var f in form.Fields)
+        {
+            void Set(string v) => _values[$"{form.Name}.{f.Key}"] = v;
+            if (f.Kind == Kind.Bool)
+            {
+                fields.Children.Add(Ui.Check(f.Label, Get(f) == "1", v => Set(v ? "1" : "0")).Wide());
+                continue;
+            }
+            FrameworkElement input = f.Kind switch
+            {
+                Kind.Seat => Ui.Select(People.Select(p => new Option(p.Id, p.DisplayName)), Get(f), v =>
+                {
+                    Set(v);
+                    if (form.Fields.All(x => x.Kind != Kind.Weapon)) return;
+                    // 换人后武器列表也要换
+                    _values.Remove($"{form.Name}.weapon");
+                    Build();
+                }),
+                Kind.Weapon => Ui.Select(Armory().Distinct().Select(w => new Option(w, w)), Get(f), Set),
+                Kind.To => Ui.Select(People.Select(p => new Option(p.Id, p.DisplayName)).Prepend(new("", "所有人")), Get(f), Set),
+                Kind.Select => Ui.Select(f.Options!, Get(f), Set),
+                _ => Ui.Input(Get(f), Set, max: 4000, multiline: f.Kind is Kind.Area or Kind.Npcs),
+            };
+            var field = Ui.Field(f.Label, input, f.Hint);
+            fields.Children.Add(f.Kind is Kind.Area or Kind.Npcs || f == Why ? field.Wide() : field);
+        }
+        _form.With(fields, Ui.Right(Ui.Btn(form.Go, () => Run(form), Look.Primary, busy: "等待掷骰…")));
+    }
+
+    private async Task Run(Form form)
+    {
+        var args = new JsonObject();
+        if (form.Action is not null) args["action"] = form.Action;
+        foreach (var f in form.Fields)
+        {
+            var v = Get(f).Trim();
+            if (f.Need && v.Length == 0) throw new CocException($"请填写{f.Label}");
+            switch (f.Kind)
+            {
+                case Kind.Bool: args[f.Key] = v == "1"; break;
+                case Kind.To: args[f.Key] = v.Length > 0 ? new JsonArray(v) : new JsonArray(); break;
+                case Kind.List: args[f.Key] = new JsonArray([.. v.Split(',', '，', '、').Select(x => x.Trim()).Where(x => x.Length > 0).Select(x => (JsonNode)x)]); break;
+                case Kind.Map:
+                    var changes = new JsonObject();
+                    foreach (var part in v.Split(',', '，', '、', '\n').Select(x => x.Trim()).Where(x => x.Length > 0))
+                        changes[MapPart.Match(part) is { Success: true } p ? p.Groups[1].Value : throw new CocException($"“{part}”看不懂，写法例如：生命骰 -1")] = int.Parse(MapPart.Match(part).Groups[2].Value);
+                    args[f.Key] = changes;
+                    break;
+                case Kind.Npcs:
+                    args[f.Key] = new JsonArray([.. v.Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0).Select(JsonNode (line) =>
+                    {
+                        var m = NpcLine.Match(line);
+                        if (_t.System != RuleSystem.Coc7) return new JsonObject { ["name"] = m.Success ? m.Groups[1].Value : line, ["initiative"] = m.Success ? int.Parse(m.Groups[2].Value) : 0 };
+                        return m.Success ? new JsonObject { ["name"] = m.Groups[1].Value, ["dex"] = m.Groups[2].Value } : throw new CocException($"“{line}”缺少敏捷，写法例如：食尸鬼 65");
+                    })]);
+                    break;
+                default:
+                    if (v.Length > 0) args[f.Key] = v;
+                    break;
+            }
+        }
+        await _t.Session.Act(form.Name, args);
+        foreach (var f in form.Fields.Where(f => !Sticky.Contains(f.Key))) _values.Remove($"{form.Name}.{f.Key}");
+        if (_now == form) Build();
+    }
+}
+
+// ---------- 对话框 ----------
+
+internal static class PlayDialogs
+{
+    public static async Task Room(HostTable t)
+    {
+        var body = new VStack { Spacing = 14 };
+        var port = 38917;
+        var ip = "";
+        var addresses = RoomServer.Addresses();
+        var shown = "";
+        void Update()
+        {
+            var remote = t.Session.State.Seats.Where(s => s.Control == SeatControl.Remote).ToList();
+            var sig = $"{t.Room is null}|{ip}|{string.Join(',', remote.Select(s => s.DisplayName + t.Room?.Online(s.Id) + t.Room?.Taken(s.Id)))}";
+            if (sig == shown) return;
+            shown = sig;
+            body.Children.Clear();
+            if (t.Room is not { } room || t.RoomSave is not { } save)
+            {
+                body.With(Ui.Text("同一 WiFi 或 Tailscale 网络里的手机和电脑可以加入。"),
+                    Ui.Muted("数据在网络里不加密，请只在信任的网络使用，不要映射到公网。Windows 首次询问防火墙时请选择允许。"),
+                    Ui.Field("端口", Ui.Number(port, v => port = v, 1024, 65535)), Ui.Right(Ui.Btn("打开房间", () => t.OpenRoom(port), Look.Primary)));
+                return;
+            }
+            var host = ip.Length > 0 ? ip : addresses.FirstOrDefault() ?? "127.0.0.1";
+            using var data = QRCodeGenerator.GenerateQrCode(new RoomLink(host, t.RoomPort, save.Code).ToString(), QRCodeGenerator.ECCLevel.M);
+            var qr = new Image { Source = Ui.Image(new PngByteQRCode(data).GetGraphic(8)), Width = 170, Height = 170 }.Name("加入房间的二维码");
+            var code = Ui.Num(save.Code, 26, true).Name("房间码");
+            body.With(Ui.Row(qr, Ui.Col(10,
+                    addresses.Count > 1 ? Ui.Field("地址", Ui.Select(addresses.Select(a => new Option(a, $"{a}:{t.RoomPort}")), host, v =>
+                    {
+                        ip = v;
+                        Update();
+                    })) : Ui.Num(addresses.Count > 0 ? $"{host}:{t.RoomPort}" : "未找到局域网地址", 16, true),
+                    Ui.Row(Ui.Text("房间码"), code), Ui.Muted("手机可以扫码加入，也可以在“加入房间”里手动填写。", 12)).Grow(220)),
+                Ui.Text("局域网座位", 14, true));
+            if (remote.Count == 0) body.Children.Add(Ui.Muted("这一局还没有留给局域网玩家的座位。"));
+            foreach (var s in remote)
+                body.Children.Add(Ui.Line(Ui.Text($"{s.DisplayName}　{(room.Online(s.Id) ? "在线" : room.Taken(s.Id) ? "离线" : "空位")}"), room.Taken(s.Id) ? Ui.Btn("收回", async () =>
+                {
+                    if (await Shell.Current.Confirm("收回这个座位？", "原来的玩家会离开，角色保留，可以由别人接手。", "收回")) room.Release(s.Id);
+                }) : null));
+            body.Children.Add(Ui.Row(Ui.Btn("添加空位", t.AddRemoteSeat, icon: Icon.Add24), Ui.Btn("关闭房间", t.CloseRoom, Look.Danger)));
+        }
+        Update();
+        t.Changed += Update;
+        try
+        {
+            await Shell.Current.Dialog("局域网房间", body);
+        }
+        finally
+        {
+            t.Changed -= Update;
+        }
+    }
+
+    public static Task End(Table t)
+    {
+        var s = t.View.State;
+        var seats = s.Seats.Where(x => x.Character is not null && (t.Mine.Contains(x.Id) || (t is HostTable && x.Control == SeatControl.Ai)));
+        var coc = t.System == RuleSystem.Coc7;
+        return Shell.Current.Dialog(coc ? "结团与幕后成长" : "结团", Ui.Col(12, [
+            Ui.Text(coc ? "对这一局成功用过的技能做成长检定，并把生命、理智、幸运、物品写回角色卡。" : $"把生命、资源和物品写回角色卡。{(t.System == RuleSystem.Dnd5e ? "需要升级时，请到角色卡里点“升一级”。" : "")}"),
+            Ui.Muted("每名角色结算一次即可；重复结算会用这一局的状态重新覆盖。存档会保留，可以继续玩。"),
+            .. seats.Select(x =>
+            {
+                var st = s.Status[x.Id];
+                var result = Ui.Muted("");
+                result.Visibility = Visibility.Collapsed;
+                UiButton settle = null!;
+                settle = Ui.Btn("结算", () =>
+                {
+                    var r = Sheet.Settle(x.Character!, st);
+                    Program.Services.Store.Save(r.Character);
+                    result.Text = !coc ? "已写回角色卡。" : r.Lines.Count == 0 ? "已写回角色卡，没有需要成长的技能。"
+                        : string.Join('\n', r.Lines.Select(l => $"{l.Skill}：掷 {l.Roll}，{(l.After > l.Before ? $"{l.Before} → {l.After}" : "没有提升")}").Prepend("已写回角色卡。"));
+                    result.Visibility = Visibility.Visible;
+                    settle.Visibility = Visibility.Collapsed;
+                }, Look.Primary);
+                return Ui.Line(Ui.Col(4, Ui.Head(x.DisplayName, 15), Ui.Muted(!coc ? $"生命 {st.Hp}　{string.Join("　", (st.Rpg?.Resources ?? []).Select(p => $"{p.Key} {p.Value}"))}" : $"生命 {st.Hp}　理智 {st.San}　幸运 {st.Luck}{(st.Ticked.Count > 0 ? $"\n可成长：{string.Join('、', st.Ticked)}" : "")}"), result), settle);
+            }),
+        ]));
+    }
+}

@@ -1,0 +1,456 @@
+[
+ {
+  "name": "request_check",
+  "description": "让一名调查员进行技能、属性或幸运检定。结果由系统掷出并返回。",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "investigator": {
+     "type": "string",
+     "description": "调查员姓名"
+    },
+    "skill": {
+     "type": "string",
+     "description": "技能或属性名，如 侦查、力量、幸运"
+    },
+    "difficulty": {
+     "description": "难度：普通、困难、极难，默认普通",
+     "type": "string",
+     "enum": [
+      "regular",
+      "hard",
+      "extreme"
+     ]
+    },
+    "bonus": {
+     "description": "奖励骰为正，惩罚骰为负，默认 0",
+     "type": "integer",
+     "minimum": -2,
+     "maximum": 2
+    },
+    "hidden": {
+     "description": "暗骰：结果只有 KP 知道",
+     "type": "boolean"
+    },
+    "reason": {
+     "description": "检定原因，会显示给玩家，不要剧透",
+     "type": "string"
+    }
+   },
+   "required": [
+    "investigator",
+    "skill"
+   ]
+  }
+ },
+ {
+  "name": "npc_check",
+  "description": "为 NPC 或怪物掷一次检定。",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "npc": {
+     "type": "string"
+    },
+    "skill": {
+     "type": "string"
+    },
+    "value": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 999,
+     "description": "NPC 的技能值"
+    },
+    "difficulty": {
+     "description": "难度：普通、困难、极难，默认普通",
+     "type": "string",
+     "enum": [
+      "regular",
+      "hard",
+      "extreme"
+     ]
+    },
+    "bonus": {
+     "description": "奖励骰为正，惩罚骰为负，默认 0",
+     "type": "integer",
+     "minimum": -2,
+     "maximum": 2
+    },
+    "hidden": {
+     "description": "默认为暗骰",
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "npc",
+    "skill",
+    "value"
+   ]
+  }
+ },
+ {
+  "name": "opposed_check",
+  "description": "调查员与 NPC 的对抗检定，或一次近战攻防。系统判定胜负。",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "investigator": {
+     "type": "string",
+     "description": "调查员姓名"
+    },
+    "skill": {
+     "type": "string"
+    },
+    "npc": {
+     "type": "string"
+    },
+    "npc_skill": {
+     "type": "string"
+    },
+    "npc_value": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 999
+    },
+    "kind": {
+     "type": "string",
+     "enum": [
+      "opposed",
+      "melee"
+     ]
+    },
+    "attacker": {
+     "description": "仅近战：谁是攻击方",
+     "type": "string",
+     "enum": [
+      "investigator",
+      "npc"
+     ]
+    },
+    "defense": {
+     "description": "仅近战：防守方闪避还是反击",
+     "type": "string",
+     "enum": [
+      "dodge",
+      "fightback"
+     ]
+    },
+    "bonus": {
+     "description": "调查员的奖励骰（正）或惩罚骰（负）",
+     "type": "integer",
+     "minimum": -2,
+     "maximum": 2
+    }
+   },
+   "required": [
+    "investigator",
+    "skill",
+    "npc",
+    "npc_skill",
+    "npc_value"
+   ]
+  }
+ },
+ {
+  "name": "roll_dice",
+  "description": "掷任意骰子，如武器伤害、随机事件。",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "expr": {
+     "type": "string",
+     "description": "如 1D6+1、2D10"
+    },
+    "label": {
+     "type": "string"
+    },
+    "hidden": {
+     "description": "暗骰：结果只有 KP 知道",
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "expr"
+   ]
+  }
+ },
+ {
+  "name": "san_check",
+  "description": "调查员遭遇恐怖事物时进行理智检定，系统自动扣除理智并判定疯狂。",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "investigator": {
+     "type": "string",
+     "description": "调查员姓名"
+    },
+    "loss": {
+     "type": "string",
+     "description": "“成功损失/失败损失”，如 0/1D3、1/1D6+1"
+    },
+    "reason": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "investigator",
+    "loss"
+   ]
+  }
+ },
+ {
+  "name": "apply_damage",
+  "description": "对调查员造成伤害，系统掷伤害、扣生命并判定重伤和濒死。",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "investigator": {
+     "type": "string",
+     "description": "调查员姓名"
+    },
+    "damage": {
+     "type": "string",
+     "description": "伤害骰或数字，如 1D8+1"
+    },
+    "armor": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "reason": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "investigator",
+    "damage"
+   ]
+  }
+ },
+ {
+  "name": "update_status",
+  "description": "修改调查员状态：恢复生命、消耗魔法、奖励理智、增减物品或状态等。数值为变化量。受伤请用 apply_damage，理智检定请用 san_check。",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "investigator": {
+     "type": "string",
+     "description": "调查员姓名"
+    },
+    "hp": {
+     "type": "integer",
+     "minimum": -999,
+     "maximum": 999
+    },
+    "mp": {
+     "type": "integer",
+     "minimum": -999,
+     "maximum": 999
+    },
+    "san": {
+     "type": "integer",
+     "minimum": -999,
+     "maximum": 999
+    },
+    "luck": {
+     "type": "integer",
+     "minimum": -999,
+     "maximum": 999
+    },
+    "mythos": {
+     "description": "克苏鲁神话技能增加值",
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 99
+    },
+    "add_conditions": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "remove_conditions": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "add_items": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "remove_items": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "heal_major_wound": {
+     "type": "boolean"
+    },
+    "recover_sanity": {
+     "description": "疯狂状态结束",
+     "type": "boolean"
+    },
+    "reason": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "investigator"
+   ]
+  }
+ },
+ {
+  "name": "new_day",
+  "description": "游戏内进入新的一天，重置每日理智损失统计。",
+  "parameters": {
+   "type": "object",
+   "properties": {}
+  }
+ },
+ {
+  "name": "give_clue",
+  "description": "把一条已经被发现的线索记入线索板。",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "title": {
+     "type": "string"
+    },
+    "text": {
+     "type": "string",
+     "description": "玩家已知的内容，不含推论和真相"
+    },
+    "to": {
+     "description": "只给这些调查员；留空为公开",
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    }
+   },
+   "required": [
+    "title",
+    "text"
+   ]
+  }
+ },
+ {
+  "name": "set_scene",
+  "description": "切换场景时更新场景栏。",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "title": {
+     "type": "string"
+    },
+    "description": {
+     "description": "玩家可见的简短描述",
+     "type": "string"
+    },
+    "time": {
+     "description": "游戏内时间",
+     "type": "string"
+    }
+   },
+   "required": [
+    "title"
+   ]
+  }
+ },
+ {
+  "name": "whisper",
+  "description": "悄悄告诉某些调查员只有他们知道的事。",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "to": {
+     "minItems": 1,
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "text": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "to",
+    "text"
+   ]
+  }
+ },
+ {
+  "name": "combat",
+  "description": "管理战斗轮。start 按敏捷排序全部调查员与给出的 NPC；next 轮到下一位；end 结束战斗。",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "action": {
+     "type": "string",
+     "enum": [
+      "start",
+      "next",
+      "end"
+     ]
+    },
+    "npcs": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "name": {
+        "type": "string"
+       },
+       "dex": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 999
+       }
+      },
+      "required": [
+       "name",
+       "dex"
+      ]
+     }
+    }
+   },
+   "required": [
+    "action"
+   ]
+  }
+ },
+ {
+  "name": "lookup_module",
+  "description": "在模组里检索相关段落。不确定剧情细节时先查再说。",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "query": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "query"
+   ]
+  }
+ },
+ {
+  "name": "lookup_lore",
+  "description": "在故事书和设定资料里检索。",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "query": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "query"
+   ]
+  }
+ }
+]

@@ -1,0 +1,149 @@
+package com.aicoc.core.net
+
+import com.aicoc.core.Channel
+import com.aicoc.core.Character
+import com.aicoc.core.GameEvent
+import com.aicoc.core.RuleSystem
+import com.aicoc.core.Seat
+import com.aicoc.core.engine.Draft
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonClassDiscriminator
+import java.net.URI
+import java.net.URISyntaxException
+import java.net.URLDecoder
+
+// 与 Windows 端通用的联机消息。改动这里要同时改 C# 版，并提高 PROTOCOL_VERSION。
+
+const val PROTOCOL_VERSION = 2
+
+@Serializable
+@JsonClassDiscriminator("t")
+sealed interface GuestMsg
+
+@Serializable
+@SerialName("join")
+data class JoinMsg(val v: Int, val code: String, val name: String, val token: String? = null, val lastSeq: Int = 0) : GuestMsg
+
+@Serializable
+@SerialName("seat")
+data class SitMsg(val seatId: String, val character: Character? = null) : GuestMsg
+
+@Serializable
+@SerialName("say")
+data class SayMsg(val channel: Channel, val text: String, val secret: Boolean = false) : GuestMsg
+
+/**
+ * 玩家主动检定时的附加选择，COC 不用。
+ * @param advantage D&D：1 优势，-1 劣势
+ * @param luck 赛博朋克：花费的幸运点
+ * @param dice 通用规则的检定骰
+ * @param low 通用规则：掷低于数值为成功
+ */
+@Serializable
+data class CheckExtra(val advantage: Int = 0, val luck: Int = 0, val dice: String? = null, val low: Boolean = false)
+
+@Serializable
+@SerialName("check")
+data class CheckMsg(val skill: String, val extra: CheckExtra? = null) : GuestMsg
+
+@Serializable
+@SerialName("roll")
+data class RollMsg(val expr: String) : GuestMsg
+
+@Serializable
+@SerialName("push")
+data class PushMsg(val checkId: String, val how: String) : GuestMsg
+
+@Serializable
+@SerialName("gate")
+data class AnswerMsg(val id: String, val ok: Boolean) : GuestMsg
+
+@Serializable
+@SerialName("advance")
+data object AdvanceMsg : GuestMsg
+
+@Serializable
+enum class GateKind {
+    @SerialName("roll") Roll,
+    @SerialName("luck") Luck,
+}
+
+/** 等待某位真人玩家确认掷骰或花费幸运。 */
+@Serializable
+data class GateInfo(val id: String, val seatId: String, val kind: GateKind, val text: String, val cost: Int? = null)
+
+@Serializable
+data class SeatCard(val name: String, val occupation: String)
+
+/** @param character 房主已指定角色时才有；没有则由加入者自带 */
+@Serializable
+data class OpenSeat(val id: String, val name: String, val character: SeatCard? = null)
+
+@Serializable
+@JsonClassDiscriminator("t")
+sealed interface HostMsg
+
+@Serializable
+@SerialName("wait")
+data object WaitMsg : HostMsg
+
+@Serializable
+@SerialName("denied")
+data class DeniedMsg(val reason: String) : HostMsg
+
+@Serializable
+@SerialName("lobby")
+data class LobbyMsg(val title: String, val seats: List<OpenSeat>, val system: RuleSystem = RuleSystem.Coc7) : HostMsg
+
+@Serializable
+@SerialName("welcome")
+data class WelcomeMsg(
+    val title: String, val seatId: String, val token: String, val seats: List<Seat>, val from: Int, val events: List<GameEvent>, val busy: Boolean, val system: RuleSystem = RuleSystem.Coc7,
+    /** 规则书给出的检定骰；没有时为空 */
+    val check: CheckExtra? = null,
+) : HostMsg
+
+@Serializable
+@SerialName("events")
+data class EventsMsg(val events: List<GameEvent>) : HostMsg
+
+@Serializable
+@SerialName("draft")
+data class DraftMsg(val draft: Draft? = null) : HostMsg
+
+@Serializable
+@SerialName("busy")
+data class BusyMsg(val busy: Boolean) : HostMsg
+
+@Serializable
+@SerialName("gate")
+data class GateMsg(val gate: GateInfo) : HostMsg
+
+@Serializable
+@SerialName("gateDone")
+data class GateDoneMsg(val id: String) : HostMsg
+
+@Serializable
+@SerialName("error")
+data class ErrorMsg(val text: String) : HostMsg
+
+/** 二维码里的房间链接，扫码后直接打开加入页。 */
+data class RoomLink(val host: String, val port: Int, val code: String) {
+    companion object {
+        private val hostName = Regex("[A-Za-z0-9_.-]+")
+
+        fun parse(s: String): RoomLink? {
+            val u = try {
+                URI(s.trim())
+            } catch (_: URISyntaxException) {
+                return null
+            }
+            if (u.scheme != "aicoc" || u.host != "join") return null
+            val q = u.rawQuery.orEmpty().split('&').filter { '=' in it }.associate { it.substringBefore('=') to URLDecoder.decode(it.substringAfter('='), "UTF-8") }
+            val host = q["host"]?.takeIf(hostName::matches) ?: return null
+            val port = q["port"]?.toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
+            return RoomLink(host, port, q["code"].orEmpty())
+        }
+    }
+}

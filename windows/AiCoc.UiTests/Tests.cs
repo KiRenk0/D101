@@ -1,0 +1,571 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using AiCoc.App;
+using AiCoc.Core;
+using AiCoc.Core.Net;
+using AiCoc.Core.Play;
+using AiCoc.Tests;
+using SeatControl = AiCoc.Core.Control;
+using ThemeMode = AiCoc.Core.Play.ThemeMode;
+using static AiCoc.UiTests.Driver;
+
+namespace AiCoc.UiTests;
+
+/// <summary>用法：AiCoc.UiTests 截图目录。数据写在临时目录，结束后删除。</summary>
+internal static class Tests
+{
+    private const string Mate = "跑团里扮演调查员";
+    private static int _kp;
+
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        Console.OutputEncoding = System.Text.Encoding.UTF8;
+        Shots = args.Length > 0 ? args[0] : Path.GetFullPath("shots");
+        var data = Directory.CreateTempSubdirectory("aicoc-ui-").FullName;
+        var mock = new MockLlm(Script);
+        var code = Program.Run(data, mock, shell =>
+        {
+            shell.WindowStartupLocation = WindowStartupLocation.Manual;
+            (shell.Left, shell.Top, shell.ShowActivated, shell.ShowInTaskbar) = (-20000, 0, false, false);
+            shell.Loaded += async (_, _) =>
+            {
+                try
+                {
+                    await Settle(500);
+                    await All(mock, data);
+                }
+                catch (Exception e)
+                {
+                    Check("流程完成", false, e.ToString());
+                    try
+                    {
+                        await Shot("failure");
+                    }
+                    catch (Exception x)
+                    {
+                        Console.WriteLine(x.Message);
+                    }
+                }
+                var log = Path.Combine(data, "error.log");
+                Check("没有未处理的错误", !File.Exists(log), File.Exists(log) ? File.ReadAllText(log) : "");
+                shell.Close();
+            };
+        });
+        Directory.Delete(data, true);
+        return code != 0 ? code : ExitCode;
+    }
+
+    private static Reply Script(Seen r, int n)
+    {
+        if (r.Body.Length == 0) return new(Raw: """{"data":[{"id":"mock-1"},{"id":"mock-2"}]}""");
+        var messages = r.Json["messages"]!.AsArray();
+        var system = messages[0]!["content"]!.ToString();
+        var tool = (string)messages[^1]!["role"]! == "tool";
+        if (system.Contains("连接测试")) return new(Calls: [("roll_dice", """{"expr":"1D6"}""")]);
+        if (system.Contains("的助理")) return tool ? new("陈阿四躲在**储油室**。") : new(Calls: [("lookup_module", """{"query":"陈阿四"}""")]);
+        if (system.Contains(Mate)) return new("顾长风按住腰间的枪套，侧身挡在门边。");
+        if (system.Contains("设计一名调查员")) return new("""{"name":"周岚","age":28,"gender":"女","occupation":"记者","residence":"上海","birthplace":"苏州","backstory":"追查失踪案。","items":["相机"]}""");
+        if (system.Contains("分配技能点")) return new("""{"occupation":{"侦查":50,"话术":40},"interest":{"聆听":30}}""");
+        if (system.Contains("规则书的片段里整理要点")) return new("""{"dice":"2d6","low":false,"target":9,"hp":12,"stats":{"体魄":1,"身手":1},"skills":{"搏斗":0},"resources":[{"name":"灯油","max":3,"rest":"long"}],"summary":"掷 2D6 加属性。"}""");
+        if (system.Contains("# 规则书")) return tool ? new("灯芯跳了一下，门闩松开了。")
+            : new("门后传来脚步声。", [("lookup_rules", """{"query":"检定"}"""), ("request_check", """{"character":"许灯","name":"体魄","reason":"推门"}""")]);
+        if (system.Contains("地下城主")) return tool ? new("地精尖叫着退向活板门，铃铛响成一片。")
+            : new("磨坊里弥漫着面粉。", [("request_check", """{"character":"布琳·石炉","name":"察觉","dc":12,"advantage":1,"reason":"地上的面粉"}"""), ("attack", """{"character":"布琳·石炉","weapon":"硬头锤","target":"地精","target_ac":13}"""),
+                ("npc_attack", """{"character":"布琳·石炉","npc":"地精","attack":"弯刀","to_hit":4,"damage":"1D6+2"}"""), ("update_status", """{"character":"布琳·石炉","resources":{"1环法术位":-1},"add_conditions":["祝福"]}""")]);
+        if (tool) return new("木板上的湿脚印从水里一直延伸到灯塔方向，没有返回的痕迹。\n\n*咚。咚。* 远处的闷响又近了一些。");
+        return ++_kp switch
+        {
+            1 => new("渡船靠岸时，雾已经漫过了栈桥。码头上空无一人，只有远处传来缓慢而沉闷的响声，像有人在厚墙后面拍手。", [("set_scene", """{"title":"白礁码头","time":"1925年10月17日 傍晚","description":"浓雾，无人迎接。"}""")]),
+            2 => new("你蹲下身，提灯凑近木板。", [("request_check", """{"investigator":"沈砚秋","skill":"侦查","reason":"查看码头木板"}"""), ("san_check", """{"investigator":"沈砚秋","loss":"1/1D3","reason":"脚印没有脚趾"}"""), ("give_clue", """{"title":"湿脚印","text":"从水里上岸，走向灯塔，没有返回。"}""")]),
+            _ => new("雾更浓了。"),
+        };
+    }
+
+    /// <summary>一直处理掷骰与幸运询问，直到这一轮结束。</summary>
+    private static async Task PlayOut()
+    {
+        for (var quiet = 0; quiet < 4;)
+        {
+            if (Has("接受失败")) await Click("接受失败");
+            else if (Has("掷骰")) await Click("掷骰");
+            else if (Has("停止")) await Settle(40);
+            else
+            {
+                quiet++;
+                await Settle(40);
+                continue;
+            }
+            quiet = 0;
+        }
+    }
+    private static async Task Send(string text)
+    {
+        await Fill("输入内容", text);
+        await Click("发送");
+    }
+
+    private static async Task All(MockLlm mock, string data)
+    {
+        var s = Program.Services;
+
+        // ---------- 设置 ----------
+        await Shot("home-empty");
+        await Click("设置");
+        await Click("添加接口");
+        await Choose("服务商", "DeepSeek");
+        Check("选服务商后带出地址", (await Find<TextBox>("接口地址")).Text == "https://api.deepseek.com/v1");
+        await Fill("接口地址", "http://mock/v1");
+        Driver.All<Wpf.Ui.Controls.PasswordBox>().Single().Password = "E2E-SECRET-KEY";
+        await Click("保存");
+        await UntilText("请填写模型名");
+        Check("保存失败时对话框不关闭", Has("测试连接"));
+        await Click("获取列表");
+        await UntilText("找到 2 个模型");
+        await Fill("模型", "mock-1");
+        await Click("测试连接");
+        await UntilText("可以主持游戏");
+        await Choose("思考", "开启");
+        await Choose("思考强度", "高");
+        await UntilText("取决于服务商");
+        await Click("测试连接");
+        await Until(() => (string?)mock.Requests[^1].Json["reasoning_effort"] == "high", "思考强度随请求发送");
+        await Shot("profile");
+        await Click("保存");
+        await Until(() => s.Store.Profiles().Count == 1, "接口已保存");
+        Check("密钥用于请求", mock.Requests[^1].Headers.Contains("E2E-SECRET-KEY"));
+        Check("密钥没有明文落盘", !Directory.GetFiles(data).Any(f => Read(f).Contains("E2E-SECRET-KEY")));
+        await Until(() => !Has("测试连接"), "对话框关闭");
+        await Shot("settings");
+        await FontChoices(s);
+
+        // ---------- 角色卡 ----------
+        await Click("跑团");
+        await Click("载入示例模组和角色");
+        await Shot("samples");
+        await Click("载入 COC7 示例");
+        await Click("角色卡");
+        await UntilText("沈砚秋");
+        await Shot("characters");
+        await Click("AI 车卡");
+        await Click("开始车卡");
+        await UntilText("由程序按它的意图调整");
+        Check("AI 车卡进入核对页", (await Find<TextBox>("姓名")).Text == "周岚");
+        await Shot("review");
+        await Click("保存角色卡");
+        await Until(() => s.Store.Characters().Count == 3, "保存 AI 角色");
+        await Click("沈砚秋");
+        await Fill("敏捷", "80");
+        Check("改敏捷会带动闪避初始值以外的显示", Texts().Contains("40 / 16"));
+        await Shot("character");
+        await Click("返回");
+        await UntilText("放弃未保存的修改？");
+        await Click("放弃");
+        await UntilText("可导入 Excel");
+        Check("放弃后没有写入", s.Store.Character("sample-shen")!.Attrs.DEX == 60);
+        await Click("手动车卡");
+        await Shot("create1");
+        await Click("快速分配");
+        await Click("确定属性，下一步");
+        await UntilText("信用评级须在 9–30 之间");
+        await Fill("姓名", "阿秋");
+        await Fill("信用评级职业点", "20");
+        await Until(() => !Texts().Contains("信用评级须在 9–30"), "分配合规");
+        await Shot("create2");
+        await Click("保存角色卡");
+        await Click("确定");
+        await Until(() => s.Store.Characters().Any(c => c.Name == "阿秋"), "手动卡保存");
+
+        // ---------- 资料库 ----------
+        await Click("资料库");
+        await Click("雾钟（示例模组）");
+        Check("模组正文默认隐藏", !Texts().Contains("听钟的") && Has("显示内容"));
+        await Shot("book");
+
+        // ---------- AI 主持 ----------
+        await Click("跑团");
+        await Click("新开一局");
+        await Choose("角色卡", "沈砚秋（记者）");
+        await Click("添加一名");
+        await Choose("角色卡", "顾长风（私家侦探）", 1);
+        await Choose("模组", "雾钟（示例模组）");
+        await Shot("new");
+        await Click("开始");
+        await Click("开始故事");
+        await UntilText("像有人在厚墙后面拍手");
+        await PlayOut();
+        await Send("我提灯检查码头的木板");
+        await Until(() => Has("掷骰"), "掷骰确认");
+        await Shot("gate");
+        await PlayOut();
+        var page = Texts();
+        Check("AI 队友先行动", page.IndexOf("按住腰间的枪套", StringComparison.Ordinal) is > 0 and var a && a < page.IndexOf("提灯凑近木板", StringComparison.Ordinal));
+        Check("检定、理智、线索与后续叙述", new[] { "沈砚秋　侦查", "理智检定", "发现线索　湿脚印", "一直延伸到灯塔方向" }.All(page.Contains));
+        Check("AI 队友的请求不含模组真相", mock.Requests.Where(r => r.Body.Contains(Mate)).All(r => !r.Body.Contains("陈阿四")));
+        foreach (var (theme, mode) in new[] { (ThemeName.Archive, ThemeMode.Light), (ThemeName.Archive, ThemeMode.Dark), (ThemeName.Mythos, ThemeMode.Auto), (ThemeName.Plain, ThemeMode.Light), (ThemeName.Plain, ThemeMode.Dark) })
+        {
+            s.SetPrefs(s.Prefs with { Theme = theme, Mode = mode });
+            await Shot($"play-{theme}-{mode}".ToLowerInvariant());
+        }
+        s.SetPrefs(s.Prefs with { Theme = ThemeName.Archive, Mode = ThemeMode.Light, UiFont = "SimHei", TextFont = "KaiTi" });
+        await Shot("fonts-play");
+        s.SetPrefs(s.Prefs with { UiFont = "", TextFont = "" });
+        Shell.Current.Width = 960;
+        await Shot("play-narrow");
+        Shell.Current.Width = 1280;
+        await Click("线索");
+        await Shot("clues");
+        var san = s.Store.Games()[0].Id;
+        await Send("我朝雾里喊了一声");
+        await PlayOut();
+        await UntilText("雾更浓了");
+        // 撤回最近一次发言
+        var speech = Driver.All<TextBlock>().Last(t => new System.Windows.Documents.TextRange(t.ContentStart, t.ContentEnd).Text.Contains("喊了一声"));
+        await ClickUndoNear(speech);
+        await Click("撤回");
+        await Until(() => !Texts().Contains("喊了一声"), "撤回");
+        await Click("返回");
+        await Click("雾钟（示例模组）");
+        await UntilText("一直延伸到灯塔方向");
+        Check("重新打开后进度与撤回都在", !Texts().Contains("喊了一声") && s.Store.Log(san).OfType<RetractEvent>().Any());
+        await Click("结团");
+        await Click("结算");
+        await UntilText("已写回角色卡");
+        await Shot("end");
+        await Click("关闭");
+
+        // ---------- 真人 KP ----------
+        await Click("返回");
+        await Click("新开一局");
+        await Click("我当 KP");
+        await Choose("角色卡", "顾长风（私家侦探）");
+        await Choose("模组", "雾钟（示例模组）");
+        await Click("开始");
+        await Send("你在雾里醒来。");
+        await UntilText("你在雾里醒来。");
+        await Click("让他们行动");
+        await UntilText("按住腰间的枪套");
+        await Click("暗骰，只有我知道结果");
+        await Click("要求检定");
+        await UntilText("仅 KP 可见");
+        await Shot("kp");
+        await Click("助理");
+        await Fill("向助理提问", "守塔人在哪");
+        await Click("提问");
+        await UntilText("储油室");
+        await Shot("helper");
+        await Click("模组");
+        Check("可以浏览模组", (await Find<TextBox>("模组正文")).Text.Contains("听钟的"));
+        await Shot("module");
+
+        // ---------- 开房 ----------
+        await Click("开房");
+        await Fill("端口", "38941");
+        await Click("打开房间");
+        await Click("添加空位");
+        var code = (await Find<TextBlock>("房间码")).Text;
+        await UntilText("空位 2　空位");
+        await Shot("room");
+        await Click("关闭");
+        using (var guest = new RoomGuest(new("127.0.0.1", 38941, code, "小李")))
+        {
+            await UntilText("请求加入这一局");
+            await Shot("join-request");
+            await Click("同意");
+            await Until(() => guest.Status == GuestStatus.Lobby, "选座");
+            guest.Sit("p2", s.Store.Character("sample-shen"));
+            await Until(() => guest.Status == GuestStatus.Playing, "入座");
+            await UntilText("房间 1 人");
+            guest.Act(new SayMsg(Channel.Say, "有人吗"));
+            await UntilText("“有人吗”");
+            Check("房主界面：审批、入座、收发", true);
+        }
+        await Click("返回");
+        await UntilText("离开并关闭房间？");
+        await Click("确定");
+        await UntilText("新开一局");
+
+        // ---------- 加入别人的房间 ----------
+        var game = new Core.Data.Game { Id = "lan", Title = "远方的局", Seats = [new() { Id = Seat.KpId, Name = "KP" }, new() { Id = "p1", Name = "空位", Control = SeatControl.Remote }] };
+        s.Store.Save(game);
+        using (var host = new HostTable(s, "lan"))
+        {
+            host.OpenRoom(38942);
+            await Click("加入房间");
+            await Fill("房间地址", "127.0.0.1:38942");
+            await Fill("房间码", host.RoomSave!.Code);
+            await Fill("你的称呼", "小王");
+            await Click("加入");
+            await Until(() => host.Joins.Count > 0, "加入请求");
+            host.Joins[0].Reply(true);
+            await Choose("自带的角色卡", "阿秋");
+            await Shot("lobby");
+            await Click("坐这里");
+            await host.Session.Narrate("远处传来钟声。");
+            await UntilText("远处传来钟声。");
+            await Send("我听听看");
+            await Until(() => host.View.Log.OfType<MessageEvent>().Any(e => e.Text == "我听听看"), "发言送达");
+            await host.CloseRoom();
+            await UntilText("与房主断开了连接");
+            Check("加入者界面：入座、收发、断线提示", true);
+            await Shot("guest-offline");
+            await Click("返回");
+        }
+
+        // ---------- 同设备多人 ----------
+        s.Store.Save(new Core.Data.Game
+        {
+            Id = "share", Title = "同桌", Seats = [new() { Id = Seat.KpId, Name = "KP", Control = SeatControl.Ai },
+                new() { Id = "p1", Name = "甲", Character = s.Store.Character("sample-shen") }, new() { Id = "p2", Name = "乙", Character = s.Store.Character("sample-gu") }],
+        });
+        s.Store.Append("share", [new MessageEvent(Channel.Narration, "KP", "SEALED_TEXT") { Vis = Core.Visibility.For("p1") }], Seat.KpId);
+        await Click("跑团");
+        await Click("同桌");
+        await UntilText("有一条只给 沈砚秋 的内容");
+        Check("共用屏幕时私密内容先遮住", !Texts().Contains("SEALED_TEXT"));
+        await Click("我是本人，查看");
+        await UntilText("SEALED_TEXT");
+        await Choose("发言角色", "顾长风");
+        await Send("我去敲门");
+        await UntilText("我去敲门");
+        Check("可以切换发言角色", s.Store.Log("share").OfType<MessageEvent>().Last() is { By: "p2" });
+        await Shot("shared");
+        await Click("返回");
+        await Systems(s);
+    }
+
+    /// <summary>D&D、赛博朋克与通用规则的界面流程。</summary>
+    private static async Task Systems(Services s)
+    {
+        await Click("资料库");
+        await Click("载入示例");
+        await Click("载入 赛博朋克 RED 示例");
+        await Click("载入示例");
+        await Click("载入 D&D 5e 示例");
+        await UntilText("磨坊下的灯");
+        await Click("磨坊下的灯（D&D 示例模组）");
+        Check("模组标明适用规则", Texts().Contains("适用规则"));
+        await Click("角色卡");
+        await UntilText("阿迅");
+        await Shot("rpg-characters");
+        await Click("D&D 5e");
+        Check("可以按规则筛选", !Texts().Contains("阿迅") && Texts().Contains("科林·快手"));
+
+        // 手动车卡
+        await Click("手动车卡");
+        await UntilText("把 15、14、13、12、10、8 分给六项属性");
+        await Shot("rpg-create-dnd");
+        await Choose("职业", "法师");
+        await Click("购点");
+        await Fill("智力", "15");
+        await UntilText("共 27 点");
+        await Fill("姓名", "艾拉");
+        await Click("保存角色卡");
+        await Until(() => s.Store.Characters().Any(c => c.Name == "艾拉"), "D&D 卡保存");
+        await Click("升一级");
+        await UntilText("升到 2 级");
+        await Shot("rpg-character-dnd");
+        await Click("保存");
+        var mage = s.Store.Characters().Single(c => c.Name == "艾拉");
+        Check("升级写入等级与法术位", mage.Rpg!.Level == 2 && mage.Rpg.Resources.Single(x => x.Name == "1环法术位").Max == 3);
+        await Click("返回");
+        await Click("手动车卡");
+        await Click("赛博朋克 RED");
+        await UntilText("正好用完 86 点");
+        await Fill("姓名", "零");
+        await Shot("rpg-create-cp");
+        await Click("保存角色卡");
+        await Until(() => s.Store.Characters().Any(c => c.Name == "零"), "赛博朋克卡保存");
+        await Shot("rpg-character-cp");
+        await Click("返回");
+        await Click("手动车卡");
+        await Click("通用规则");
+        await UntilText("通用规则没有固定的车卡步骤");
+        await Fill("姓名", "阿树");
+        await Fill("属性名", "体魄");
+        await Click("添加属性");
+        await Fill("体魄", "-1");
+        await Click("保存角色卡");
+        await Until(() => s.Store.Characters().SingleOrDefault(c => c.Name == "阿树")?.Rpg!.Stats["体魄"] == -1, "通用卡保存，允许负数");
+
+        // AI 主持 D&D
+        await Click("跑团");
+        await Click("新开一局");
+        await Click("D&D 5e");
+        await Choose("角色卡", "布琳·石炉（牧师）");
+        await Choose("模组", "磨坊下的灯（D&D 示例模组）");
+        await Shot("rpg-new");
+        await Click("开始");
+        await Click("开始故事");
+        await UntilText("布琳·石炉　察觉");
+        await PlayOut();
+        await UntilText("铃铛响成一片");
+        var page = Texts();
+        Check("D&D 检定、攻击与法术位", new[] { "布琳·石炉　察觉", "目标 12", "地精　弯刀", "1环法术位", "祝福" }.All(page.Contains));
+        Check("D&D 界面没有 COC 用语", !page.Contains("理智") && !page.Contains("调查员"));
+        await Shot("rpg-play-dnd");
+        await Click(NameStarting("洞悉"));
+        await Click("优势");
+        await Shot("rpg-check");
+        await Click("发起检定");
+        await PlayOut();
+        await UntilText("布琳·石炉　洞悉");
+        await Click("返回");
+
+        // 真人主持赛博朋克
+        await Click("新开一局");
+        await Click("赛博朋克 RED");
+        await Click("我当 KP");
+        await Choose("角色卡", "阿迅（独狼）");
+        await Click("开始");
+        await Click("角色攻击");
+        await Fill("目标", "安保");
+        await Fill("射击难度 DV", "13");
+        await Click("攻击");
+        await UntilText("阿迅　突击步枪");
+        await Click("敌人攻击");
+        await Fill("对手", "锈钉");
+        await Click("攻击");
+        await UntilText("锈钉　手枪");
+        await Click("伤害");
+        await Fill("伤害", "60");
+        await Click("造成伤害");
+        await UntilText("濒死");
+        await Shot("rpg-play-cp");
+        await Click("角色");
+        await UntilText("躯干护甲");
+        await Shot("rpg-sheet-cp");
+        await Click("结团");
+        await Click("结算");
+        await UntilText("已写回角色卡");
+        await Click("关闭");
+        await Click("返回");
+        await Click("设置");
+        Check("设置页有版权说明", Texts().Contains("SRD 5.1"));
+        await RuleBooks(s);
+    }
+
+    /// <summary>规则书：载入、整理要点、按书建卡、AI 主持与真人主持。</summary>
+    /// <summary>界面与内容分别选字体，立即生效，也能恢复。</summary>
+    private static async Task FontChoices(Services s)
+    {
+        async Task Pick(string which, string search, string font)
+        {
+            await Click($"选择{which}");
+            ListBox? List() => Driver.All<ListBox>().FirstOrDefault(l => NameOf(l) == which);
+            await Until(() => List() is not null, "字体列表");
+            await Fill("查找字体", search);
+            await Until(() => List()?.SelectedItem is FontChoice f && f.Name == font, $"选中 {font}");
+            await Shot($"fonts-pick-{font}".ToLowerInvariant());
+            await Click("使用");
+            await Until(() => List() is null, "字体对话框关闭");
+        }
+        // 图标也是用字体画的，不算文字
+        static List<string> Others(params string[] fonts) => [.. Driver.All<TextBlock>().Where(t => t.Text.Any(char.IsLetterOrDigit) && !t.FontFamily.Source.Contains("Fluent") && !fonts.Any(f => t.FontFamily.Source.StartsWith(f, StringComparison.Ordinal))).Select(t => $"{t.Text}={t.FontFamily.Source}").Distinct().Take(8)];
+        static string Preview() => Driver.All<TextBlock>().First(t => new System.Windows.Documents.TextRange(t.ContentStart, t.ContentEnd).Text.Contains("没有人回答")).FontFamily.Source;
+
+        var all = await FontList.All;
+        Check("字体列表把中文字体排在前面", all.Count > 5 && all[0].Chinese && all.Any(f => f.Name == "KaiTi" && f.Chinese) && all.All(f => !f.Name.Contains("Wingdings")), $"{all.Count} 种");
+        await Pick("界面字体", "KaiTi", "KaiTi");
+        Check("界面字体立即生效", s.Prefs.UiFont == "KaiTi" && Preview().StartsWith("KaiTi", StringComparison.Ordinal) && Others("KaiTi").Count == 0, string.Join(" | ", Others("KaiTi")));
+        await Pick("内容字体", "SimHei", "SimHei");
+        Check("内容字体与界面字体互不影响", s.Prefs is { UiFont: "KaiTi", TextFont: "SimHei" } && Preview().StartsWith("SimHei", StringComparison.Ordinal) && Others("KaiTi", "SimHei").Count == 0);
+        Check("字体写入设置", s.Store.Setting<Prefs>("prefs") is { UiFont: "KaiTi", TextFont: "SimHei" });
+        await Shot("fonts-settings");
+        await Click("界面字体恢复默认");
+        await Click("内容字体恢复默认");
+        Check("可以恢复默认字体", s.Prefs is { UiFont: "", TextFont: "" } && Preview().StartsWith("Segoe UI", StringComparison.Ordinal));
+        // 换电脑后字体可能不存在
+        s.SetPrefs(s.Prefs with { UiFont = "没有安装的字体", TextFont = "file:x.ttf" });
+        await Settle();
+        await Shot("fonts-missing");
+        s.SetPrefs(s.Prefs with { UiFont = "", TextFont = "" });
+    }
+
+    private static async Task RuleBooks(Services s)
+    {
+        const string title = "灯火轻规则（示例）";
+        await Click("资料库");
+        await Click("规则书");
+        await UntilText("还没有规则书");
+        await Click("载入示例");
+        await Click("载入 通用规则 示例");
+        await UntilText(title);
+        await Shot("rules-list");
+        await Click(title);
+        await UntilText("规则要点");
+        await Shot("rules-book");
+        await Click("用 AI 整理");
+        await Click("重新整理");
+        await Until(() => s.Store.Book("sample-rules")!.Sheet is { Target: 9 }, "AI 整理要点");
+        await Fill("固定目标值", "8");
+        await Fill("技能与默认值", "搏斗 1，潜行");
+        await Click("保存要点");
+        var sheet = s.Store.Book("sample-rules")!.Sheet!;
+        Check("要点可以手工修改", sheet is { Target: 8, Dice: "2D6", Hp: 12 } && sheet.Skills["搏斗"] == 1 && sheet.Skills["潜行"] == 0);
+
+        await Click("角色卡");
+        await Click("手动车卡");
+        await Click("通用规则");
+        await Choose("按规则书建卡", title);
+        await Fill("姓名", "许灯");
+        await Shot("rules-card");
+        await Click("保存角色卡");
+        await Until(() => s.Store.Characters().SingleOrDefault(c => c.Name == "许灯") is { HpMax: 12 } c && c.Rpg!.Stats["体魄"] == 1 && c.Rpg.Resources.Single().Name == "灯油", "按规则书建卡");
+
+        await Click("跑团");
+        await Click("新开一局");
+        await Click("通用规则");
+        await Choose("角色卡", "许灯");
+        await Click(title);
+        await Shot("rules-new");
+        await Click("开始");
+        await Click("开始故事");
+        await UntilText("许灯　体魄");
+        await PlayOut();
+        await UntilText("灯芯跳了一下");
+        var test = s.Store.Log(s.Store.Games()[0].Id).OfType<TestEvent>().Single().Result;
+        Check("检定按规则书掷骰", test is { Dice: "2D6", Target: 8, Modifier: 1 });
+        await Shot("rules-play");
+        await Click("返回");
+
+        await Click("新开一局");
+        await Click("通用规则");
+        await Click("我当 KP");
+        await Choose("角色卡", "许灯");
+        await Click(title);
+        await Click("开始");
+        await UntilText("要求检定");
+        await Fill("技能或属性", "体魄");
+        await Click("要求检定");
+        await UntilText("许灯　体魄");
+        Check("KP 工具默认用规则书的骰子", s.Store.Log(s.Store.Games()[0].Id).OfType<TestEvent>().Single().Result is { Dice: "2D6", Target: 8 });
+        await Click("模组");
+        await Choose("显示", $"规则书《{title}》");
+        await Until(() => Driver.All<TextBox>().Any(b => b.Text.Contains("睡足一夜恢复 1D6 点生命")), "模组栏显示规则书");
+        await Shot("rules-module");
+        await Click("返回");
+    }
+
+    private static string NameStarting(string head) => Driver.All<System.Windows.Controls.Primitives.ButtonBase>().Select(NameOf).First(n => n.StartsWith(head, StringComparison.Ordinal));
+
+    private static string Read(string f)
+    {
+        using var s = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var r = new StreamReader(s);
+        return r.ReadToEnd();
+    }
+
+    private static async Task ClickUndoNear(DependencyObject e)
+    {
+        for (var p = e; p is not null; p = System.Windows.Media.VisualTreeHelper.GetParent(p))
+        {
+            if (p is not Grid || Driver.All<System.Windows.Controls.Primitives.ButtonBase>(p).FirstOrDefault(b => NameOf(b) == "撤回到这里之前") is not { } b) continue;
+            typeof(System.Windows.Controls.Primitives.ButtonBase).GetMethod("OnClick", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(b, null);
+            await Settle();
+            return;
+        }
+        throw new InvalidOperationException("找不到撤回按钮");
+    }
+}

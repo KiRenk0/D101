@@ -1,0 +1,1 @@
+{"name": "lookup_rules", "description": "在本局的规则书里检索条文。规则细节、数值或特殊能力不确定时先查再裁定。", "parameters": {"type": "object", "properties": {"query": {"type": "string", "description": "要查的规则名称或关键词"}}, "required": ["query"]}}

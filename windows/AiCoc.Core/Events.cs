@@ -1,0 +1,250 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace AiCoc.Core;
+
+/// <summary>公开、仅 KP，或指定座位（KP 始终可见）。</summary>
+[JsonConverter(typeof(VisibilityConverter))]
+public sealed class Visibility
+{
+    public static readonly Visibility Public = new([]);
+    public static readonly Visibility Kp = new([]);
+
+    private Visibility(IReadOnlyList<string> seats) => Seats = seats;
+    public static Visibility For(params IEnumerable<string> seats) => new([.. seats]);
+
+    public IReadOnlyList<string> Seats { get; }
+    public bool IsPublic => ReferenceEquals(this, Public);
+    public bool IsKp => ReferenceEquals(this, Kp);
+
+    public bool CanSee(string viewer) => viewer == Seat.KpId || IsPublic || (!IsKp && Seats.Contains(viewer));
+}
+
+public sealed class VisibilityConverter : JsonConverter<Visibility>
+{
+    public override Visibility Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.String)
+            return reader.GetString() switch { "public" => Visibility.Public, "kp" => Visibility.Kp, _ => throw new JsonException("未知的可见范围") };
+        using var doc = JsonDocument.ParseValue(ref reader);
+        if (doc.RootElement.ValueKind != JsonValueKind.Object || !doc.RootElement.TryGetProperty("seats", out var seats) || seats.ValueKind != JsonValueKind.Array)
+            throw new JsonException("未知的可见范围");
+        return Visibility.For(seats.EnumerateArray().Select(x => x.GetString() ?? "").ToArray());
+    }
+
+    public override void Write(Utf8JsonWriter writer, Visibility value, JsonSerializerOptions options)
+    {
+        if (value.IsPublic) writer.WriteStringValue("public");
+        else if (value.IsKp) writer.WriteStringValue("kp");
+        else
+        {
+            writer.WriteStartObject();
+            writer.WriteStartArray("seats");
+            foreach (var s in value.Seats) writer.WriteStringValue(s);
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+        }
+    }
+}
+
+[JsonConverter(typeof(CamelEnum<Control>))]
+public enum Control { Local, Remote, Ai }
+
+[JsonConverter(typeof(CamelEnum<Channel>))]
+public enum Channel { Narration, Npc, Say, Action, Ooc }
+
+public sealed record Seat
+{
+    public const string KpId = "kp";
+    public required string Id { get; init; }
+    public required string Name { get; init; }
+    public Control Control { get; init; }
+    /// <summary>调查员座位在入座后必有；KP 座位没有</summary>
+    public Character? Character { get; init; }
+
+    [JsonIgnore] public string DisplayName => Character?.Name ?? Name;
+
+    /// <summary>队友只能看到公开信息；自己的卡完整保留。</summary>
+    public Seat PublicFor(string viewer) => Id == viewer || Character is null ? this : this with
+    {
+        Character = Character with { PlayerName = "", Residence = "", Birthplace = "", Skills = [], Weapons = [], Items = [], Cash = "", Backstory = "", Rpg = Character.Rpg is { } r ? new() { Origin = r.Origin, Level = r.Level, Armor = r.Armor, HeadArmor = r.HeadArmor } : null },
+    };
+}
+
+public sealed record Combatant(string Id, string Name, int Dex, string? SeatId = null);
+public sealed record Combat(int Round, int Turn, IReadOnlyList<Combatant> Order);
+public sealed record Scene(string Title, string Description, string? Time);
+public sealed record Summary(int UpToSeq, string Text);
+
+/// <summary>状态变化，只含有改动的字段。</summary>
+public sealed record StatusPatch
+{
+    public int? Hp { get; init; }
+    public int? Mp { get; init; }
+    public int? San { get; init; }
+    public int? Luck { get; init; }
+    public bool? MajorWound { get; init; }
+    public LifeState? Life { get; init; }
+    public Sanity? Sanity { get; init; }
+    public int? DayStartSan { get; init; }
+    public int? SanLostToday { get; init; }
+    public List<string>? Conditions { get; init; }
+    public Dictionary<string, int>? Skills { get; init; }
+    public List<string>? Ticked { get; init; }
+    public List<string>? Items { get; init; }
+    public RpgState? Rpg { get; init; }
+
+    public Status Apply(Status s) => s with
+    {
+        Hp = Hp ?? s.Hp, Mp = Mp ?? s.Mp, San = San ?? s.San, Luck = Luck ?? s.Luck,
+        MajorWound = MajorWound ?? s.MajorWound, Life = Life ?? s.Life, Sanity = Sanity ?? s.Sanity,
+        DayStartSan = DayStartSan ?? s.DayStartSan, SanLostToday = SanLostToday ?? s.SanLostToday,
+        Conditions = Conditions ?? s.Conditions, Skills = Skills ?? s.Skills, Ticked = Ticked ?? s.Ticked, Items = Items ?? s.Items, Rpg = Rpg ?? s.Rpg,
+    };
+}
+
+[JsonPolymorphic(TypeDiscriminatorPropertyName = "type")]
+[JsonDerivedType(typeof(MessageEvent), "message")]
+[JsonDerivedType(typeof(RollEvent), "roll")]
+[JsonDerivedType(typeof(CheckEvent), "check")]
+[JsonDerivedType(typeof(TestEvent), "test")]
+[JsonDerivedType(typeof(SanEvent), "san")]
+[JsonDerivedType(typeof(StatusEvent), "status")]
+[JsonDerivedType(typeof(ClueEvent), "clue")]
+[JsonDerivedType(typeof(SceneEvent), "scene")]
+[JsonDerivedType(typeof(CombatEvent), "combat")]
+[JsonDerivedType(typeof(SummaryEvent), "summary")]
+[JsonDerivedType(typeof(AssistantEvent), "assistant")]
+[JsonDerivedType(typeof(SeatEvent), "seat")]
+[JsonDerivedType(typeof(RetractEvent), "retract")]
+public abstract record GameEvent
+{
+    public string Id { get; init; } = "";
+    public int Seq { get; init; }
+    public long Ts { get; init; }
+    /// <summary>发起者座位</summary>
+    public string By { get; init; } = Seat.KpId;
+    public Visibility Vis { get; init; } = Visibility.Public;
+}
+
+public sealed record MessageEvent(Channel Channel, string Speaker, string Text) : GameEvent;
+public sealed record RollEvent(string Label, DiceResult Result) : GameEvent;
+public sealed record CheckEvent(string CheckId, string? SeatId, string Name, string SkillName, CheckResult Result) : GameEvent
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool Pushed { get; init; }
+    /// <summary>规则自动触发的检定，不能孤注一掷</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool Final { get; init; }
+    public int? LuckSpent { get; init; }
+    public string? Reason { get; init; }
+}
+public sealed record SanEvent(string SeatId, string Reason, string Expr, SanResult Result) : GameEvent;
+public sealed record StatusEvent(string SeatId, StatusPatch Set, string Note) : GameEvent;
+public sealed record ClueEvent(string ClueId, string Title, string Text) : GameEvent;
+public sealed record SceneEvent(string Title, string Description, string? Time = null) : GameEvent;
+public sealed record CombatEvent(Combat? Combat) : GameEvent;
+public sealed record SummaryEvent(int UpToSeq, string Text) : GameEvent;
+/// <param name="Role">user 或 assistant</param>
+public sealed record AssistantEvent(string Role, string Text) : GameEvent;
+public sealed record SeatEvent(Seat Seat) : GameEvent
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool Removed { get; init; }
+}
+/// <summary>作废从 FromSeq 起、到本事件之前的全部事件。日志只追加，联机端才能同步撤回。</summary>
+public sealed record RetractEvent(int FromSeq) : GameEvent;
+
+public sealed class GameState
+{
+    public required IReadOnlyList<GameEvent> Events { get; init; }
+    public required List<Seat> Seats { get; init; }
+    public Dictionary<string, Status> Status { get; } = [];
+    public Scene? Scene { get; set; }
+    public List<ClueEvent> Clues { get; } = [];
+    public Combat? Combat { get; set; }
+    public Summary? Summary { get; set; }
+    public int LastSeq { get; init; }
+}
+
+/// <summary>一局游戏就是一份只追加的事件日志，当前状态由日志推出。</summary>
+public static class GameLog
+{
+    /// <summary>去掉已撤回的事件。</summary>
+    public static List<GameEvent> Live(IEnumerable<GameEvent> log)
+    {
+        var result = new List<GameEvent>();
+        foreach (var e in log)
+        {
+            if (e is RetractEvent r)
+                while (result.Count > 0 && result[^1].Seq >= r.FromSeq) result.RemoveAt(result.Count - 1);
+            else result.Add(e);
+        }
+        return result;
+    }
+
+    public static GameState Replay(IEnumerable<Seat> seats, IReadOnlyList<GameEvent> log)
+    {
+        var s = new GameState { Events = Live(log), Seats = [.. seats], LastSeq = log.Count > 0 ? log[^1].Seq : 0 };
+        foreach (var seat in s.Seats)
+            if (seat.Character is { } c) s.Status[seat.Id] = Core.Status.Initial(c);
+        foreach (var ev in s.Events)
+        {
+            switch (ev)
+            {
+                case StatusEvent e:
+                    if (s.Status.TryGetValue(e.SeatId, out var cur)) s.Status[e.SeatId] = e.Set.Apply(cur);
+                    break;
+                case SceneEvent e:
+                    s.Scene = new(e.Title, e.Description, e.Time);
+                    break;
+                case ClueEvent e:
+                    s.Clues.RemoveAll(c => c.ClueId == e.ClueId);
+                    s.Clues.Add(e);
+                    break;
+                case CombatEvent e:
+                    s.Combat = e.Combat;
+                    break;
+                case SummaryEvent e:
+                    s.Summary = new(e.UpToSeq, e.Text);
+                    break;
+                case SeatEvent e:
+                    var i = s.Seats.FindIndex(x => x.Id == e.Seat.Id);
+                    var old = i < 0 ? null : s.Seats[i];
+                    if (e.Removed)
+                    {
+                        if (i >= 0) s.Seats.RemoveAt(i);
+                        break;
+                    }
+                    if (i >= 0) s.Seats[i] = e.Seat;
+                    else s.Seats.Add(e.Seat);
+                    if (e.Seat.Character is { } c && old?.Character?.Id != c.Id) s.Status[e.Seat.Id] = Core.Status.Initial(c);
+                    break;
+            }
+        }
+        return s;
+    }
+
+    /// <summary>
+    /// 某座位可以收到的日志。玩家设备和 AI 队友的上下文都必须经过这里。
+    /// 摘要和 AI 助理对话可能含模组内幕，不论标记为何，一律只给 KP。
+    /// </summary>
+    public static List<GameEvent> Visible(IEnumerable<GameEvent> log, string viewer) =>
+        viewer == Seat.KpId ? [.. log] : [.. log.Where(e => e is not (SummaryEvent or AssistantEvent) && e.Vis.CanSee(viewer))];
+
+    /// <summary>发往玩家设备的日志只能由这里产生。</summary>
+    public static List<GameEvent> ForDevice(IEnumerable<GameEvent> log, string viewer, int after = 0) =>
+        [.. Visible(log, viewer).Where(e => e.Seq > after).Select(e => e switch
+        {
+            SeatEvent x => x with { Seat = x.Seat.PublicFor(viewer) },
+            StatusEvent x when x.SeatId != viewer => x with { Set = x.Set with { Ticked = null, Skills = null, Items = null, Rpg = x.Set.Rpg is { } r ? r with { Resources = [] } : null } },
+            _ => e,
+        })];
+
+    /// <summary>给事件编号。摘要和助理对话强制为仅 KP 可见。</summary>
+    public static GameEvent Stamp(int lastSeq, GameEvent body, string by, Visibility? vis = null, long? ts = null, string? id = null) => body with
+    {
+        Id = id ?? Guid.NewGuid().ToString(),
+        Seq = lastSeq + 1,
+        Ts = ts ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+        By = by,
+        Vis = body is SummaryEvent or AssistantEvent ? Visibility.Kp : vis ?? Visibility.Public,
+    };
+}

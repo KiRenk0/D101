@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.1" />
+    <PackageReference Include="PdfPig" Version="0.1.16" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- 与 Android 端共用的数据 -->
+    <EmbeddedResource Include="..\..\shared\data\*" LogicalName="%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

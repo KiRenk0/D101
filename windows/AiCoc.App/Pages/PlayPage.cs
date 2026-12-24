@@ -1,0 +1,521 @@
+using System.Windows.Input;
+using System.Windows.Threading;
+using AiCoc.Core.Engine;
+using AiCoc.Core.Net;
+
+namespace AiCoc.App.Pages;
+
+/// <summary>跑团界面：左侧队伍，中间对话，右侧资料与工具。</summary>
+public sealed class PlayPage : PageView
+{
+    private const int PageSize = 150;
+
+    private readonly Table _t;
+    private readonly HostTable? _host;
+    private readonly VStack _banner = new() { Spacing = 8, Margin = new(20, 0, 20, 0) };
+    private readonly VStack _party = new() { Spacing = 14, Margin = new(16) };
+    private readonly VStack _log = new() { Spacing = 12, MaxWidth = 800 };
+    private readonly VStack _entries = new() { Spacing = 12 };
+    private readonly VStack _tail = new() { Spacing = 12 };
+    private readonly ScrollViewer _scroll;
+    private readonly ContentControl _side = new() { Focusable = false };
+    private readonly List<(string Id, string Label, SidePanel Panel)> _panels = [];
+    private readonly List<string> _keys = [];
+    private readonly HashSet<string> _opened = [];
+    private readonly Composer _composer;
+    private SidePanel _panel;
+    private TextBlock? _draftText;
+    private string? _pushing;
+    private int _count = PageSize;
+    private string _tailSig = "", _stateSig = "", _headSig = "", _bannerSig = "";
+    private bool _stick = true, _pending, _closed;
+
+    public PlayPage(Table table)
+    {
+        _t = table;
+        _host = table as HostTable;
+        _log.Children.Add(_entries);
+        _log.Children.Add(_tail);
+        _scroll = Ui.Scroll(_log);
+        _scroll.Padding = new(20, 12, 20, 16);
+        _scroll.ScrollChanged += (_, e) =>
+        {
+            if (e.ExtentHeightChange == 0 && e.ViewportHeightChange == 0) _stick = _scroll.VerticalOffset >= _scroll.ScrollableHeight - 60;
+            else if (_stick) _scroll.ScrollToEnd();
+        };
+        _composer = new(table, () => _stick = true);
+
+        if (_host is not null && table.IsKp) _panels.Add(("tools", "主持", new KpToolsPanel(_host)));
+        _panels.Add(("sheet", "角色", new SheetPanel(table)));
+        _panels.Add(("clues", "线索", new CluesPanel(table)));
+        if (_host is not null && table.IsKp)
+        {
+            _panels.Add(("module", "模组", new ModulePanel(_host)));
+            _panels.Add(("helper", "助理", new HelperPanel(_host)));
+        }
+        _panel = _panels[0].Panel;
+        _side.Content = _panel.View;
+        Content = Layout();
+        _t.Changed += Schedule;
+        _t.Notice += Notice;
+    }
+
+    public override string Title => _t.View.State.Scene?.Title ?? _t.Title;
+    public override string Subtitle => _t.View.State.Scene is { } s ? string.Join(" · ", new[] { s.Time, _t.Title }.Where(x => !string.IsNullOrEmpty(x))) : "尚未开场";
+    public override bool Full => true;
+    public override IEnumerable<UIElement> Actions
+    {
+        get
+        {
+            if (_host is not null) yield return Ui.Btn(_host.Room is { } r ? $"房间 {r.SeatedCount} 人" : "开房", () => PlayDialogs.Room(_host), icon: Icon.PeopleTeam24);
+            yield return Ui.Btn("结团", () => PlayDialogs.End(_t), icon: Icon.Flag24);
+        }
+    }
+
+    public override async Task<bool> CanLeave() => _host?.Room is null || await Shell.Confirm("离开并关闭房间？", "其他玩家会断开连接，进度已经保存。");
+    public override void Closed()
+    {
+        _closed = true;
+        _t.Changed -= Schedule;
+        _t.Notice -= Notice;
+        _t.Dispose();
+    }
+
+    private static void Notice(string text) => Shell.Toast(text, true);
+
+    private Grid Layout()
+    {
+        var g = new Grid();
+        g.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        g.RowDefinitions.Add(new());
+        g.ColumnDefinitions.Add(new() { Width = new(2, GridUnitType.Star), MinWidth = 176, MaxWidth = 232 });
+        g.ColumnDefinitions.Add(new() { Width = new(5, GridUnitType.Star), MinWidth = 300 });
+        g.ColumnDefinitions.Add(new() { Width = new(3.4, GridUnitType.Star), MinWidth = 300, MaxWidth = 372 });
+        void Put(UIElement e, int row, int col, int span = 1)
+        {
+            Grid.SetRow(e, row);
+            Grid.SetColumn(e, col);
+            Grid.SetColumnSpan(e, span);
+            g.Children.Add(e);
+        }
+        Border Pane(UIElement child, Thickness line) => new Border { Child = child, BorderThickness = line }.Res(Border.BackgroundProperty, "Panel").Res(Border.BorderBrushProperty, "Line");
+
+        var tabs = Ui.Segments(_panels.Select(p => new Option(p.Id, p.Label)), _panels[0].Id, id =>
+        {
+            _panel = _panels.Find(p => p.Id == id).Panel;
+            _panel.Update(_t.View);
+            _side.Content = _panel.View;
+        });
+        tabs.Margin = new(14, 12, 14, 8);
+        var side = new DockPanel();
+        DockPanel.SetDock(tabs, Dock.Top);
+        side.Children.Add(tabs);
+        side.Children.Add(_side);
+
+        var talk = new DockPanel();
+        var input = Pane(_composer.View, new(0, 1, 0, 0));
+        DockPanel.SetDock(input, Dock.Bottom);
+        talk.Children.Add(input);
+        talk.Children.Add(_scroll);
+
+        Put(_banner, 0, 0, 3);
+        Put(Pane(Ui.Scroll(_party), new(0, 1, 1, 0)), 1, 0);
+        Put(new Border { Child = talk, BorderThickness = new(0, 1, 0, 0) }.Res(Border.BorderBrushProperty, "Line"), 1, 1);
+        Put(Pane(side, new(1, 1, 0, 0)), 1, 2);
+        return g;
+    }
+
+    // ---------- 更新 ----------
+
+    /// <summary>流式输出时变化很频繁，合并到下一次空闲再刷新。</summary>
+    private void Schedule()
+    {
+        if (_pending) return;
+        _pending = true;
+        Dispatcher.BeginInvoke(Refresh, DispatcherPriority.Background);
+    }
+
+    public override void Refresh()
+    {
+        _pending = false;
+        if (_closed) return;
+        var v = _t.View;
+        UpdateBanner();
+        UpdateLog(v);
+        UpdateTail(v);
+        _composer.Update(v);
+        var sig = $"{v.Log.Count}|{_t.Busy}|{v.State.Seats.Count}";
+        if (sig != _stateSig)
+        {
+            _stateSig = sig;
+            UpdateParty(v.State);
+            _panel.Update(v);
+        }
+        else if (_panel is HelperPanel) _panel.Update(v);
+        var head = $"{Title}|{Subtitle}|{_host?.Room?.SeatedCount}";
+        if (head == _headSig) return;
+        _headSig = head;
+        if (IsLoaded) Shell.UpdateHeader();
+    }
+
+    private void UpdateBanner()
+    {
+        var denied = (_t as GuestTable)?.Guest is { Status: GuestStatus.Denied } g ? g.Reason : null;
+        var sig = $"{_t.Offline}|{denied}|{string.Join(',', _host?.Joins.Select(j => j.ClientId) ?? [])}";
+        if (sig == _bannerSig) return;
+        _bannerSig = sig;
+        _banner.Children.Clear();
+        if (denied is not null) _banner.Children.Add(Ui.Note(Ui.Text($"已离开房间：{denied}"), "Danger"));
+        else if (_t.Offline) _banner.Children.Add(Ui.Note(Ui.Text("与房主断开了连接，正在重连…"), "Danger"));
+        foreach (var j in _host?.Joins ?? [])
+            _banner.Children.Add(Ui.Note(Ui.Row(Ui.Text($"{j.Name}（{j.Address}）请求加入这一局。").Grow(200), Ui.Btn("拒绝", () => j.Reply(false)), Ui.Btn("同意", () => j.Reply(true), Look.Primary))));
+        _banner.Margin = _banner.Children.Count > 0 ? new(20, 0, 20, 12) : new(20, 0, 20, 0);
+    }
+
+    private void UpdateParty(GameState s)
+    {
+        _party.Children.Clear();
+        foreach (var seat in s.Seats.Where(x => x.Character is not null))
+        {
+            var c = seat.Character!;
+            var st = s.Status[seat.Id];
+            var flags = string.Join(" · ", Prompts.Flags(st));
+            _party.Children.Add(Ui.Row(Ui.Avatar(c), Ui.Col(5,
+                Ui.Row(Ui.Text(c.Name, 14, true), Ui.Muted(seat.Control == SeatControl.Ai ? "AI" : seat.Name, 12)),
+                Bar("生命", st.Hp, c.Derived.HpMax, "Danger"), c.Rpg is null ? Bar("理智", st.San, 99, "Accent") : null,
+                c.System == RuleSystem.Cpred && c.Rpg!.Stats.TryGetValue("幸运", out var luck) ? Bar("幸运", st.Luck, luck, "Accent") : null, // 联机时看不到队友的幸运上限
+                c.System == RuleSystem.Dnd5e ? Ui.Muted($"护甲等级 {c.Rpg!.Armor}{(st.Rpg?.TempHp > 0 ? $"　临时生命 {st.Rpg.TempHp}" : "")}", 12) : null,
+                flags.Length > 0 ? Ui.Text(flags, 12, color: "Danger") : null,
+                _host is not null && _t.IsKp && seat.Control == SeatControl.Ai ? Ui.Btn("让他们行动", () => _host.MateTurn(seat.Id), busy: "思考中…").Enabled(!_t.Busy) : null).Grow(110)));
+        }
+        if (s.Combat is not { } f) return;
+        _party.Children.Add(Ui.Box(Ui.Col(4, [Ui.Text($"战斗 第 {f.Round} 轮", 14, true),
+            .. f.Order.Select((x, i) => Ui.Text($"{(i == f.Turn ? "▶ " : "　 ")}{x.Name}　{x.Dex}", 13, i == f.Turn, i == f.Turn ? "Mark" : "Ink"))]), "Panel2", null, 12, 6));
+    }
+
+    private static Grid Bar(string label, int value, int max, string color)
+    {
+        var part = max > 0 ? Math.Clamp((double)value / max, 0, 1) : 0;
+        var fill = new Grid { Opacity = 0.35 };
+        fill.ColumnDefinitions.Add(new() { Width = new(part, GridUnitType.Star) });
+        fill.ColumnDefinitions.Add(new() { Width = new(1 - part, GridUnitType.Star) });
+        fill.Children.Add(new Border { CornerRadius = new(3) }.Res(Border.BackgroundProperty, color));
+        var text = Ui.Num($"{label} {value}/{max}", 12);
+        text.Margin = new(7, 0, 0, 0);
+        var g = new Grid { Height = 20 }.Name($"{label} {value}/{max}");
+        g.Children.Add(new Border { CornerRadius = new(3) }.Res(Border.BackgroundProperty, "Panel2"));
+        g.Children.Add(fill);
+        g.Children.Add(text);
+        return g;
+    }
+
+    // ---------- 对话 ----------
+
+    private void UpdateLog(View v)
+    {
+        var events = v.State.Events;
+        var checks = events.OfType<CheckEvent>().ToLookup(e => e.CheckId);
+        bool Shown(GameEvent e) => e switch
+        {
+            SummaryEvent or AssistantEvent or SeatEvent => false,
+            StatusEvent s => s.Note.Length > 0,
+            // 花费幸运后会再记一次，只显示后一次
+            CheckEvent c => c.LuckSpent is > 0 || !checks[c.CheckId].Any(x => x.LuckSpent is > 0),
+            _ => true,
+        };
+        var items = events.Where(Shown).ToList();
+        var more = items.Count > _count;
+        if (more) items = items[^_count..];
+        bool CanPush(CheckEvent c) => c.SeatId is { } id && id != Seat.KpId && _t.Mine.Contains(id) && !c.Final && !c.Pushed && !c.Vis.IsKp && c.SkillName != "幸运" && checks[c.CheckId].Last().Id == c.Id && Rules.CanPush(c.Result) && !_t.Busy;
+        var next = items.Select(e => ($"{e.Id}|{(e is CheckEvent c && CanPush(c) ? _pushing == c.Id ? 2 : 1 : 0)}|{_opened.Contains(e.Id)}", Event: (GameEvent?)e)).ToList();
+        if (more) next.Insert(0, ("more", null));
+
+        // 只重建从第一处不同开始的部分
+        var same = 0;
+        while (same < next.Count && same < _keys.Count && next[same].Item1 == _keys[same]) same++;
+        if (_keys.Count > same)
+        {
+            _entries.Children.RemoveRange(same, _keys.Count - same);
+            _keys.RemoveRange(same, _keys.Count - same);
+        }
+        foreach (var (key, e) in next.Skip(same))
+        {
+            _keys.Add(key);
+            _entries.Children.Add(e is null ? Ui.Btn("显示更早的记录", () =>
+            {
+                _stick = false;
+                _count += 200;
+                Refresh();
+            }) : Entry(e, v.State, e is CheckEvent c && CanPush(c)));
+        }
+    }
+
+    private void UpdateTail(View v)
+    {
+        var draft = _t.Draft is { Private: false } d ? d : null;
+        var gates = _t.Gates.Where(g => _t.Mine.Contains(g.SeatId)).ToList();
+        var sig = $"{draft?.SeatId}|{string.Join(',', gates.Select(g => g.Id))}|{_t.Busy}|{_keys.Count == 0}";
+        if (sig != _tailSig)
+        {
+            _tailSig = sig;
+            _tail.Children.Clear();
+            _draftText = null;
+            if (_keys.Count == 0 && draft is null && !_t.Busy)
+                _tail.Children.Add(_t.IsKp ? Ui.Empty("由你开场。可以在下方直接叙述，或用“主持”栏设置场景。") : _host is null ? Ui.Empty("等待开场。")
+                    : Ui.Empty("一切就绪。", Ui.Btn("开始故事", _t.Advance, Look.Primary, Icon.Play24)));
+            if (draft is not null)
+            {
+                _draftText = Ui.Rich("");
+                var speaker = draft.SeatId == Seat.KpId ? null : v.State.Seats.Find(s => s.Id == draft.SeatId)?.DisplayName;
+                _tail.Children.Add(speaker is null ? Ui.Box(_draftText) : Ui.Box(Ui.Col(2, Ui.Muted(speaker), _draftText), "Panel2", null));
+            }
+            foreach (var g in gates)
+            {
+                var name = v.State.Seats.Find(s => s.Id == g.SeatId)?.DisplayName ?? "";
+                var box = Ui.Box(Ui.Col(10, Ui.Text($"{name}　{g.Text}", 15, true), Ui.Row(g.Kind == GateKind.Roll ? [Ui.Btn("掷骰", () => _t.Answer(g.Id, true), Look.Primary)]
+                    : [Ui.Btn($"花费 {g.Cost} 点幸运，改为成功", () => _t.Answer(g.Id, true), Look.Primary), Ui.Btn("接受失败", () => _t.Answer(g.Id, false))])), line: "Accent");
+                box.BorderThickness = new(2);
+                _tail.Children.Add(box);
+            }
+            if (_t.Busy && draft is null && gates.Count == 0) _tail.Children.Add(Ui.Row(new Wpf.Ui.Controls.ProgressRing { IsIndeterminate = true, Width = 18, Height = 18 }, Ui.Muted("正在构思…")));
+        }
+        if (_draftText is not null && draft is not null) Ui.SetRich(_draftText, draft.Text);
+    }
+
+    private static string Quoted(string s) => $"“{s.Trim('“', '”', '"', '「', '」')}”";
+
+    private UIElement Entry(GameEvent ev, GameState s, bool canPush)
+    {
+        string Who(string id) => s.Seats.Find(x => x.Id == id)?.DisplayName ?? id;
+        var only = string.Join('、', ev.Vis.Seats.Select(Who));
+        // 共用屏幕时，私密内容要由本人点开
+        var shared = !_t.IsKp && _t.Mine.Count(x => x != Seat.KpId) > 1 && !ev.Vis.IsPublic && !ev.Vis.IsKp;
+        if (shared && !_opened.Contains(ev.Id))
+            return Ui.Note(Ui.Row(Ui.Text($"有一条只给 {only} 的内容").Grow(160), Ui.Btn("我是本人，查看", () => Reveal(ev.Id, true))));
+
+        UIElement body = ev switch
+        {
+            MessageEvent { Channel: Channel.Narration } e => Ui.Box(Ui.Rich(e.Text, 16)),
+            MessageEvent { Channel: Channel.Npc } e => Ui.Note(Ui.Col(2, Ui.Muted(e.Speaker), Ui.Rich(Quoted(e.Text)))),
+            MessageEvent { Channel: Channel.Ooc } e => Ui.Muted($"{e.Speaker}（场外）：{e.Text}").Story(),
+            MessageEvent e => Ui.Box(Ui.Col(2, Ui.Muted(e.Speaker), Ui.Rich(e.Channel == Channel.Say ? Quoted(e.Text) : e.Text)), _t.Mine.Contains(e.By) ? "Mine" : "Panel2", null),
+            RollEvent e => Small(Ui.Row(Ui.Text($"{e.Label}：{e.Result.Expr} ="), Ui.Num(e.Result.Total.ToString(), 16, true), e.Result.Groups.Any(g => g.Rolls.Length > 1) ? Ui.Muted($"[{string.Join(", ", e.Result.Groups.SelectMany(g => g.Rolls))}]") : null)),
+            CheckEvent e => CheckCard(e, canPush),
+            TestEvent e => Card(Ui.Col(2, Ui.Text($"{e.Name}　{e.SkillName}", 14, true), string.IsNullOrEmpty(e.Reason) ? null : Ui.Muted(e.Reason),
+                    Ui.Num(string.Join("　", new[] { RpgRules.Formula(e.Result), RpgRules.Goal(e.Result) }.Where(x => x.Length > 0))), e.Result.Parts.Length > 0 ? Ui.Muted(e.Result.Parts, 12) : null),
+                e.Result.Outcome == Outcome.None ? e.Result.Total.ToString() : RpgRules.Name(e.Result.Outcome), e.Result.Success || e.Result.Outcome == Outcome.None, e.Result.Outcome is Outcome.Critical or Outcome.Fumble),
+            SanEvent e => Card(Ui.Col(2, Ui.Text($"{Who(e.SeatId)}　理智检定", 14, true), e.Reason.Length > 0 ? Ui.Muted(e.Reason) : null, Ui.Num($"{e.Result.Roll.Value} / {e.Result.Before}　损失 {e.Result.Loss}")),
+                e.Result.Permanent ? "永久疯狂" : e.Result.Fumble ? "大失败" : e.Result.Success ? "稳住" : "动摇", e.Result.Success, e.Result.Fumble || e.Result.Permanent),
+            StatusEvent e => Small(Ui.Text($"{Who(e.SeatId)}：{e.Note}", 13)),
+            ClueEvent e => Ui.Note(Ui.Col(2, Ui.Text($"发现线索　{e.Title}", 14, true), Ui.Text(e.Text).Story())),
+            SceneEvent e => SceneLine(e),
+            CombatEvent { Combat: { } c } => Small(Ui.Text($"战斗第 {c.Round} 轮，轮到 {c.Order[c.Turn].Name}", 13)),
+            _ => Small(Ui.Text("战斗结束", 13)),
+        };
+        if (!ev.Vis.IsPublic)
+            body = Ui.Col(4, body, Ui.Row(Ui.Text(ev.Vis.IsKp ? "仅 KP 可见" : $"仅 {only} 可见", 12, color: "Mark"), shared ? Ui.Btn("收起", () => Reveal(ev.Id, false)) : null));
+        if (_host is null) return body;
+
+        // 鼠标移上来时显示撤回按钮
+        var undo = Ui.IconBtn(Icon.ArrowUndo24, "撤回到这里之前", async () =>
+        {
+            if (await Shell.Confirm("撤回到这里之前？", "这一条以及之后的所有内容都会作废，包括掷骰和伤害。", "撤回", true)) await _host.Session.RetractFrom(ev.Seq);
+        });
+        undo.HorizontalAlignment = HorizontalAlignment.Right;
+        undo.VerticalAlignment = VerticalAlignment.Top;
+        undo.Opacity = 0.3;
+        var g = new Grid { Background = Brushes.Transparent };
+        g.ColumnDefinitions.Add(new());
+        g.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        g.Children.Add(body);
+        Grid.SetColumn(undo, 1);
+        g.Children.Add(undo);
+        g.MouseEnter += (_, _) => undo.Opacity = 1;
+        g.MouseLeave += (_, _) => undo.Opacity = 0.3;
+        return g;
+    }
+
+    private void Reveal(string id, bool open)
+    {
+        if (open) _opened.Add(id);
+        else _opened.Remove(id);
+        Refresh();
+    }
+
+    private static Border Small(UIElement child) => Ui.Box(child, "Panel", null, 12, 6);
+
+    private static UIElement SceneLine(SceneEvent e)
+    {
+        var parts = new[] { Ui.Head(e.Title, 18), e.Time is { Length: > 0 } ? Ui.Muted(e.Time) : null, e.Description.Length > 0 ? Ui.Text(e.Description).Story() : null };
+        foreach (var p in parts)
+            if (p is not null) p.TextAlignment = TextAlignment.Center;
+        var b = Ui.Box(Ui.Col(2, parts), "Panel", "Line", 16, 0);
+        b.BorderThickness = new(0, 1, 0, 1);
+        return b;
+    }
+
+    /// <param name="solid">大成功与大失败用实底，一眼能看出来</param>
+    private static Border Card(UIElement body, string verdict, bool good, bool solid)
+    {
+        var color = good ? "Good" : "Danger";
+        var t = Ui.Head(verdict, 16).Res(TextBlock.ForegroundProperty, solid ? "Panel" : color);
+        var stamp = new Border { Child = t, Padding = new(10, 2, 10, 2), BorderThickness = new(2), CornerRadius = new(3), VerticalAlignment = VerticalAlignment.Center }.Res(Border.BorderBrushProperty, color);
+        if (solid) stamp.Res(Border.BackgroundProperty, color);
+        if (S.Prefs.Theme == ThemeName.Archive) stamp.RenderTransform = new RotateTransform(-4, 40, 14);
+        return Ui.Box(Ui.Row(((FrameworkElement)body).Grow(180), stamp));
+    }
+
+    private Border CheckCard(CheckEvent e, bool canPush)
+    {
+        var r = e.Result;
+        var notes = new List<string> { $"{r.Roll.Value} / {r.Target}" };
+        if (r.Difficulty != Difficulty.Regular) notes.Add($"（{Rules.Name(r.Difficulty)}）");
+        if (r.Roll.Bonus != 0) notes.Add($"　{(r.Roll.Bonus > 0 ? "奖励" : "惩罚")}骰 {string.Join('·', r.Roll.Tens.Select(t => t * 10))}");
+        if (e.LuckSpent is > 0) notes.Add($"　幸运 −{e.LuckSpent}");
+        UIElement? push = null;
+        if (canPush && _pushing != e.Id)
+            push = Ui.Btn("孤注一掷", () =>
+            {
+                _pushing = e.Id;
+                Refresh();
+            });
+        else if (canPush)
+        {
+            var how = Ui.Input("", _ => { }, "你打算怎样豁出去？失败的后果会更严重", 500).Name("如何孤注一掷");
+            push = Ui.Row(how.Grow(200), Ui.Btn("重掷", async () =>
+            {
+                if (how.Text.Trim().Length == 0) throw new CocException("请先写明你打算怎样豁出去");
+                _pushing = null;
+                await _t.Push(e.CheckId, how.Text);
+            }, Look.Danger), Ui.Btn("算了", () =>
+            {
+                _pushing = null;
+                Refresh();
+            }));
+        }
+        var miss = !r.Success && r.Level is not (Level.Fail or Level.Fumble);
+        return Card(Ui.Col(4, Ui.Text($"{e.Name}　{(e.Pushed ? "孤注一掷 " : "")}{e.SkillName}", 14, true), string.IsNullOrEmpty(e.Reason) ? null : Ui.Muted(e.Reason), Ui.Num(string.Concat(notes)), push),
+            miss ? $"{Rules.Name(r.Level)}，未达难度" : Rules.Name(r.Level), r.Success, r.Level is Level.Critical or Level.Fumble);
+    }
+}
+
+/// <summary>对话下方的输入区。</summary>
+internal sealed class Composer
+{
+    private readonly Table _t;
+    private readonly HostTable? _host;
+    private readonly Action _onSend;
+    private readonly Flow _tools = new() { Spacing = 6 };
+    private readonly UiTextBox _text, _npc;
+    private readonly UiButton _send;
+    private readonly Flow _dice;
+    private string _seat = "", _mode = "", _to = "public", _sig = "";
+    private bool _secret;
+
+    public UIElement View { get; }
+
+    public Composer(Table t, Action onSend)
+    {
+        (_t, _host, _onSend) = (t, t as HostTable, onSend);
+        _text = Ui.Input("", _ => UpdateSend(), multiline: true).Name("输入内容").Story();
+        _text.MinHeight = 60;
+        _text.MaxHeight = 200;
+        _text.PreviewKeyDown += async (_, e) =>
+        {
+            // 输入法选词时的回车是 ImeProcessed，不会走到这里
+            if (e.Key != Key.Enter || Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) return;
+            e.Handled = true;
+            if (_send!.IsEnabled) await Send();
+        };
+        _npc = Ui.Input("", _ => { }, "NPC 名字", 40).Name("NPC 名字");
+        _npc.Width = 130;
+        _send = new() { Content = "发送", Appearance = Look.Primary, VerticalAlignment = VerticalAlignment.Stretch, MinWidth = 76 };
+        _send.Name("发送");
+        _send.Click += async (_, _) => await Send();
+        var expr = Ui.Input("1D6", _ => { }, max: 100).Name("骰子表达式");
+        expr.Width = 110;
+        _dice = Ui.Row([.. new[] { "1D100", "1D20", "1D10", "1D8", "1D6", "1D4", "1D3" }.Select(x => Ui.Btn(x, () => _t.Roll(x))), expr, Ui.Btn("掷", () => _t.Roll(expr.Text))]);
+        _dice.Visibility = Visibility.Collapsed;
+        View = new Border { Child = Ui.Col(8, _tools, _dice, Ui.Row(_text.Grow(160), _send)), Padding = new(16, 10, 16, 12) };
+    }
+
+    private Seat? Me(GameState s) => s.Seats.Find(x => x.Id == _seat && _t.Mine.Contains(x.Id)) ?? s.Seats.Find(x => _t.Mine.Contains(x.Id));
+    private void UpdateSend()
+    {
+        if (_send is null) return;
+        var me = Me(_t.View.State);
+        _send.IsEnabled = me is not null && _text.Text.Trim().Length > 0 && (!_t.Busy || me.Id == Seat.KpId);
+    }
+
+    public void Update(View v)
+    {
+        UpdateSend();
+        var s = v.State;
+        var me = Me(s);
+        var aiKp = s.Seats.Find(x => x.Id == Seat.KpId)?.Control == SeatControl.Ai;
+        var last = s.Events.OfType<MessageEvent>().LastOrDefault();
+        var mates = _host?.Mates.Count ?? 0;
+        var sig = $"{me?.Id}|{_mode}|{string.Join(',', s.Seats.Select(x => x.Id + x.DisplayName + x.Control))}|{_t.Busy}|{last is null}|{last?.By}|{mates}";
+        if (sig == _sig) return;
+        _sig = sig;
+        _tools.Children.Clear();
+        _text.IsEnabled = me is not null;
+        if (me is null)
+        {
+            _tools.Children.Add(Ui.Muted("你不在座位上，只能旁观。"));
+            return;
+        }
+        var kp = me.Id == Seat.KpId;
+        Option[] modes = kp ? [new("Narration", "叙述"), new("Npc", "NPC"), new("Ooc", "场外")] : [new("Action", "行动"), new("Say", "说话"), new("Ooc", "场外")];
+        if (modes.All(m => m.Value != _mode)) _mode = modes[0].Value;
+        _text.PlaceholderText = kp ? "叙述场景或扮演 NPC" : _t.Busy ? "可以先写好，等这一轮结束再发送" : $"{me.DisplayName}要做什么？（回车发送，Shift+回车换行）";
+
+        void Add(UIElement e) => _tools.Children.Add(e);
+        var mine = s.Seats.Where(x => _t.Mine.Contains(x.Id)).ToList();
+        if (mine.Count > 1) Add(Ui.Select(mine.Select(x => new Option(x.Id, x.DisplayName)), me.Id, x =>
+        {
+            _seat = x;
+            Update(_t.View);
+        }).Name("发言角色"));
+        Add(Ui.Segments(modes, _mode, m =>
+        {
+            _mode = m;
+            Update(_t.View);
+        }));
+        if (kp && _mode == "Npc") Add(_npc);
+        if (kp && _mode != "Ooc")
+            Add(Ui.Select([new("public", "所有人"), new("kp", "仅自己备注"), .. Core.Engine.Actions.Investigators(s).Select(x => new Option(x.Id, $"只给 {x.DisplayName}"))], _to, x => _to = x).Name("谁能看到"));
+        if (!kp && _mode != "Ooc") Add(Ui.Check("只让 KP 知道", _secret, x => _secret = x));
+        Add(Ui.Btn("骰子", () => { _dice.Visibility = _dice.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible; }));
+        if (_t.Busy)
+        {
+            if (_host is not null) Add(Ui.Btn("停止", _host.Stop, Look.Danger, Icon.Stop24));
+            return;
+        }
+        if (_host is not null && aiKp && last?.By == Seat.KpId) Add(Ui.Btn("重新生成", _host.Regenerate, icon: Icon.ArrowClockwise24));
+        if (aiKp && last is not null) Add(Ui.Btn("KP 继续", _t.Advance, icon: Icon.Play24).Tip("不发言，直接让 KP 继续"));
+        if (_host is not null && kp && mates > 0) Add(Ui.Btn("AI 全体行动", _host.Advance));
+    }
+
+    private async Task Send()
+    {
+        if (Me(_t.View.State) is not { } me) return;
+        var text = _text.Text.Trim();
+        var mode = Enum.Parse<Channel>(_mode);
+        _text.Text = "";
+        _onSend();
+        var ok = await Ui.Attempt(() =>
+        {
+            if (me.Id != Seat.KpId || _host is null) return _t.Say(me.Id, mode, text, _secret && mode != Channel.Ooc);
+            var vis = _to switch { "public" => Vis.Public, "kp" => Vis.Kp, _ => Vis.For(_to) };
+            return mode switch
+            {
+                Channel.Npc => _host.Session.Npc(_npc.Text, text, vis),
+                Channel.Ooc => _host.Session.Say(Seat.KpId, Channel.Ooc, text),
+                _ => _host.Session.Narrate(text, vis),
+            };
+        });
+        // 没发出去就把文字还给用户；已经入库的不要重复
+        if (!ok && _text.Text.Length == 0 && !_t.View.Log.TakeLast(12).Any(e => e is MessageEvent m && m.Text == text)) _text.Text = text;
+    }
+}

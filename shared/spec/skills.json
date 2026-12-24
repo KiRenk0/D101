@@ -1,0 +1,1167 @@
+[
+ {
+  "fn": "normalizeSkill",
+  "in": "信用",
+  "out": {
+   "name": "信用评级",
+   "known": true,
+   "base": 0
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "信誉",
+  "out": {
+   "name": "信用评级",
+   "known": true,
+   "base": 0
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "克苏鲁",
+  "out": {
+   "name": "克苏鲁神话",
+   "known": true,
+   "base": 0
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "CM",
+  "out": {
+   "name": "克苏鲁神话",
+   "known": true,
+   "base": 0
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "计算机",
+  "out": {
+   "name": "计算机使用",
+   "known": true,
+   "base": 5
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "电脑",
+  "out": {
+   "name": "计算机使用",
+   "known": true,
+   "base": 5
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "汽车",
+  "out": {
+   "name": "汽车驾驶",
+   "known": true,
+   "base": 20
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "驾驶汽车",
+  "out": {
+   "name": "汽车驾驶",
+   "known": true,
+   "base": 20
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "驾驶",
+  "out": {
+   "name": "汽车驾驶",
+   "known": true,
+   "base": 20
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "斗殴",
+  "out": {
+   "name": "格斗:斗殴",
+   "known": true,
+   "base": 25
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "格斗",
+  "out": {
+   "name": "格斗:斗殴",
+   "known": true,
+   "base": 25
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "手枪",
+  "out": {
+   "name": "射击:手枪",
+   "known": true,
+   "base": 20
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "步枪",
+  "out": {
+   "name": "射击:步枪/霰弹枪",
+   "known": true,
+   "base": 25
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "霰弹枪",
+  "out": {
+   "name": "射击:步枪/霰弹枪",
+   "known": true,
+   "base": 25
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "散弹枪",
+  "out": {
+   "name": "射击:步枪/霰弹枪",
+   "known": true,
+   "base": 25
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "射击:步枪",
+  "out": {
+   "name": "射击:步枪/霰弹枪",
+   "known": true,
+   "base": 25
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "射击:霰弹枪",
+  "out": {
+   "name": "射击:步枪/霰弹枪",
+   "known": true,
+   "base": 25
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "步霰",
+  "out": {
+   "name": "射击:步枪/霰弹枪",
+   "known": true,
+   "base": 25
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "剑",
+  "out": {
+   "name": "格斗:剑",
+   "known": true,
+   "base": 20
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "斧",
+  "out": {
+   "name": "格斗:斧",
+   "known": true,
+   "base": 15
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "矛",
+  "out": {
+   "name": "格斗:矛",
+   "known": true,
+   "base": 20
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "鞭",
+  "out": {
+   "name": "格斗:鞭",
+   "known": true,
+   "base": 5
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "冲锋枪",
+  "out": {
+   "name": "射击:冲锋枪",
+   "known": true,
+   "base": 15
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "机枪",
+  "out": {
+   "name": "射击:机枪",
+   "known": true,
+   "base": 10
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "弓",
+  "out": {
+   "name": "射击:弓",
+   "known": true,
+   "base": 15
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "弓箭",
+  "out": {
+   "name": "射击:弓",
+   "known": true,
+   "base": 15
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "弓术",
+  "out": {
+   "name": "射击:弓",
+   "known": true,
+   "base": 15
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "重武器",
+  "out": {
+   "name": "射击:重武器",
+   "known": true,
+   "base": 10
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "图书馆",
+  "out": {
+   "name": "图书馆使用",
+   "known": true,
+   "base": 20
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "图书馆利用",
+  "out": {
+   "name": "图书馆使用",
+   "known": true,
+   "base": 20
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "侦察",
+  "out": {
+   "name": "侦查",
+   "known": true,
+   "base": 25
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "观察",
+  "out": {
+   "name": "侦查",
+   "known": true,
+   "base": 25
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "自然学",
+  "out": {
+   "name": "博物学",
+   "known": true,
+   "base": 10
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "自然",
+  "out": {
+   "name": "博物学",
+   "known": true,
+   "base": 10
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "领航",
+  "out": {
+   "name": "导航",
+   "known": true,
+   "base": 10
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "开锁",
+  "out": {
+   "name": "锁匠",
+   "known": true,
+   "base": 1
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "撬锁",
+  "out": {
+   "name": "锁匠",
+   "known": true,
+   "base": 1
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "重型操作",
+  "out": {
+   "name": "操作重型机械",
+   "known": true,
+   "base": 1
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "重型机械",
+  "out": {
+   "name": "操作重型机械",
+   "known": true,
+   "base": 1
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "操作重型机器",
+  "out": {
+   "name": "操作重型机械",
+   "known": true,
+   "base": 1
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "取悦",
+  "out": {
+   "name": "魅惑",
+   "known": true,
+   "base": 15
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "魅力",
+  "out": {
+   "name": "魅惑",
+   "known": true,
+   "base": 15
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "口才",
+  "out": {
+   "name": "话术",
+   "known": true,
+   "base": 5
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "快速交谈",
+  "out": {
+   "name": "话术",
+   "known": true,
+   "base": 5
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "隐匿",
+  "out": {
+   "name": "潜行",
+   "known": true,
+   "base": 20
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "隐秘",
+  "out": {
+   "name": "潜行",
+   "known": true,
+   "base": 20
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "躲藏",
+  "out": {
+   "name": "潜行",
+   "known": true,
+   "base": 20
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "语言母语",
+  "out": {
+   "name": "母语",
+   "known": true,
+   "base": 70
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "语言:母语",
+  "out": {
+   "name": "母语",
+   "known": true,
+   "base": 70
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "本国语",
+  "out": {
+   "name": "母语",
+   "known": true,
+   "base": 70
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "考古",
+  "out": {
+   "name": "考古学",
+   "known": true,
+   "base": 1
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "化装",
+  "out": {
+   "name": "乔装",
+   "known": true,
+   "base": 5
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "医疗",
+  "out": {
+   "name": "医学",
+   "known": true,
+   "base": 1
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "骑乘",
+  "out": {
+   "name": "骑术",
+   "known": true,
+   "base": 5
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "动物驯养",
+  "out": {
+   "name": "驯兽",
+   "known": true,
+   "base": 5
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "电器维修",
+  "out": {
+   "name": "电气维修",
+   "known": true,
+   "base": 10
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "机械",
+  "out": {
+   "name": "机械维修",
+   "known": true,
+   "base": 10
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "唇语",
+  "out": {
+   "name": "读唇",
+   "known": true,
+   "base": 1
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "催眠术",
+  "out": {
+   "name": "催眠",
+   "known": true,
+   "base": 1
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "神秘",
+  "out": {
+   "name": "神秘学",
+   "known": true,
+   "base": 5
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "飞行器驾驶",
+  "out": {
+   "name": "驾驶:飞行器",
+   "known": true,
+   "base": 1
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "船驾驶",
+  "out": {
+   "name": "驾驶:船",
+   "known": true,
+   "base": 1
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "会计",
+  "out": {
+   "name": "会计",
+   "known": true,
+   "base": 5
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "人类学",
+  "out": {
+   "name": "人类学",
+   "known": true,
+   "base": 1
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "估价",
+  "out": {
+   "name": "估价",
+   "known": true,
+   "base": 5
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "考古学",
+  "out": {
+   "name": "考古学",
+   "known": true,
+   "base": 1
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "魅惑",
+  "out": {
+   "name": "魅惑",
+   "known": true,
+   "base": 15
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "攀爬",
+  "out": {
+   "name": "攀爬",
+   "known": true,
+   "base": 20
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "计算机使用",
+  "out": {
+   "name": "计算机使用",
+   "known": true,
+   "base": 5
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "信用评级",
+  "out": {
+   "name": "信用评级",
+   "known": true,
+   "base": 0
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "克苏鲁神话",
+  "out": {
+   "name": "克苏鲁神话",
+   "known": true,
+   "base": 0
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "乔装",
+  "out": {
+   "name": "乔装",
+   "known": true,
+   "base": 5
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "闪避",
+  "out": {
+   "name": "闪避",
+   "known": true,
+   "base": 27
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "汽车驾驶",
+  "out": {
+   "name": "汽车驾驶",
+   "known": true,
+   "base": 20
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "电气维修",
+  "out": {
+   "name": "电气维修",
+   "known": true,
+   "base": 10
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "电子学",
+  "out": {
+   "name": "电子学",
+   "known": true,
+   "base": 1
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "话术",
+  "out": {
+   "name": "话术",
+   "known": true,
+   "base": 5
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "格斗:斗殴",
+  "out": {
+   "name": "格斗:斗殴",
+   "known": true,
+   "base": 25
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "射击:手枪",
+  "out": {
+   "name": "射击:手枪",
+   "known": true,
+   "base": 20
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "射击:步枪/霰弹枪",
+  "out": {
+   "name": "射击:步枪/霰弹枪",
+   "known": true,
+   "base": 25
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "急救",
+  "out": {
+   "name": "急救",
+   "known": true,
+   "base": 30
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "历史",
+  "out": {
+   "name": "历史",
+   "known": true,
+   "base": 5
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "恐吓",
+  "out": {
+   "name": "恐吓",
+   "known": true,
+   "base": 15
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "跳跃",
+  "out": {
+   "name": "跳跃",
+   "known": true,
+   "base": 20
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "母语",
+  "out": {
+   "name": "母语",
+   "known": true,
+   "base": 70
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "法律",
+  "out": {
+   "name": "法律",
+   "known": true,
+   "base": 5
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "图书馆使用",
+  "out": {
+   "name": "图书馆使用",
+   "known": true,
+   "base": 20
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "聆听",
+  "out": {
+   "name": "聆听",
+   "known": true,
+   "base": 20
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "锁匠",
+  "out": {
+   "name": "锁匠",
+   "known": true,
+   "base": 1
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "机械维修",
+  "out": {
+   "name": "机械维修",
+   "known": true,
+   "base": 10
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "医学",
+  "out": {
+   "name": "医学",
+   "known": true,
+   "base": 1
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "博物学",
+  "out": {
+   "name": "博物学",
+   "known": true,
+   "base": 10
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "导航",
+  "out": {
+   "name": "导航",
+   "known": true,
+   "base": 10
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "神秘学",
+  "out": {
+   "name": "神秘学",
+   "known": true,
+   "base": 5
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "操作重型机械",
+  "out": {
+   "name": "操作重型机械",
+   "known": true,
+   "base": 1
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "说服",
+  "out": {
+   "name": "说服",
+   "known": true,
+   "base": 10
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "精神分析",
+  "out": {
+   "name": "精神分析",
+   "known": true,
+   "base": 1
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "心理学",
+  "out": {
+   "name": "心理学",
+   "known": true,
+   "base": 10
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "骑术",
+  "out": {
+   "name": "骑术",
+   "known": true,
+   "base": 5
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "妙手",
+  "out": {
+   "name": "妙手",
+   "known": true,
+   "base": 10
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "侦查",
+  "out": {
+   "name": "侦查",
+   "known": true,
+   "base": 25
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "潜行",
+  "out": {
+   "name": "潜行",
+   "known": true,
+   "base": 20
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "游泳",
+  "out": {
+   "name": "游泳",
+   "known": true,
+   "base": 20
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "投掷",
+  "out": {
+   "name": "投掷",
+   "known": true,
+   "base": 20
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "追踪",
+  "out": {
+   "name": "追踪",
+   "known": true,
+   "base": 10
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "驯兽",
+  "out": {
+   "name": "驯兽",
+   "known": true,
+   "base": 5
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "潜水",
+  "out": {
+   "name": "潜水",
+   "known": true,
+   "base": 1
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "爆破",
+  "out": {
+   "name": "爆破",
+   "known": true,
+   "base": 1
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "读唇",
+  "out": {
+   "name": "读唇",
+   "known": true,
+   "base": 1
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "催眠",
+  "out": {
+   "name": "催眠",
+   "known": true,
+   "base": 1
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "炮术",
+  "out": {
+   "name": "炮术",
+   "known": true,
+   "base": 1
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "射击（手枪）",
+  "out": {
+   "name": "射击:手枪",
+   "known": true,
+   "base": 20
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "格斗(斗殴)",
+  "out": {
+   "name": "格斗:斗殴",
+   "known": true,
+   "base": 25
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "艺术（摄影）",
+  "out": {
+   "name": "技艺:摄影",
+   "known": true,
+   "base": 5
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "语言(拉丁语)",
+  "out": {
+   "name": "外语:拉丁语",
+   "known": true,
+   "base": 1
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "语言（母语）",
+  "out": {
+   "name": "母语",
+   "known": true,
+   "base": 70
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "cm",
+  "out": {
+   "name": "克苏鲁神话",
+   "known": true,
+   "base": 0
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "科学()",
+  "out": {
+   "name": "科学",
+   "known": false,
+   "base": 1
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "侦查 ☆",
+  "out": {
+   "name": "侦查",
+   "known": true,
+   "base": 25
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": " 聆 听 ",
+  "out": {
+   "name": "聆听",
+   "known": true,
+   "base": 20
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "技艺:摄影",
+  "out": {
+   "name": "技艺:摄影",
+   "known": true,
+   "base": 5
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "枪械（步枪）",
+  "out": {
+   "name": "射击:步枪/霰弹枪",
+   "known": true,
+   "base": 25
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "自创技能",
+  "out": {
+   "name": "自创技能",
+   "known": false,
+   "base": 0
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "驾驶（飞行器）",
+  "out": {
+   "name": "驾驶:飞行器",
+   "known": true,
+   "base": 1
+  }
+ },
+ {
+  "fn": "normalizeSkill",
+  "in": "格斗【剑】",
+  "out": {
+   "name": "格斗:剑",
+   "known": true,
+   "base": 20
+  }
+ },
+ {
+  "fn": "cleanLabel",
+  "in": "力量 STR：",
+  "out": "力量"
+ },
+ {
+  "fn": "cleanLabel",
+  "in": "STR(力量)",
+  "out": "力量"
+ },
+ {
+  "fn": "cleanLabel",
+  "in": "力量/STR",
+  "out": "力量"
+ },
+ {
+  "fn": "cleanLabel",
+  "in": "体力HP",
+  "out": "体力"
+ },
+ {
+  "fn": "cleanLabel",
+  "in": "HP",
+  "out": "HP"
+ },
+ {
+  "fn": "cleanLabel",
+  "in": "侦查：",
+  "out": "侦查"
+ },
+ {
+  "fn": "cleanLabel",
+  "in": "技艺①",
+  "out": "技艺①"
+ },
+ {
+  "fn": "cleanLabel",
+  "in": "ＳＴＲ",
+  "out": "STR"
+ }
+]

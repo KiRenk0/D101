@@ -1,0 +1,247 @@
+package com.aicoc.core.engine
+
+import com.aicoc.core.*
+import com.aicoc.core.llm.AssistantMessage
+import com.aicoc.core.llm.ChatMessage
+import com.aicoc.core.llm.ChatRequest
+import com.aicoc.core.llm.ChatResult
+import com.aicoc.core.llm.LlmErrorKind
+import com.aicoc.core.llm.LlmException
+import com.aicoc.core.llm.StopReason
+import com.aicoc.core.llm.ToolCall
+import com.aicoc.core.llm.ToolDef
+import com.aicoc.core.llm.ToolMessage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
+
+enum class Role(val key: String) { Kp("kp"), Player("player"), Summary("summary") }
+
+/** @param private 只有 KP 能看到，如助理的回答 */
+@Serializable
+data class Draft(val seatId: String, val text: String, val private: Boolean = false)
+
+class SessionOptions(
+    val seats: List<Seat>,
+    val log: List<GameEvent>,
+    val library: Library,
+    val house: String,
+    /** 写入存储，返回带序号的事件。第二个参数是发起者座位。 */
+    val append: suspend (List<GameEvent>, String) -> List<GameEvent>,
+    val chat: suspend (Role, ChatRequest, (String) -> Unit) -> ChatResult,
+    val limits: (Role) -> Limits,
+    val gates: Gates? = null,
+    val rng: Rng = Dice.crypto,
+    val onChanged: () -> Unit = {},
+    /** 正在生成的文字；null 表示清空 */
+    val onDraft: (Draft?) -> Unit = {},
+    val system: RuleSystem = RuleSystem.Coc7,
+)
+
+/** 一局游戏的回合流程。所有方法都在同一线程（界面线程）调用。 */
+class Session(private val o: SessionOptions) {
+    private companion object {
+        const val MAX_STEPS = 12
+    }
+
+    private val tools = Actions.toolsFor(o.system, o.library.rules.isNotEmpty())
+    private val lookupTools = tools.filter { it.name.startsWith("lookup_") }
+
+    var log: List<GameEvent> = o.log
+        private set
+    private var cached: GameState? = null
+    private val writing = Mutex()
+    private var running: Job? = null
+
+    val state: GameState get() = cached ?: GameLog.replay(o.seats, log).also { cached = it }
+    val busy: Boolean get() = running != null
+    fun stop() {
+        running?.cancel()
+    }
+
+    /** 所有写入排队进行。不可中断，否则内存与存储会不一致。 */
+    private suspend fun emit(items: List<GameEvent>, by: String = Seat.KP) = withContext(NonCancellable) {
+        writing.withLock {
+            log = log + o.append(items, by)
+            cached = null
+        }
+        o.onChanged()
+    }
+
+    private val context = ActionContext({ state }, { emit(it) }, o.rng, o.gates, { o.library.searchModule(it, 5) }, { o.library.searchLore(it, 5) }, o.system, { o.library.searchRules(it, 5) }, o.library.check)
+
+    // ---------- 真人操作 ----------
+
+    /** @param secret 只让 KP 知道；自己仍能看到 */
+    suspend fun say(seatId: String, channel: Channel, text: String, secret: Boolean = false) {
+        val seat = state.seat(seatId) ?: throw CocException("座位不存在")
+        if (text.isBlank()) return
+        val vis = if (!secret) Visibility.Public else if (seatId == Seat.KP) Visibility.Kp else Visibility.Seats(listOf(seatId))
+        emit(listOf(MessageEvent(channel, seat.displayName, text.trim(), vis)), seatId)
+    }
+
+    suspend fun narrate(text: String, vis: Visibility = Visibility.Public) {
+        if (text.isNotBlank()) emit(listOf(MessageEvent(Channel.Narration, "KP", text.trim(), vis)))
+    }
+
+    suspend fun npc(name: String, text: String, vis: Visibility = Visibility.Public) {
+        if (text.isNotBlank()) emit(listOf(MessageEvent(Channel.Npc, name.trim().ifEmpty { "NPC" }, text.trim(), vis)))
+    }
+
+    /** 真人 KP 直接使用与 AI KP 相同的动作。 */
+    suspend fun act(name: String, args: JsonObject): String = Actions.run(context, name, args)
+
+    suspend fun push(checkId: String, how: String): String {
+        val seatId = state.events.filterIsInstance<CheckEvent>().lastOrNull { it.checkId == checkId }?.seatId
+        if (seatId != null && how.isNotBlank()) say(seatId, Channel.Action, "（孤注一掷）${how.trim()}")
+        return Actions.push(context, checkId)
+    }
+
+    suspend fun retractFrom(seq: Int) {
+        if (busy) throw CocException("请先停止正在进行的生成")
+        emit(listOf(RetractEvent(seq)))
+    }
+
+    // ---------- AI ----------
+
+    private suspend fun <T> turn(run: suspend () -> T): T {
+        if (running != null) throw CocException("上一轮还在进行中")
+        try {
+            return coroutineScope {
+                val job = async { run() }
+                running = job
+                job.await()
+            }
+        } catch (_: CancellationException) {
+            // 整个界面被关闭时照常向上取消；只有用户点“停止”才转成提示
+            currentCoroutineContext().ensureActive()
+            throw LlmException.aborted()
+        } finally {
+            running = null
+            o.onDraft(null)
+            o.onChanged()
+        }
+    }
+
+    /** 流式请求一次；中途停止时保留已经写出的文字。 */
+    private suspend fun stream(role: Role, r: ChatRequest, seatId: String, private: Boolean = false, keep: suspend (String) -> Unit): ChatResult {
+        val text = StringBuilder()
+        try {
+            val res = o.chat(role, r) {
+                text.append(it)
+                o.onDraft(Draft(seatId, text.toString(), private))
+            }
+            if (res.stop == StopReason.Refusal) throw LlmException(LlmErrorKind.Request, "模型拒绝了这次内容。可以换个描述方式，或在设置里换一个模型")
+            return res
+        } catch (e: CancellationException) {
+            if (text.isNotBlank()) withContext(NonCancellable) { keep(text.toString()) }
+            throw e
+        }
+    }
+
+    private suspend fun answer(c: ToolCall, allowed: List<ToolDef>): ToolMessage = try {
+        if (c.error != null) throw CocException(c.error)
+        if (allowed !== tools && allowed.none { it.name == c.name }) throw CocException("助理不能使用这个工具")
+        ToolMessage(c.id, c.name, Actions.run(context, c.name, c.args))
+    } catch (e: CocException) {
+        ToolMessage(c.id, c.name, e.message.orEmpty(), true)
+    }
+
+    /** AI KP 推进一轮：叙述与工具调用交替，直到把行动权交回玩家。返回叙述是否被长度上限截断。 */
+    suspend fun kpTurn(hint: String? = null): Boolean = turn {
+        summarize()
+        val request = Prompts.kp(state, o.library, o.house, o.limits(Role.Kp), hint, o.system)
+        val added = mutableListOf<ChatMessage>()
+        var spoke = false
+        var truncated = false
+        for (step in 0 until MAX_STEPS) {
+            val r = stream(Role.Kp, ChatRequest(request.system, request.messages + added, tools), Seat.KP) { narrate(it) }
+            if (r.text.isNotBlank()) {
+                narrate(r.text)
+                spoke = true
+            }
+            o.onDraft(null)
+            truncated = r.stop == StopReason.Length
+            if (r.toolCalls.isEmpty()) break
+            added += AssistantMessage(r.text, r.toolCalls, r.native)
+            for (c in r.toolCalls) {
+                currentCoroutineContext().ensureActive()
+                added += answer(c, tools)
+            }
+            currentCoroutineContext().ensureActive()
+        }
+        if (spoke) truncated else throw LlmException(LlmErrorKind.Protocol, "模型没有输出叙述内容，可以重试或换一个模型")
+    }
+
+    /** 让一名 AI 调查员行动。 */
+    suspend fun playerTurn(seatId: String) = turn {
+        val seat = Actions.findSeat(state, seatId)
+        val st = state.status.getValue(seat.id)
+        if (st.life != LifeState.Ok || st.sanity == Sanity.Permanent) throw CocException("${seat.displayName}目前无法行动")
+        val prefix = Regex("\\A${Regex.escape(seat.displayName)}$S*[:：]$S*")
+        suspend fun save(t: String) = say(seat.id, Channel.Action, t.trim().replace(prefix, ""))
+        val r = stream(Role.Player, Prompts.player(o.seats, log, seat.id, o.limits(Role.Player), o.system), seat.id) { save(it) }
+        if (r.text.isBlank()) throw LlmException(LlmErrorKind.Protocol, "模型没有输出内容，可以重试")
+        save(r.text)
+    }
+
+    /** 真人 KP 向助理提问，只有 KP 可见。 */
+    suspend fun ask(question: String) {
+        val q = question.trim()
+        if (q.isEmpty()) return
+        turn {
+            val request = Prompts.assistant(state, o.library, o.house, o.limits(Role.Kp), q, o.system)
+            emit(listOf(AssistantEvent("user", q)))
+            suspend fun save(t: String) = emit(listOf(AssistantEvent("assistant", t.trim())))
+            val added = mutableListOf<ChatMessage>()
+            for (step in 0 until 5) {
+                val r = stream(Role.Kp, ChatRequest(request.system, request.messages + added, lookupTools), Seat.KP, true) { save(it) }
+                if (r.toolCalls.isEmpty()) {
+                    if (r.text.isBlank()) throw LlmException(LlmErrorKind.Protocol, "模型没有输出内容，可以重试")
+                    save(r.text)
+                    return@turn
+                }
+                added += AssistantMessage(r.text, r.toolCalls, r.native)
+                // 助理只能查资料，不能改动游戏
+                for (c in r.toolCalls) added += answer(c, lookupTools)
+            }
+            throw LlmException(LlmErrorKind.Protocol, "助理查阅次数过多仍没有答复，请换个问法")
+        }
+    }
+
+    /** 对话接近上限时，把较早的部分压缩成摘要。原始记录不删除。 */
+    private suspend fun summarize() {
+        val s = state
+        val budget = Prompts.historyBudget(s, o.library, o.house, o.limits(Role.Kp), o.system)
+        val pending = Prompts.unsummarized(s)
+        val sizes = pending.map { Retrieval.estimateTokens(Prompts.eventText(it, s.seats)) + 4 }
+        if (sizes.sum() <= budget * 0.8) return
+        // 保留最近约四成预算的原文
+        var keep = 0
+        var cut = pending.size
+        while (cut > 0 && keep + sizes[cut - 1] <= budget * 0.4) keep += sizes[--cut]
+        cut = minOf(cut, pending.size - 1)
+        // 摘要模型的窗口可能更小，分批压缩
+        val limit = o.limits(Role.Summary)
+        val room = maxOf(1500, limit.context - limit.output - 2500)
+        var from = 0
+        while (from < cut) {
+            var to = from
+            var used = 0
+            while (to < cut && (to == from || used + sizes[to] <= room)) used += sizes[to++]
+            val r = o.chat(Role.Summary, Prompts.summarize(state, pending.subList(from, to), o.system)) {}
+            if (r.text.isBlank() || r.stop == StopReason.Refusal) throw LlmException(LlmErrorKind.Protocol, "生成前情摘要失败，请重试或更换摘要模型")
+            emit(listOf(SummaryEvent(pending[to - 1].seq, r.text.trim())))
+            from = to
+        }
+    }
+}

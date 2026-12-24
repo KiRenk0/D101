@@ -1,0 +1,563 @@
+package com.aicoc.core
+
+import com.aicoc.core.data.Backup
+import com.aicoc.core.data.Game
+import com.aicoc.core.data.ImportReport
+import com.aicoc.core.data.Store
+import com.aicoc.core.engine.*
+import com.aicoc.core.importer.CardDraft
+import com.aicoc.core.importer.Documents
+import com.aicoc.core.importer.Importer
+import com.aicoc.core.importer.LoreEntry
+import com.aicoc.core.importer.SheetData
+import com.aicoc.core.importer.Tavern
+import com.aicoc.core.importer.XlsxCard
+import com.aicoc.core.llm.*
+import com.aicoc.core.net.GateKind
+import com.aicoc.core.net.RoomLink
+import com.aicoc.core.net.logForDevice
+import com.aicoc.core.play.HostTable
+import com.aicoc.core.play.Prefs
+import com.aicoc.core.play.Services
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.util.Base64
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+internal inline fun <reified T : Throwable> fails(run: () -> Unit): T {
+    try {
+        run()
+    } catch (e: Throwable) {
+        if (e is T) return e
+        throw e
+    }
+    throw AssertionError("应当失败，却成功了")
+}
+
+internal fun has(part: String, s: String?) = assertTrue("“$s” 应包含 “$part”", part in s.orEmpty())
+internal fun lacks(part: String, s: String) = assertFalse("不应包含 “$part”", part in s)
+
+class LlmTest {
+    private val tools = listOf(ToolDef("roll_dice", "掷骰", args("""{"type":"object","properties":{"expr":{"type":"string"}},"additionalProperties":false}""")))
+    private val hello = listOf(UserMessage("你好"))
+    private fun profile(kind: ProviderKind, mode: ToolMode = ToolMode.Native) = LlmProfile("x", kind = kind, baseUrl = "http://mock", model = "m1", maxTokens = 1000, toolMode = mode, hasKey = true)
+    private fun MockLlm.keyed() = client(MemorySecrets().apply { set("llm-x", "TESTKEY") })
+
+    @Test fun sendsThinkingSettings() = runBlocking {
+        suspend fun sent(p: LlmProfile) = MockLlm { _, _ -> Reply("ok") }.also { it.keyed().chat(p, ChatRequest("", hello)) }.requests[0].json
+        fun on(k: ProviderKind, m: String) = profile(k).copy(model = m, temperature = 0.5, thinking = ThinkingMode.On, effort = Effort.Low)
+        val o = sent(on(ProviderKind.Openai, "m1"))
+        assertEquals("low" to "0.5", o.getValue("reasoning_effort").jsonPrimitive.content to o.getValue("temperature").jsonPrimitive.content)
+        val a = sent(on(ProviderKind.Anthropic, "claude-opus-5-6"))
+        assertEquals(args("""{"type":"adaptive"}"""), a["thinking"])
+        assertEquals(args("""{"effort":"low"}"""), a["output_config"])
+        assertNull(a["temperature"])
+        assertEquals("0.5", sent(on(ProviderKind.Anthropic, "claude-opus-5-6").copy(thinking = ThinkingMode.Off)).getValue("temperature").jsonPrimitive.content)
+        assertEquals(args("""{"thinkingLevel":"low"}"""), sent(on(ProviderKind.Gemini, "gemini-3-flash")).getValue("generationConfig").jsonObject["thinkingConfig"])
+
+        suspend fun refused(p: LlmProfile) = fails<LlmException> { MockLlm { _, _ -> Reply(status = 400) }.keyed().chat(p, ChatRequest("", hello)) }.message.orEmpty()
+        has("跟随模型", refused(on(ProviderKind.Openai, "m1")))
+        lacks("跟随模型", refused(profile(ProviderKind.Openai)))
+    }
+
+    @Test fun keepsOpenRouterReasoning() = runBlocking {
+        val raw = """
+data: {"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.text","index":0,"text":"先"}]}}]}
+
+data: {"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.text","index":0,"text":"想","signature":"SIG"},{"type":"reasoning.encrypted","index":1,"data":"X"}]}}]}
+
+data: {"choices":[{"delta":{"content":"好"},"finish_reason":"stop"}]}
+
+""".trimStart()
+        val mock = MockLlm { _, n -> if (n == 1) Reply(raw = raw) else Reply("ok") }
+        val client = mock.keyed()
+        val r = client.chat(profile(ProviderKind.Openai), ChatRequest("", hello))
+        client.chat(profile(ProviderKind.Openai), ChatRequest("", hello + AssistantMessage(r.text, native = r.native) + hello))
+        has("""reasoning_details":[{"type":"reasoning.text","index":0,"text":"先想","signature":"SIG"},{"type":"reasoning.encrypted","index":1,"data":"X"}]""", mock.requests[1].body)
+    }
+
+    @Test fun streamsAndRoundTripsTools() = runBlocking {
+        for (kind in ProviderKind.entries) {
+            val mock = MockLlm { _, n -> if (n == 1) Reply("先掷个骰子。", listOf("roll_dice" to """{"expr":"1D6"}""", "roll_dice" to """{"expr":"1D8"}"""), "想") else Reply("结果是四点。") }
+            val client = mock.keyed()
+            val shown = mutableListOf<String>()
+            val r1 = client.chat(profile(kind), ChatRequest("系统", hello, tools)) { shown += it }
+            assertTrue(shown.size > 1)
+            assertEquals("先掷个骰子。", shown.joinToString(""))
+            assertEquals("先掷个骰子。" to StopReason.Tool, r1.text to r1.stop)
+            assertEquals(listOf("1D6", "1D8"), r1.toolCalls.map { it.args.getValue("expr").jsonPrimitive.content })
+            val next = hello + AssistantMessage(r1.text, r1.toolCalls, r1.native) + r1.toolCalls.map { ToolMessage(it.id, it.name, "4") }
+            assertEquals("结果是四点。", client.chat(profile(kind), ChatRequest("系统", next, tools)).text)
+            val (a, b) = mock.requests
+            has("TESTKEY", a.headers)
+            lacks("TESTKEY", a.url + a.body)
+            lacks("temperature", a.body)
+            // 思考内容与签名必须原样带回
+            has(if (kind == ProviderKind.Openai) "\"reasoning_content\":\"想\"" else "SIG", b.body)
+            if (kind == ProviderKind.Anthropic) {
+                val m = b.json.getValue("messages").jsonArray.map { it.jsonObject }
+                assertEquals(listOf("user", "assistant", "user"), m.map { it.getValue("role").jsonPrimitive.content })
+                assertEquals(2, m[2].getValue("content").jsonArray.size)
+            }
+            if (kind == ProviderKind.Gemini) lacks("additionalProperties", a.body)
+        }
+    }
+
+    @Test fun jsonModeRetriesAndErrors() = runBlocking {
+        for (kind in ProviderKind.entries) {
+            val block = MockLlm { _, _ -> Reply("请稍等。\n```tool\n{\"name\":\"roll_dice\",\"arguments\":{\"expr\":\"1D6\"}}\n```") }
+            var shown = ""
+            val r = block.keyed().chat(profile(kind, ToolMode.Json), ChatRequest("s", hello, tools)) { shown += it }
+            assertEquals(Triple("请稍等。", "请稍等。", StopReason.Tool), Triple(shown.trim(), r.text, r.stop))
+            assertNull(block.requests[0].json["tools"])
+
+            val native = NativeContent(kind, "别的模型", JsonArray(listOf(JsonObject(mapOf("signature" to JsonPrimitive("SIG"))))))
+            val other = MockLlm { _, _ -> Reply("ok") }
+            other.keyed().chat(profile(kind), ChatRequest("", hello + AssistantMessage("前文", native = native) + hello))
+            lacks("SIG", other.requests[0].body)
+
+            assertEquals("好了", MockLlm { _, n -> if (n < 3) Reply(status = if (n == 1) 503 else 429) else Reply("好了") }.keyed().chat(profile(kind), ChatRequest("", hello)).text)
+
+            val denied = MockLlm { _, _ -> Reply(status = 401) }
+            val e = fails<LlmException> { denied.keyed().chat(profile(kind), ChatRequest("", hello)) }
+            assertEquals(LlmErrorKind.Auth to 1, e.kind to denied.requests.size)
+            lacks("abcdefghijkl", e.message!!)
+
+            val broken = MockLlm { _, _ -> Reply("半截", midError = true) }
+            assertEquals(LlmErrorKind.Server, fails<LlmException> { broken.keyed().chat(profile(kind), ChatRequest("", hello)) }.kind)
+            assertEquals(1, broken.requests.size)
+        }
+        suspend fun fail(r: Reply) = fails<LlmException> { MockLlm { _, _ -> r }.keyed().chat(profile(ProviderKind.Openai), ChatRequest("", hello)) }.message
+        has("请检查接口地址", fail(Reply(raw = "<!doctype html><html></html>")))
+        has("跳转", fail(Reply(raw = "", status = 302)))
+        has("重新填写", fails<LlmException> { MockLlm { _, _ -> Reply("x") }.client().chat(profile(ProviderKind.Openai), ChatRequest("", hello)) }.message)
+        val bad = profile(ProviderKind.Openai).copy(baseUrl = "没有协议")
+        has("http://", fails<LlmException> { MockLlm { _, _ -> Reply("x") }.keyed().chat(bad, ChatRequest("", hello)) }.message)
+    }
+
+    @Test fun modelsAndParsers() = runBlocking {
+        val list = MockLlm { _, _ -> Reply(raw = """{"data":[{"id":"b"},{"id":"a"}]}""") }
+        assertEquals(listOf("a", "b"), list.keyed().listModels(profile(ProviderKind.Openai)))
+        assertEquals("http://mock/v1/models", list.requests[0].url)
+        assertTrue(MockLlm { _, _ -> Reply(calls = listOf("roll_dice" to """{"expr":"1D6"}""")) }.keyed().test(profile(ProviderKind.Openai)).tools)
+        assertTrue(Preset.all.any { it.label == "DeepSeek" })
+        val sse = "event: a\r\ndata: {\"x\":1}\r\n\r\n: 注释\ndata: 一\ndata:二\n\ndata: 尾"
+        val tool = "甲```js\n1\n```乙\n```tool\n{\"name\":\"a\",\"arguments\":{}}\n```丙"
+        for (size in 1..60) {
+            val got = mutableListOf<String>()
+            SseParser { got += it }.apply { sse.chunked(size).forEach(::push) }.end()
+            assertEquals(listOf("{\"x\":1}", "一\n二", "尾"), got)
+            var shown = ""
+            ToolBlockFilter { shown += it }.apply { tool.chunked(size).forEach(::push) }.end()
+            assertEquals("甲```js\n1\n```乙\n丙", shown)
+        }
+        assertTrue(JsonTools.extract("```tool\n{坏的}\n```").second[0].error != null)
+    }
+}
+
+class EngineTest {
+    private class FakeGates(val luck: (Int) -> Boolean = { false }) : Gates {
+        val asked = mutableListOf<String>()
+        override suspend fun confirmRoll(seat: Seat, what: String) {
+            asked += seat.name + what
+        }
+
+        override suspend fun offerLuck(seat: Seat, result: CheckResult, cost: Int) = luck(cost)
+    }
+
+    private fun card(name: String, dex: Int = 55) =
+        Character.create(name, Attrs(STR = 50, CON = 60, SIZ = 60, DEX = dex, APP = 45, INT = 70, POW = 60, EDU = 75), 25, mapOf("侦查" to 60)).copy(luck = 40, backstory = "BACK_$name")
+
+    private val module = Book("m", title = "雾港", text = "# 真相\nSECRET_TRUTH 镇长献祭了守塔人。\n# 灯塔\n地下室藏着祭坛。")
+
+    private inner class Fixture(
+        rolls: List<Int> = emptyList(), replies: List<(Role, ChatRequest) -> ChatResult> = emptyList(), gates: Gates? = null, kp: Control = Control.Ai,
+        module: Book = this@EngineTest.module, books: List<Book> = emptyList(), context: Int = 32000, log: List<GameEvent> = emptyList(),
+    ) {
+        val seen = mutableListOf<Pair<Role, ChatRequest>>()
+        private var used = 0
+        private var last = log.lastOrNull()?.seq ?: 0
+        val s: Session = Session(
+            SessionOptions(
+                seats = listOf(Seat(Seat.KP, "KP", kp), Seat("p1", "甲", Control.Local, card("林默")), Seat("p2", "乙", Control.Ai, card("周岚", 70))),
+                log = log, library = Library(module, books), house = "", gates = gates, limits = { Limits(context, 1000) },
+                rng = { sides -> rolls.getOrNull(used++)?.takeIf { it <= sides } ?: error("第 $used 次掷骰没有给定点数或超出 D$sides") },
+                append = { items, by -> items.map { GameLog.stamp(last++, it, by) } },
+                chat = { role, r, onText ->
+                    seen += role to r
+                    val res = replies[seen.size - 1](role, r)
+                    if (res.text.isNotEmpty()) onText(res.text)
+                    delay(1)
+                    res
+                },
+            ),
+        )
+
+        val p1 get() = s.state.status.getValue("p1")
+        suspend fun act(name: String, a: String) = s.act(name, args(a))
+        fun sent(i: Int) = seen[i].second.let { r ->
+            r.system + r.messages.joinToString("\n") {
+                when (it) {
+                    is UserMessage -> it.content
+                    is AssistantMessage -> it.content
+                    is ToolMessage -> it.content
+                }
+            }
+        }
+    }
+
+    private fun say(text: String, vararg calls: Pair<String, String>): (Role, ChatRequest) -> ChatResult =
+        { _, _ -> ChatResult(text, calls.mapIndexed { i, (n, a) -> ToolCall("c$i", n, args(a)) }, if (calls.isEmpty()) StopReason.End else StopReason.Tool) }
+
+    @Test fun checksLuckAndPush() = runBlocking {
+        val gates = FakeGates()
+        var t = Fixture(listOf(5, 3, 5, 3), gates = gates)
+        has("通过", t.act("request_check", """{"investigator":"林默","skill":"侦察","reason":"地板"}"""))
+        t.act("request_check", """{"investigator":"周岚","skill":"侦查"}""")
+        assertEquals(listOf("甲侦查检定：地板"), gates.asked)
+        assertEquals(listOf("侦查"), t.p1.ticked)
+
+        t = Fixture(listOf(7, 6), gates = FakeGates { it == 7 })
+        has("花费 7 点幸运", t.act("request_check", """{"investigator":"林默","skill":"侦查"}"""))
+        assertEquals(33 to 0, t.p1.luck to t.p1.ticked.size)
+
+        t = Fixture(listOf(5, 3), gates = gates)
+        t.act("request_check", """{"investigator":"林默","skill":"侦查","hidden":true,"reason":"SECRET"}""")
+        assertEquals(emptyList<GameEvent>(), GameLog.visible(t.s.log, "p1"))
+
+        t = Fixture(listOf(7, 8, 9, 9))
+        t.act("request_check", """{"investigator":"林默","skill":"侦查"}""")
+        val id = t.s.state.events.filterIsInstance<CheckEvent>().single().checkId
+        has("未通过", t.s.push(id, "我趴下来细看"))
+        has("只能孤注一掷一次", fails<CocException> { t.s.push(id, "") }.message)
+    }
+
+    @Test fun sanityInjuryAndCombat() = runBlocking {
+        // 失败 99；损失 6；智力 11 成功；疯狂 4 轮
+        var t = Fixture(listOf(9, 9, 6, 1, 1, 4))
+        val text = t.act("san_check", """{"investigator":"林默","loss":"1/1D6"}""")
+        has("理智 60 → 54", text)
+        has("持续 4 轮", text)
+        assertEquals(Triple(54, 6, Sanity.Temporary), Triple(t.p1.san, t.p1.sanLostToday, t.p1.sanity))
+
+        t = Fixture(listOf(6, 9, 9))
+        has("昏迷", t.act("apply_damage", """{"investigator":"林默","damage":"1D6"}"""))
+        assertEquals(Triple(6, true, LifeState.Unconscious), Triple(t.p1.hp, t.p1.majorWound, t.p1.life))
+        t.act("update_status", """{"investigator":"林默","hp":"3","add_items":["绷带"],"heal_major_wound":true}""")
+        assertEquals(listOf(9, false, LifeState.Ok, listOf("绷带")), listOf(t.p1.hp, t.p1.majorWound, t.p1.life, t.p1.items))
+        t.act("update_status", """{"investigator":"林默","mythos":45,"san":10}""")
+        assertEquals(54, t.p1.san)
+
+        t = Fixture(listOf(10, 8, 10, 2))
+        has("深潜者命中", t.act("opposed_check", """{"investigator":"林默","skill":"闪避","npc":"深潜者","npc_skill":"爪击","npc_value":50,"kind":"melee"}"""))
+        has("周岚(70) → 食尸鬼(65) → 林默(55)", t.act("combat", """{"action":"start","npcs":[{"name":"食尸鬼","dex":65}]}"""))
+        t.act("update_status", """{"investigator":"林默","hp":-99}""")
+        t.act("combat", """{"action":"next"}""")
+        has("第 2 轮，轮到 周岚", t.act("combat", """{"action":"next"}"""))
+    }
+
+    @Test fun badArgumentsAreExplained() = runBlocking {
+        for ((name, a, want) in listOf(
+            Triple("request_check", """{"investigator":"路人","skill":"侦查"}""", "林默、周岚"), Triple("request_check", """{"skill":"侦查"}""", "参数不正确"),
+            Triple("request_check", """{"investigator":"林默","skill":"侦查","bonus":9}""", "须在 -2–2 之间"), Triple("whisper", """{"to":[],"text":"x"}""", "参数不正确"),
+            Triple("roll_dice", """{"expr":"999D9"}""", "无法识别"), Triple("constructor", "{}", "没有名为"),
+        )) {
+            val t = Fixture()
+            has(want, fails<CocException> { t.act(name, a) }.message)
+            assertEquals(0, t.s.log.size)
+        }
+    }
+
+    @Test fun kpTurnAndStop() = runBlocking {
+        val t = Fixture(
+            listOf(5, 3),
+            listOf(say("你俯身查看。", "set_scene" to """{"title":"码头"}""", "request_check" to """{"investigator":"林默","skill":"侦查"}""", "request_check" to """{"investigator":"无名","skill":"侦查"}"""), say("木板下有一枚铜扣。")),
+        )
+        t.s.say("p1", Channel.Action, "我检查地板")
+        assertFalse(t.s.kpTurn())
+        assertEquals(listOf("MessageEvent", "MessageEvent", "SceneEvent", "CheckEvent", "StatusEvent", "MessageEvent"), t.s.state.events.map { it::class.simpleName })
+        assertEquals(listOf(false, false, true), t.seen[1].second.messages.filterIsInstance<ToolMessage>().map { it.isError })
+        has("SECRET_TRUTH", t.seen[0].second.system)
+
+        lateinit var x: Fixture
+        x = Fixture(replies = listOf({ _, _ -> x.s.stop(); ChatResult("写到一半") }))
+        assertEquals(LlmErrorKind.Aborted, fails<LlmException> { x.s.kpTurn() }.kind)
+        assertEquals("写到一半", (x.s.state.events.last() as MessageEvent).text)
+        assertFalse(x.s.busy)
+    }
+
+    @Test fun longHistoryAndModules() = runBlocking {
+        val log = List(60) { GameLog.stamp(it, MessageEvent(Channel.Action, "林默", "第${it}句${"走".repeat(150)}"), "p1") }
+        val t = Fixture(log = log, context = 9000, replies = List(8) { { role, _ -> ChatResult(if (role == Role.Summary) "早先的经过" else "继续。") } })
+        t.s.kpTurn()
+        assertEquals(Role.Summary to Role.Kp, t.seen.first().first to t.seen.last().first)
+        val sent = t.sent(t.seen.size - 1)
+        has("<前情摘要>\n早先的经过", sent)
+        has("第59句", sent)
+        lacks("第0句", sent)
+        t.s.retractFrom(1)
+        assertNull(t.s.state.summary)
+
+        val long = Book("l", title = "长", text = "# 前言\n${"无关内容。".repeat(3000)}\n# 灯塔\n地下室藏着祭坛，钥匙在钟里。", index = ModuleIndex(scenes = listOf(IndexItem("灯塔", "废弃"))))
+        val m = Fixture(module = long, replies = listOf(say("好。")), context = 16000)
+        m.s.say("p1", Channel.Action, "我去灯塔的地下室")
+        m.s.kpTurn()
+        has("灯塔：废弃", m.seen[0].second.system)
+        has("钥匙在钟里", m.sent(0))
+    }
+
+    @Test fun teammatesOnlySeeTheirSeat() = runBlocking {
+        val lore = Book("s", BookRole.Story, BookKind.Lorebook, entries = listOf(LoreEntry("1", content = "SECRET_LORE", constant = true)))
+        val t = Fixture(listOf(5, 3), listOf(say("SECRET_ADVICE"), say("周岚：她举起提灯。")), kp = Control.Local, books = listOf(lore))
+        t.s.narrate("PUBLIC_FOG")
+        t.s.narrate("SECRET_NOTE", Visibility.Kp)
+        t.act("whisper", """{"to":["林默"],"text":"SECRET_WHISPER"}""")
+        t.act("give_clue", """{"title":"信","text":"SECRET_CLUE","to":["林默"]}""")
+        t.act("request_check", """{"investigator":"周岚","skill":"侦查","hidden":true,"reason":"SECRET_ROLL"}""")
+        t.s.say("p1", Channel.Action, "SECRET_ACTION", true)
+        t.s.ask("真相是什么")
+        has("SECRET_TRUTH", t.sent(0))
+        has("SECRET_LORE", t.sent(0))
+        t.s.playerTurn("p2")
+        has("PUBLIC_FOG", t.sent(1))
+        lacks("SECRET", t.sent(1))
+        lacks("BACK_林默", t.sent(1))
+        assertEquals("她举起提灯。", (t.s.state.events.last() as MessageEvent).text)
+        lacks("SECRET", json.encodeToString(logForDevice(t.s.log, "p2")))
+        has("SECRET_ACTION", json.encodeToString(logForDevice(t.s.log, "p1")))
+    }
+
+    // ---------- AI 车卡与整理 ----------
+
+    private class Script(private vararg val replies: String) {
+        val seen = mutableListOf<ChatRequest>()
+        val ask: Ask = {
+            seen += it
+            ChatResult(replies[seen.size - 1])
+        }
+
+        fun last(i: Int) = (seen[i].messages.last() as UserMessage).content
+    }
+
+    private fun persona(job: String) = """{"name":"周岚","age":"28","gender":"女","occupation":"$job","residence":"上海","birthplace":"苏州","backstory":"追查失踪案。","items":["相机"]}"""
+
+    @Test fun aiLibrary() = runBlocking {
+        val bad = """{"occupation":{"侦查":9999},"interest":{}}"""
+        val s = Script(persona("猎魔人"), "```json\n${persona("记者")}\n```", bad, bad, """{"occupation":{"侦查":50,"话术":40},"interest":{"聆听":30}}""")
+        val (c, notes) = AiLibrary.createCard(s.ask, AiCardOptions("不信邪的女记者", keep = CardDraft(CardSource.Tavern, name = "苏晚")))
+        assertEquals(listOf("苏晚", "记者", CardSource.Ai, listOf("相机"), c.attrs.POW), listOf(c.name, c.occupation, c.source, c.items, c.san))
+        has("猎魔人", s.last(1))
+        has("职业点超支", s.last(3))
+        assertTrue(notes.any { "由程序按它的意图调整" in it })
+        c.validated()
+
+        val d = AiLibrary.extractCard(Script("""{"name":"林默","age":null,"attrs":{"STR":"50","敏捷":55},"luck":null,"skills":{"射击（手枪）":50,"家传剑法":30},"weapons":[{"name":"左轮","damage":"1D10","range":15}]}""").ask, "原文", CardSource.Document)
+        assertEquals(mapOf(Attr.STR to 50, Attr.DEX to 55), d.attrs)
+        assertEquals(mapOf("射击:手枪" to 50, "家传剑法" to 30), d.skills)
+        assertEquals(listOf(null, null, "15"), listOf(d.age, d.luck, d.weapons.single().range))
+
+        has("连续 3 次", fails<LlmException> { AiLibrary.askJson(Script("不会", "不会", "不会").ask, "", "") { it } }.message)
+
+        fun part(note: String) = """{"npcs":[{"name":"陈四","note":"$note"}],"scenes":[{"name":"$note"}]}"""
+        val index = AiLibrary.indexModule(Script(part("守塔人"), part("已失踪")).ask, Retrieval.splitChunks("第一章 雾\n${"甲".repeat(600)}\n第二章 塔\n${"乙".repeat(600)}"), 800)
+        assertEquals(listOf(IndexItem("陈四", "守塔人 已失踪")), index.npcs)
+        assertEquals(listOf("守塔人", "已失踪"), index.scenes.map { it.name })
+    }
+}
+
+class DataTest {
+    private fun msg(text: String) = MessageEvent(Channel.Narration, "KP", text)
+    private fun game(id: String, vararg seats: Seat) = Game(id, "局$id", seats.toList(), "sample-bell", createdAt = 1)
+    private fun texts(log: List<GameEvent>) = log.filterIsInstance<MessageEvent>().map { it.text }
+
+    private fun filled(): Store = memoryStore().apply {
+        installSamples()
+        installSamples()
+        save(game("g", Seat(Seat.KP, "KP", Control.Ai), Seat("p1", "我", character = characters()[0])))
+        append("g", listOf(msg("起雾了"), CheckEvent("c", "p1", "沈砚秋", "侦查", Rules.check(60), reason = "r")), Seat.KP)
+        save(LlmProfile("x", "n", baseUrl = "http://a", model = "m", hasKey = true))
+        setRawSetting("lastRoom", "\"SECRET_TOKEN\"")
+    }
+
+    @Test fun storeIsConsistent() {
+        val s = memoryStore()
+        s.save(game("a"))
+        s.save(game("b"))
+        val pool = Executors.newFixedThreadPool(8)
+        repeat(20) { i -> pool.execute { s.append(if (i % 4 == 0) "b" else "a", listOf(msg("x"), msg("y")), Seat.KP) } }
+        pool.shutdown()
+        assertTrue(pool.awaitTermination(20, TimeUnit.SECONDS))
+        assertEquals((1..30).toList(), s.log("a").map { it.seq })
+        assertEquals((1..10).toList(), s.log("b").map { it.seq })
+
+        s.installSamples()
+        has("局a", fails<CocException> { s.deleteBook("sample-bell") }.message)
+        fails<IllegalStateException> {
+            s.transaction {
+                s.deleteGame("a")
+                error("x")
+            }
+        }
+        assertEquals(30, s.log("a").size)
+        // 修改不改变资料的排列顺序
+        s.save(Book("z", title = "后来的"))
+        s.save(s.book("sample-bell")!!.copy(title = "改名"))
+        assertEquals(listOf("后来的", "改名"), s.books().map { it.title })
+    }
+
+    @Test fun backupRoundTrip() {
+        val a = filled()
+        val file = Backup.export(a)
+        val b = memoryStore()
+        assertEquals(ImportReport(5, 0, 0), Backup.import(b, file))
+        assertEquals(listOf("起雾了"), texts(b.log("g")))
+        assertFalse(b.profile("x")!!.hasKey)
+        assertEquals(ImportReport(0, 0, 5), Backup.import(b, file))
+        // 两台设备在不同时间载入同一份示例，不应多出副本
+        b.save(b.book("sample-bell")!!.copy(createdAt = 12345))
+        assertEquals(ImportReport(0, 0, 5), Backup.import(b, file))
+
+        val one = Backup.export(a, "g")
+        a.append("g", listOf(msg("新进度")), Seat.KP)
+        a.save(a.book("sample-bell")!!.copy(text = "改过"))
+        assertEquals(ImportReport(0, 2, 0), Backup.import(a, one))
+        assertEquals(3, a.log("g").size)
+        val copy = a.games().single { it.id != "g" }
+        has("陈阿四", a.book(copy.moduleId!!)!!.text)
+        has("不是本软件", fails<CocException> { Backup.import(a, byteArrayOf(1, 2, 3)) }.message)
+    }
+
+    private fun zip(vararg files: Pair<String, String>) = ByteArrayOutputStream().also { out ->
+        ZipOutputStream(out).use { z -> files.forEach { (n, t) -> z.putNextEntry(ZipEntry(n)); z.write(t.toByteArray()) } }
+    }.toByteArray()
+
+    @Test fun readsRealFiles() {
+        val main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+        val sheets = XlsxCard.read(zip(
+            "xl/workbook.xml" to """<workbook xmlns="$main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="人物卡" sheetId="1" r:id="rId7"/></sheets></workbook>""",
+            "xl/_rels/workbook.xml.rels" to """<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId7" Type="t" Target="worksheets/sheet1.xml"/></Relationships>""",
+            "xl/sharedStrings.xml" to """<sst xmlns="$main"><si><r><t>力</t></r><r><t>量</t></r><rPh sb="0" eb="1"><t>li</t></rPh></si></sst>""",
+            "xl/worksheets/sheet1.xml" to """<worksheet xmlns="$main"><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="C1"><f>SUM(1,2)</f><v>50</v></c><c r="D1" t="inlineStr"><is><t>65</t></is></c></row><row r="3"><c r="A3" t="e"><v>#REF!</v></c><c r="B3" t="str"><f>x</f><v> 侦探 </v></c><c r="AA3"><v>1.5</v></c></row></sheetData><mergeCells count="1"><mergeCell ref="A1:B2"/></mergeCells></worksheet>""",
+        ))
+        val rows = sheets.single().rows
+        assertEquals(3 to 27, rows.size to rows[0].size)
+        assertEquals(listOf("力量", SheetData.Merged, 50.0, 65.0), rows[0].take(4))
+        assertEquals(listOf(null, "侦探"), rows[2].take(2))
+        assertEquals(50, XlsxCard.parse(sheets).attrs[Attr.STR])
+        has("无法读取", fails<CocException> { XlsxCard.read(byteArrayOf(1, 2, 3)) }.message)
+
+        val w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        assertEquals("力量50 敏捷55\n\n侦查60", Documents.readDocx(zip("word/document.xml" to """<w:document xmlns:w="$w"><w:body><w:p><w:pPr><w:tabs><w:tab w:pos="1"/></w:tabs></w:pPr><w:r><w:t xml:space="preserve">力量50 </w:t></w:r><w:r><w:t>敏捷55</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>侦查60</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>""")))
+
+        fun b64(name: String) = Base64.getEncoder().encodeToString("""{"data":{"name":"$name","description":"管理员"}}""".toByteArray())
+        fun png(vararg chunks: Pair<String, String>) = ByteArrayOutputStream().apply {
+            write(byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 13, 10, 26, 10))
+            for ((type, body) in chunks.toList() + ("IEND" to "")) {
+                write(ByteBuffer.allocate(4).putInt(body.length).array())
+                write((type + body).toByteArray(Charsets.ISO_8859_1))
+                write(ByteArray(4))
+            }
+        }.toByteArray()
+        assertEquals("苏晚", Tavern.parse(Tavern.readPng(png("tEXt" to "chara\u0000${b64("旧")}", "iTXt" to "ccv3\u0000\u0000\u0000\u0000\u0000${b64("苏晚")}"))).draft.name)
+        has("没有角色卡数据", fails<CocException> { Tavern.readPng(png()) }.message)
+        assertEquals("雾港", Documents.decode(byteArrayOf(0xce.toByte(), 0xed.toByte(), 0xb8.toByte(), 0xdb.toByte())))
+
+        val imp = Importer { _, _ -> listOf("") }
+        has("扫描图片", fails<CocException> { imp.book("a.pdf", byteArrayOf(1), BookRole.Module) }.message)
+        has("另存为 .docx", fails<CocException> { imp.book("a.doc", byteArrayOf(1), BookRole.Module) }.message)
+        assertEquals(60, imp.card("卡.st", ".st 力量50体质60体型65敏捷55外貌45智力70意志60教育75幸运40侦查60".toByteArray()).draft.skills["侦查"])
+        assertEquals(RoomLink("192.168.1.2", 38917, "4821"), RoomLink.parse("aicoc://join?host=192.168.1.2&port=38917&code=4821"))
+        assertNull(RoomLink.parse("aicoc://join?host=a%2Fb&port=1&code=1"))
+    }
+
+    @Test fun soloTable() = runBlocking {
+        var kp = 0
+        val mock = MockLlm { r, _ ->
+            if ("跑团里扮演调查员" in r.body) Reply("他侧身挡在门边。") else if (r.lastRole == "tool") Reply("脚印通向灯塔。")
+            else if (++kp == 1) Reply("渡船靠岸。") else Reply("你凑近木板。", listOf("request_check" to """{"investigator":"沈砚秋","skill":"侦查"}"""))
+        }
+        val store = memoryStore().apply { installSamples() }
+        store.save(LlmProfile("x", baseUrl = "http://mock", model = "m"))
+        val s = Services(store, MemorySecrets(), mock.http, mock.client())
+        fun card(name: String) = store.characters().single { it.name == name }
+        store.save(game("g", Seat(Seat.KP, "KP", Control.Ai), Seat("p1", "我", character = card("沈砚秋")), Seat("p2", "AI", Control.Ai, card("顾长风"))))
+        val t = HostTable.open(s, "g")
+        t.advance()
+        val turn = async { t.say("p1", Channel.Action, "我检查木板", false) }
+        val clicks = launch {
+            while (true) {
+                t.gates.firstOrNull()?.let {
+                    assertTrue(t.busy)
+                    t.answer(it.id, it.kind == GateKind.Roll)
+                }
+                delay(5)
+            }
+        }
+        turn.await()
+        clicks.cancel()
+        val want = listOf("渡船靠岸。", "我检查木板", "他侧身挡在门边。", "你凑近木板。", "脚印通向灯塔。")
+        assertEquals(want, texts(t.view.log))
+        assertNull(t.draft)
+        lacks("陈阿四", mock.requests.single { "跑团里扮演调查员" in it.body }.body)
+        s.setPrefs(Prefs(manualRoll = false))
+        t.regenerate()
+        assertEquals(want, texts(t.view.state.events))
+        assertEquals(texts(t.view.log), texts(HostTable.open(s, "g").view.log))
+        assertFalse(store.setting<Prefs>("prefs")!!.manualRoll)
+        s.setPrefs(Prefs(uiFont = "serif", textFont = "file:楷体.ttf"))
+        assertEquals("serif" to "file:楷体.ttf", store.setting<Prefs>("prefs")!!.let { it.uiFont to it.textFont })
+        // 加入字体选择之前保存的设置照样能读
+        val old = json.decodeFromString<Prefs>("""{"theme":"mythos","mode":"auto","scale":1.15,"manualRoll":false,"autoMates":true,"models":{}}""")
+        assertEquals(Triple("", "", 1.15), Triple(old.uiFont, old.textFont, old.scale))
+    }
+
+    /** 按格式拼一个只有名称的字体文件。 */
+    private fun font(vararg names: Triple<Int, Int, String>, tables: List<String> = listOf("cmap", "name"), head: Int = 0x00010000): ByteArray {
+        val texts = names.map { it.third.toByteArray(Charsets.UTF_16BE) }
+        val at = 12 + tables.size * 16
+        val b = ByteBuffer.allocate(at + 6 + names.size * 12 + texts.sumOf { it.size })
+        b.putInt(head).putShort(tables.size.toShort()).putShort(0).putShort(0).putShort(0)
+        for (t in tables) b.put(t.toByteArray()).putInt(0).putInt(at).putInt(b.capacity() - at)
+        b.putShort(0).putShort(names.size.toShort()).putShort((6 + names.size * 12).toShort())
+        var used = 0
+        names.forEachIndexed { i, (language, id, _) ->
+            for (v in listOf(3, 1, language, id, texts[i].size, used)) b.putShort(v.toShort())
+            used += texts[i].size
+        }
+        texts.forEach(b::put)
+        return b.array()
+    }
+
+    @Test
+    fun fontNames() {
+        val names = arrayOf(Triple(0x0409, 4, "KaiTi Regular"), Triple(0x0804, 1, "楷体"), Triple(0x0804, 4, "楷体 常规"), Triple(0x0411, 4, "楷書"))
+        assertEquals("楷体 常规", FontFile.name(font(*names)))
+        assertEquals("KaiTi Regular", FontFile.name(font(names[0], names[3])))
+        assertEquals("", FontFile.name(font(tables = listOf("cmap"))))
+        assertEquals("楷体", FontFile.name(font(names[1], head = 0x4F54544F)))
+        // 不是字体、没有文字的字体、残缺的文件
+        assertNull(FontFile.name("只是一段文字，不是字体".toByteArray()))
+        assertNull(FontFile.name(ByteArray(0)))
+        assertNull(FontFile.name(font(names[1], tables = listOf("name"))))
+        assertNull(FontFile.name(font(*names).copyOf(60)))
+        for (f in listOf("simkai.ttf", "msyh.ttc").map { java.io.File("C:/Windows/Fonts", it) }.filter { it.isFile }) assertTrue(FontFile.name(f.readBytes())!!.isNotBlank())
+    }
+}

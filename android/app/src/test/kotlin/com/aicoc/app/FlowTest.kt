@@ -1,0 +1,691 @@
+package com.aicoc.app
+
+import androidx.activity.compose.setContent
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import com.aicoc.core.CheckEvent
+import com.aicoc.core.Control
+import com.aicoc.core.MemorySecrets
+import com.aicoc.core.MessageEvent
+import com.aicoc.core.MockLlm
+import com.aicoc.core.Reply
+import com.aicoc.core.RuleSystem
+import com.aicoc.core.Seat
+import com.aicoc.core.Seen
+import com.aicoc.core.TestEvent
+import com.aicoc.core.json
+import com.aicoc.core.llm.Effort
+import com.aicoc.core.llm.LlmProfile
+import com.aicoc.core.llm.ThinkingMode
+import com.aicoc.core.memoryStore
+import com.aicoc.core.net.BusyMsg
+import com.aicoc.core.net.DeniedMsg
+import com.aicoc.core.net.GuestMsg
+import com.aicoc.core.net.HostMsg
+import com.aicoc.core.net.LobbyMsg
+import com.aicoc.core.net.OpenSeat
+import com.aicoc.core.net.SitMsg
+import com.aicoc.core.net.WaitMsg
+import com.aicoc.core.net.WelcomeMsg
+import com.aicoc.core.play.Prefs
+import com.aicoc.core.play.Services
+import com.aicoc.core.play.ThemeMode
+import com.aicoc.core.play.ThemeName
+import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import okhttp3.OkHttpClient
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TestName
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+private var kpTurns = 0
+
+private fun script(r: Seen, n: Int): Reply {
+    if (r.body.isEmpty()) return Reply(raw = """{"data":[{"id":"mock-1"},{"id":"mock-2"}]}""")
+    val system = r.json.getValue("messages").jsonArray[0].jsonObject.getValue("content").jsonPrimitive.content
+    val tool = r.lastRole == "tool"
+    if ("连接测试" in system) return Reply(calls = listOf("roll_dice" to """{"expr":"1D6"}"""))
+    if ("的助理" in system) return if (tool) Reply("陈阿四躲在**储油室**。") else Reply(calls = listOf("lookup_module" to """{"query":"陈阿四"}"""))
+    if ("规则书的片段里整理要点" in system) return Reply("""{"dice":"2d6","low":false,"target":9,"hp":12,"stats":{"体魄":1,"身手":1},"skills":{"搏斗":0},"resources":[{"name":"灯油","max":3,"rest":"long"}],"summary":"掷 2D6 加属性。"}""")
+    if ("# 规则书" in system) return if (tool) Reply("灯芯跳了一下，门闩松开了。") else Reply("门后传来脚步声。", listOf("lookup_rules" to """{"query":"检定"}""", "request_check" to """{"character":"许灯","name":"体魄","reason":"推门"}"""))
+    if ("设计一名玩家角色" in system) return Reply("""{"name":"阿树","level":2,"hp":14,"stats":{"体魄":4},"skills":{"射击":2},"weapons":[{"name":"猎枪","skill":"射击","damage":"2D6"}],"resources":[{"name":"法力","max":5,"rest":"long"}]}""")
+    if ("地下城主" in system) return if (tool) Reply("灯油的气味从地板缝里渗上来。") else Reply("磨坊的门虚掩着。", listOf("request_check" to """{"character":"布琳·石炉","name":"察觉","dc":10,"reason":"听听屋里的动静"}"""))
+    if ("跑团里扮演调查员" in system) return Reply("顾长风按住腰间的枪套，侧身挡在门边。")
+    if ("设计一名调查员" in system) return Reply("""{"name":"周岚","age":28,"gender":"女","occupation":"记者","residence":"上海","birthplace":"苏州","backstory":"追查失踪案。","items":["相机"]}""")
+    if ("分配技能点" in system) return Reply("""{"occupation":{"侦查":50,"话术":40},"interest":{"聆听":30}}""")
+    if (tool) return Reply("木板上的湿脚印从水里一直延伸到灯塔方向，没有返回的痕迹。\n\n*咚。咚。* 远处的闷响又近了一些。")
+    return when (++kpTurns) {
+        1 -> Reply("渡船靠岸时，雾已经漫过了栈桥。码头上空无一人，只有远处传来缓慢而沉闷的响声，像有人在厚墙后面拍手。", listOf("set_scene" to """{"title":"白礁码头","time":"1925年10月17日 傍晚","description":"浓雾，无人迎接。"}"""))
+        2 -> Reply("你蹲下身，提灯凑近木板。", listOf("request_check" to """{"investigator":"沈砚秋","skill":"侦查","reason":"查看码头木板"}""", "san_check" to """{"investigator":"沈砚秋","loss":"1/1D3","reason":"脚印没有脚趾"}""", "give_clue" to """{"title":"湿脚印","text":"从水里上岸，走向灯塔，没有返回。"}"""))
+        else -> Reply("雾更浓了。")
+    }
+}
+
+class TestApp : AicocApp() {
+    val mock = MockLlm(::script)
+    val secrets = MemorySecrets()
+    override fun createServices() = Services(memoryStore(), secrets, OkHttpClient(), mock.client(secrets))
+}
+
+/** 在本机上运行真实的界面代码，走完整流程并截图。 */
+@RunWith(RobolectricTestRunner::class)
+@Config(application = TestApp::class, sdk = [35], qualifiers = "w411dp-h891dp-420dpi")
+class FlowTest {
+    @get:Rule val test = TestName()
+    @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+    private val app get() = ui.activity.application as TestApp
+    private val store get() = app.services.store
+
+    @Before fun reset() {
+        kpTurns = 0
+    }
+
+    // ---------- 操作 ----------
+
+    private fun shot(name: String) {
+        ui.waitForIdle()
+        val dir = File(System.getProperty("shots")!!).apply { mkdirs() }
+        val image = ui.onAllNodes(isRoot()).onLast().captureToImage().asAndroidBitmap()
+        File(dir, "$name.png").outputStream().use { image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    private fun wait(what: String, ok: () -> Boolean) = try {
+        ui.waitUntil(what, 15_000) { ok() }
+    } catch (e: Throwable) {
+        runCatching { shot("failure-${test.methodName}") }
+        throw e
+    }
+
+    private fun count(m: SemanticsMatcher) = ui.onAllNodes(m).fetchSemanticsNodes().size
+    private fun see(text: String) = wait("看到“$text”") { count(hasText(text, substring = true)) > 0 }
+
+    /** 需要时先滚动到目标。 */
+    private fun find(m: SemanticsMatcher): SemanticsNodeInteraction {
+        ui.waitForIdle()
+        if (count(m) == 0) {
+            val lists = ui.onAllNodes(hasScrollToNodeAction())
+            for (i in lists.fetchSemanticsNodes().indices) if (runCatching { lists[i].performScrollToNode(m) }.isSuccess) break
+        }
+        wait("找到 ${m.description}") { count(m) > 0 }
+        return ui.onAllNodes(m).onFirst().also { runCatching { it.performScrollTo() } }
+    }
+
+    private fun tap(text: String) = find((hasText(text) or hasContentDescription(text)) and hasClickAction()).performClick().let { ui.waitForIdle() }
+    private fun type(label: String, text: String) = find((hasText(label) or hasContentDescription(label)) and hasSetTextAction()).performTextReplacement(text)
+    private fun pick(label: String, option: String) {
+        find(hasText(label) and hasClickAction()).performClick()
+        ui.waitForIdle()
+        see(option)
+        ui.onAllNodesWithText(option).onLast().also { runCatching { it.performScrollTo() } }.performClick()
+        ui.waitForIdle()
+    }
+
+    private fun seed() {
+        store.installSamples()
+        store.save(LlmProfile("m", "模拟模型", baseUrl = "http://mock/v1", model = "mock-1"))
+    }
+
+    private fun themes(name: String) {
+        for ((label, p) in listOf("archive-dark" to Prefs(ThemeName.Archive, ThemeMode.Dark), "mythos" to Prefs(ThemeName.Mythos), "plain" to Prefs(ThemeName.Plain, ThemeMode.Light), "plain-dark" to Prefs(ThemeName.Plain, ThemeMode.Dark))) {
+            app.services.setPrefs(p)
+            shot("$name-$label")
+        }
+        app.services.setPrefs(Prefs(mode = ThemeMode.Light))
+    }
+
+    // ---------- 流程 ----------
+
+    @Test fun setup() {
+        shot("home-empty")
+        tap("载入示例模组和角色")
+        see("克苏鲁的呼唤")
+        shot("samples")
+        tap("载入 COC7 示例")
+        see("已载入一份短模组")
+        see("角色卡已经有了")
+        tap("设置")
+        tap("添加")
+        pick("服务商", "DeepSeek")
+        type("接口地址", "http://mock/v1")
+        type("API 密钥", "TESTKEY")
+        tap("获取模型列表")
+        see("找到 2 个模型")
+        pick("从列表选择模型", "mock-2")
+        shot("profile")
+        tap("测试连接")
+        see("可以主持游戏")
+        tap("开启")
+        pick("思考强度", "高")
+        see("取决于服务商")
+        shot("thinking")
+        tap("保存")
+        see("接口已保存")
+        val p = store.profiles().single()
+        assertEquals("DeepSeek" to "mock-2", p.name to p.model)
+        assertEquals(ThinkingMode.On to Effort.High, p.thinking to p.effort)
+        assertEquals("TESTKEY", app.secrets.get(p.secretId))
+        shot("settings")
+        themes("settings")
+        find(hasText("SRD 5.1", substring = true))
+        shot("about")
+    }
+
+    @Test fun solo() {
+        seed()
+        tap("新开一局")
+        pick("角色卡", "沈砚秋（记者）")
+        tap("添加")
+        ui.waitForIdle()
+        find(hasText("请选择") and hasClickAction()).performClick()
+        ui.onAllNodesWithText("顾长风", substring = true).onLast().performClick()
+        pick("模组", "雾钟（示例模组）")
+        shot("new-game")
+        tap("开始")
+        see("一切就绪")
+        tap("开始故事")
+        see("雾已经漫过了栈桥")
+        type("输入内容", "我检查码头的木板")
+        tap("发送")
+        wait("等待掷骰") { count(hasText("掷骰") and hasClickAction()) > 0 }
+        shot("gate")
+        fun settled() = store.games().single().let { g -> store.log(g.id).filterIsInstance<MessageEvent>().count { "湿脚印从水里" in it.text } == 2 }
+        while (!settled()) {
+            for (t in listOf("掷骰", "接受失败")) if (count(hasText(t) and hasClickAction()) > 0) tap(t)
+            ui.waitForIdle()
+            Thread.sleep(20)
+        }
+        wait("这一轮结束") { count(hasText("停止")) == 0 }
+        shot("play")
+        themes("play")
+        val log = store.log(store.games().single().id)
+        assertEquals(1, log.filterIsInstance<CheckEvent>().distinctBy { it.checkId }.count { it.skillName == "侦查" })
+        assertTrue(log.filterIsInstance<MessageEvent>().any { "侧身挡在门边" in it.text })
+        tap("线索")
+        see("走向灯塔")
+        shot("clues")
+        tap("角色")
+        see("查找技能")
+        shot("sheet")
+        tap("对话")
+
+        tap("重新生成")
+        see("雾更浓了")
+        find(hasText("我检查码头的木板")).performTouchInput { longClick() }
+        tap("撤回到这里之前")
+        tap("撤回")
+        wait("撤回完成") { count(hasText("我检查码头的木板")) == 0 }
+        tap("结团")
+        see("幕后成长")
+        ui.onAllNodesWithText("结算").onFirst().performClick()
+        see("已写回角色卡")
+        shot("end")
+        tap("返回")
+        tap("返回")
+        see("AI 主持")
+        shot("home")
+    }
+
+    @Test fun keeper() {
+        seed()
+        tap("新开一局")
+        tap("我当 KP")
+        pick("角色卡", "顾长风（私家侦探）")
+        pick("模组", "雾钟（示例模组）")
+        tap("开始")
+        see("由你开场")
+        type("输入内容", "夜里，灯塔忽然熄灭。")
+        tap("发送")
+        see("灯塔忽然熄灭")
+        tap("AI 全体行动")
+        see("侧身挡在门边")
+        tap("主持")
+        shot("keeper-tools")
+        tap("要求检定")
+        see("结果在“对话”里")
+        tap("助理")
+        type("向助理提问", "陈阿四在哪里")
+        tap("提问")
+        see("储油室")
+        shot("keeper-helper")
+        tap("模组")
+        type("在模组和资料里查找", "陈阿四")
+        see("陈阿四")
+        shot("keeper-module")
+        tap("对话")
+        see("侦查")
+        shot("keeper-talk")
+        tap("返回")
+        see("我主持")
+    }
+
+    /** 用假房主核对每一步的界面都会刷新。规则和隔离由核心测试负责。 */
+    @Test fun join() {
+        seed()
+        lateinit var host: WebSocket
+        val got = CopyOnWriteArrayList<GuestMsg>()
+        fun send(m: HostMsg) = host.send(json.encodeToString<HostMsg>(m))
+        val server = MockWebServer()
+        server.enqueue(MockResponse.Builder().webSocketUpgrade(object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                host = webSocket
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                got += json.decodeFromString<GuestMsg>(text)
+            }
+        }).build())
+        server.start()
+        tap("加入房间")
+        type("房间地址", "127.0.0.1:${server.port}")
+        type("房间码", "123456")
+        type("你的称呼", "小李")
+        shot("join")
+        tap("加入")
+        see("正在连接")
+        wait("收到加入请求") { got.isNotEmpty() }
+        send(WaitMsg)
+        see("等待房主同意")
+        send(LobbyMsg("夜班", listOf(OpenSeat("p2", "空位 2")), RuleSystem.Cpred))
+        see("还没有赛博朋克 RED的角色卡")
+        send(LobbyMsg("海边的灯", listOf(OpenSeat("p2", "空位 2"))))
+        see("空位 2")
+        send(LobbyMsg("海边的灯", listOf(OpenSeat("p2", "空位 2"), OpenSeat("p3", "空位 3"))))
+        see("空位 3")
+        val card = store.characters().first()
+        pick("自带的角色卡", card.name)
+        shot("lobby")
+        ui.onAllNodesWithText("坐这里").onFirst().performClick()
+        wait("收到选座") { got.any { it is SitMsg && it.character == card } }
+        send(WelcomeMsg("海边的灯", "p2", "TOKEN", listOf(Seat(Seat.KP, "KP", Control.Ai), Seat("p2", "小李", Control.Remote, card)), 0, emptyList(), false))
+        see("尚未开场")
+        send(BusyMsg(true))
+        see("正在构思")
+        send(DeniedMsg("房主收回了座位"))
+        see("已离开房间")
+        shot("room")
+        server.close()
+    }
+
+    @Test fun cards() {
+        seed()
+        tap("角色卡")
+        shot("cards")
+        tap("AI 车卡")
+        type("你想要什么样的角色", "不信邪的女记者")
+        tap("开始车卡")
+        see("核对角色卡")
+        shot("review")
+        tap("保存")
+        wait("新卡已保存") { store.characters().any { it.name == "周岚" } }
+        see("周岚")
+        assertTrue(store.characters().any { it.name == "周岚" && it.occupation == "记者" })
+        tap("手动车卡")
+        shot("create")
+        tap("购点")
+        see("当前合计")
+        tap("快速分配")
+        tap("确定属性，下一步")
+        see("职业与技能")
+        type("姓名", "手工")
+        type("信用评级职业点", "20")
+        type("聆听兴趣点", "30")
+        shot("create-skills")
+        tap("保存角色卡")
+        tap("确定")
+        see("基本信息")
+        val c = store.characters().single { it.name == "手工" }
+        assertEquals(20 to 50, c.skills["信用评级"] to c.skills["聆听"])
+        type("职业", "作家")
+        tap("返回")
+        see("放弃未保存的修改")
+        tap("取消")
+        tap("保存")
+        see("已保存")
+        assertEquals("作家", store.character(c.id)!!.occupation)
+        shot("character")
+        tap("返回")
+        tap("资料库")
+        tap("雾钟（示例模组）")
+        see("会剧透")
+        shot("book")
+        tap("用 AI 整理索引")
+        see("连续 3 次")
+        tap("显示内容")
+        tap("编辑正文")
+        type("正文", "# 新\n改过的正文")
+        tap("保存修改")
+        wait("正文已保存") { store.books().single().text.startsWith("# 新") }
+        see("改过的正文")
+        assertFalse(store.books().single().text.contains("陈阿四"))
+    }
+
+    // ---------- 其他规则 ----------
+
+    private fun tests() = store.games().first().let { g -> store.log(g.id).filterIsInstance<TestEvent>() }
+
+    private fun roll(total: Int) {
+        wait("等待掷骰") { count(hasText("掷骰") and hasClickAction()) > 0 }
+        tap("掷骰")
+        wait("第 $total 次检定") { tests().size == total }
+    }
+
+    @Test fun dnd() {
+        store.save(LlmProfile("m", "模拟模型", baseUrl = "http://mock/v1", model = "mock-1"))
+        tap("载入示例模组和角色")
+        tap("载入 D&D 5e 示例")
+        see("角色卡已经有了")
+        tap("新开一局")
+        see("我当冒险者")
+        pick("角色卡", "布琳·石炉（牧师）")
+        pick("模组", "磨坊下的灯（D&D 示例模组）")
+        shot("dnd-new")
+        tap("开始")
+        tap("开始故事")
+        roll(1)
+        see("灯油的气味")
+        wait("这一轮结束") { count(hasText("停止")) == 0 }
+        shot("dnd-play")
+        tap("角色")
+        see("护甲等级")
+        shot("dnd-sheet")
+        tap("敏捷豁免")
+        see("敏捷豁免检定")
+        tap("优势")
+        shot("dnd-ask")
+        tap("发起检定")
+        tap("对话")
+        roll(2)
+        assertEquals(listOf("察觉" to 0, "敏捷豁免" to 1), tests().map { it.skillName to it.result.mode })
+        see("取高")
+        shot("dnd-talk")
+        tap("结团")
+        see("升一级")
+        tap("结算")
+        see("已写回角色卡")
+        shot("dnd-end")
+        tap("返回")
+        tap("返回")
+        see("D&D 5e · AI 主持")
+
+        tap("角色卡")
+        tap("布琳·石炉")
+        shot("dnd-card")
+        tap("升一级")
+        tap("保存")
+        see("已保存")
+        assertEquals(2, store.character("sample-dnd-cleric")!!.rpg!!.level)
+        find(hasText("添加资源"))
+        shot("dnd-card-resources")
+        tap("返回")
+
+        tap("手动车卡")
+        see("手动车卡：D&D 5e")
+        type("姓名", "手工")
+        pick("职业", "法师")
+        tap("购点")
+        see("已花 27 点")
+        shot("dnd-create")
+        type("智力", "14")
+        see("已花 25 点")
+        tap("掷骰")
+        tap("标准数列")
+        shot("dnd-create-stats")
+        tap("保存角色卡")
+        see("基本信息")
+        assertEquals("法师" to 1, store.characters().single { it.name == "手工" }.let { it.occupation to it.rpg!!.level })
+    }
+
+    @Test fun cyberpunk() {
+        store.installSamples()
+        store.installSamples(RuleSystem.Cpred)
+        app.services.setPrefs(Prefs(manualRoll = false))
+        tap("角色卡")
+        shot("cards-mixed")
+        tap("赛博朋克 RED")
+        wait("只剩赛博朋克的卡") { count(hasText("记者", substring = true)) == 0 }
+        tap("手动车卡")
+        see("手动车卡：属性")
+        tap("赛博朋克 RED")
+        see("手动车卡：赛博朋克 RED")
+        type("姓名", "手工")
+        shot("cp-create")
+        type("查找技能", "手枪")
+        find(hasContentDescription("手枪") and hasSetTextAction()).performTextReplacement("0")
+        find(hasText("技能点须正好用完", substring = true))
+        shot("cp-create-skills")
+        tap("恢复推荐配置")
+        tap("保存角色卡")
+        see("基本信息")
+        val c = store.characters().single { it.name == "手工" }
+        assertEquals(RuleSystem.Cpred to 4, c.system to c.rpg!!.level)
+        shot("cp-card")
+        tap("返回")
+
+        tap("跑团")
+        tap("新开一局")
+        tap("赛博朋克 RED")
+        tap("我当 KP")
+        pick("角色卡", "阿迅（独狼）")
+        tap("开始")
+        tap("主持")
+        tap("角色攻击")
+        shot("cp-tools")
+        type("目标", "安保")
+        type("射击难度 DV", "13")
+        find(hasText("攻击") and hasClickAction()).performClick()
+        wait("攻击已记录") { tests().size == 1 }
+        tap("调整状态")
+        type("资源增减", "人性 -3")
+        type("生命增减", "-4")
+        tap("应用")
+        see("结果在“对话”里")
+        tap("开始战斗")
+        type("敌人与先攻加值", "安保 +6\n{{PERSON_o8ne1xnb}}")
+        tap("掷先攻")
+        see("下一位")
+        shot("cp-flow")
+        tap("角色")
+        see("头部护甲")
+        shot("cp-sheet")
+        tap("对话")
+        see("战斗 第 1 轮")
+        shot("cp-talk")
+    }
+
+    @Test fun custom() {
+        store.save(LlmProfile("m", "模拟模型", baseUrl = "http://mock/v1", model = "mock-1"))
+        tap("角色卡")
+        tap("手动车卡")
+        tap("通用规则")
+        see("请按你们的规则填写")
+        type("姓名", "手工")
+        type("属性名", "力量")
+        tap("添加属性")
+        type("力量", "-2")
+        type("技能名", "潜行")
+        tap("添加技能")
+        type("潜行", "60")
+        shot("custom-create")
+        tap("保存")
+        wait("新卡已保存") { store.characters().size == 1 }
+        val c = store.characters().single()
+        assertEquals(mapOf("力量" to -2) to mapOf("潜行" to 60), c.rpg!!.stats to c.rpg!!.skills)
+        tap("AI 车卡")
+        see("请在设想里写明规则")
+        tap("开始车卡")
+        see("核对角色卡")
+        tap("保存")
+        wait("新卡已保存") { store.characters().any { it.name == "阿树" } }
+
+        tap("跑团")
+        tap("新开一局")
+        see("通用规则可以玩任何掷骰方式")
+        tap("我当 KP")
+        pick("角色卡", "手工")
+        tap("开始")
+        tap("角色")
+        see("点技能或属性可以检定")
+        shot("custom-sheet")
+        // 主动检定的对话框带输入框，这个测试环境里无法进入空闲状态，改在模拟器上核对
+        tap("主持")
+        type("技能或属性", "潜行")
+        type("检定骰", "1D100")
+        pick("成功条件", "骰子不高于数值")
+        tap("要求检定")
+        wait("检定已记录") { tests().size == 1 }
+        assertEquals("1D100" to 60, tests().single().result.let { it.dice to it.target })
+        tap("休息")
+        shot("custom-tools")
+        tap("全队充分休息")
+        see("结果在“对话”里")
+    }
+
+    /** 界面与内容分别选字体；文件被删或不是字体时恢复默认。 */
+    @Test fun fonts() {
+        seed()
+        app.services.setPrefs(Prefs(mode = ThemeMode.Light))
+        val kai = File("C:/Windows/Fonts/simkai.ttf")
+        org.junit.Assume.assumeTrue(kai.isFile)
+        val id = Fonts.add(app, "simkai.ttf", kai.readBytes())
+        assertTrue(runCatching { Fonts.add(app, "x.ttf", "不是字体".toByteArray()) }.exceptionOrNull() is com.aicoc.core.CocException)
+        assertEquals(id, Fonts.add(app, "again.ttf", kai.readBytes()))
+        assertEquals(listOf(id), Fonts.imported(app).map { it.first })
+        val name = Fonts.imported(app).single().second
+        tap("设置")
+        see("内容预览")
+        pick("界面字体", "系统衬线体（宋体）")
+        wait("界面字体已保存") { app.services.prefs.value.uiFont == "serif" }
+        pick("内容字体", name)
+        wait("内容字体已保存") { app.services.prefs.value.let { it.uiFont == "serif" && it.textFont == id } }
+        find(hasText("导入字体文件"))
+        shot("fonts-settings")
+        val g = com.aicoc.core.data.Game("g", "字体", seats = listOf(Seat(Seat.KP, "KP", Control.Ai), Seat("p", "我", Control.Local, store.characters().first())))
+        store.save(g)
+        store.append("g", listOf(MessageEvent(com.aicoc.core.Channel.Narration, "KP", "雾漫过栈桥。**灯塔**亮了一下。")), Seat.KP)
+        tap("跑团")
+        tap("字体")
+        see("灯塔")
+        shot("fonts-play")
+        tap("返回")
+        app.services.setPrefs(Prefs(mode = ThemeMode.Light, uiFont = id, textFont = "file:没有这个字体.ttf"))
+        shot("fonts-home")
+        tap("设置")
+        wait("读出已导入的字体") { find(hasText("支持 ttf", substring = true)); count(hasText("删除") and hasClickAction()) > 0 }
+        ui.onAllNodes(hasText("删除") and hasClickAction()).onLast().performClick()
+        see("正在使用它的地方会恢复默认字体")
+        ui.onAllNodes(hasText("删除") and hasClickAction()).onLast().performClick()
+        // 文件本身在 Windows 上被占用，删不掉；删除结果在模拟器上核对
+        wait("不再使用这个字体") { app.services.prefs.value.uiFont.isEmpty() }
+        shot("fonts-removed")
+    }
+
+    /** 规则书：载入、整理要点、按书建卡、AI 主持与真人主持。 */
+    @Test fun rules() {
+        val title = "灯火轻规则（示例）"
+        store.save(LlmProfile("m", "模拟模型", baseUrl = "http://mock/v1", model = "mock-1"))
+        tap("资料库")
+        tap("规则书")
+        see("还没有规则书")
+        shot("rules-empty")
+        tap("载入示例")
+        tap("载入 通用规则 示例")
+        see(title)
+        tap(title)
+        see("规则要点")
+        shot("rules-book")
+        tap("用 AI 整理")
+        tap("重新整理")
+        wait("AI 整理要点") { store.book("sample-rules")!!.sheet?.target == 9 }
+        type("固定目标值", "8")
+        type("技能与默认值", "搏斗 1，潜行")
+        find(hasText("保存要点"))
+        shot("rules-sheet")
+        tap("保存要点")
+        wait("要点已保存") { store.book("sample-rules")!!.sheet!!.let { it.target == 8 && it.dice == "2D6" && it.skills == mapOf("搏斗" to 1, "潜行" to 0) } }
+        tap("返回")
+
+        tap("角色卡")
+        tap("手动车卡")
+        see("按规则书建卡")
+        pick("按规则书建卡", title)
+        type("姓名", "许灯")
+        shot("rules-card")
+        tap("保存")
+        wait("新卡已保存") { store.characters().size == 1 }
+        val c = store.characters().single()
+        assertEquals(listOf(12, 1, "灯油"), listOf(c.hpMax, c.rpg!!.stats["体魄"], c.rpg!!.resources.single().name))
+
+        tap("跑团")
+        tap("新开一局")
+        tap(title)
+        shot("rules-new")
+        pick("角色卡", "许灯")
+        tap("开始")
+        tap("开始故事")
+        wait("等待掷骰") { count(hasText("掷骰") and hasClickAction()) > 0 }
+        tap("掷骰")
+        see("灯芯跳了一下")
+        assertEquals(Triple("2D6", 8, 1), tests().single().result.let { Triple(it.dice, it.target, it.modifier) })
+        shot("rules-play")
+        tap("返回")
+
+        tap("新开一局")
+        tap("我当 KP")
+        tap(title)
+        pick("角色卡", "许灯")
+        tap("开始")
+        tap("主持")
+        type("技能或属性", "体魄")
+        tap("要求检定")
+        wait("检定已记录") { tests().size == 1 }
+        assertEquals("2D6" to 8, tests().single().result.let { it.dice to it.target })
+        tap("模组")
+        pick("显示", "规则书《$title》")
+        find(hasText("睡足一夜恢复 1D6 点生命", substring = true))
+        shot("rules-module")
+    }
+
+    @Test @Config(qualifiers = "w1280dp-h800dp-land-240dpi") fun tablet() {
+        seed()
+        shot("tablet-home")
+        tap("新开一局")
+        pick("角色卡", "沈砚秋（记者）")
+        tap("开始")
+        tap("开始故事")
+        see("雾已经漫过了栈桥")
+        shot("tablet-play")
+    }
+}

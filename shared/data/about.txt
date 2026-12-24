@@ -1,0 +1,5 @@
+本软件是个人制作的跑团辅助工具，只内置检定所需的数值、名称和自写说明，不收录任何规则书原文。
+
+D&D 部分：This work includes material taken from the System Reference Document 5.1 (“SRD 5.1”) by Wizards of the Coast LLC and available at https://dnd.wizards.com/resources/systems-reference-document. The SRD 5.1 is licensed under the Creative Commons Attribution 4.0 International License available at https://creativecommons.org/licenses/by/4.0/legalcode.
+
+《克苏鲁的呼唤》和《赛博朋克 RED》部分均为非官方支持，与 Chaosium Inc.、R. Talsorian Games 及其授权方无关，也未获其认可。完整规则请以正式出版的规则书为准。

@@ -1,0 +1,5200 @@
+[
+ {
+  "fn": "replay",
+  "in": {
+   "seats": [
+    {
+     "id": "kp",
+     "name": "KP",
+     "control": "ai"
+    },
+    {
+     "id": "p1",
+     "name": "甲",
+     "control": "local",
+     "character": {
+      "id": "sample-shen",
+      "name": "沈砚秋",
+      "playerName": "",
+      "occupation": "记者",
+      "age": 29,
+      "gender": "女",
+      "residence": "上海",
+      "birthplace": "杭州",
+      "era": "1920s",
+      "attrs": {
+       "STR": 50,
+       "CON": 55,
+       "SIZ": 60,
+       "DEX": 60,
+       "APP": 65,
+       "INT": 75,
+       "POW": 60,
+       "EDU": 70
+      },
+      "luck": 55,
+      "hp": 11,
+      "mp": 12,
+      "san": 60,
+      "skills": {
+       "信用评级": 20,
+       "技艺:摄影": 50,
+       "历史": 40,
+       "图书馆使用": 70,
+       "心理学": 55,
+       "话术": 50,
+       "侦查": 65,
+       "聆听": 60,
+       "潜行": 50,
+       "急救": 50,
+       "闪避": 60,
+       "汽车驾驶": 50
+      },
+      "weapons": [],
+      "items": [
+       "折叠式照相机",
+       "笔记本与钢笔",
+       "手电筒",
+       "兄长的怀表"
+      ],
+      "cash": "随身 40 元",
+      "backstory": "《申江晚报》记者，专写没人愿意管的失踪案。\n信念：凡事都要亲眼看见才算数。\n重要之人：三年前出海后再无音讯的兄长。\n宝贵之物：兄长留下的怀表，停在四点十七分。\n特质：越害怕，问题问得越快。",
+      "source": "sample"
+     }
+    },
+    {
+     "id": "p2",
+     "name": "乙",
+     "control": "remote",
+     "character": {
+      "id": "sample-gu",
+      "name": "顾长风",
+      "playerName": "",
+      "occupation": "私家侦探",
+      "age": 38,
+      "gender": "男",
+      "residence": "上海",
+      "birthplace": "天津",
+      "era": "1920s",
+      "attrs": {
+       "STR": 65,
+       "CON": 65,
+       "SIZ": 65,
+       "DEX": 60,
+       "APP": 50,
+       "INT": 65,
+       "POW": 55,
+       "EDU": 60
+      },
+      "luck": 45,
+      "hp": 13,
+      "mp": 11,
+      "san": 55,
+      "skills": {
+       "信用评级": 15,
+       "技艺:摄影": 20,
+       "乔装": 25,
+       "法律": 30,
+       "图书馆使用": 50,
+       "心理学": 50,
+       "侦查": 75,
+       "恐吓": 40,
+       "格斗:斗殴": 55,
+       "射击:手枪": 60,
+       "闪避": 60,
+       "锁匠": 36,
+       "聆听": 45
+      },
+      "weapons": [
+       {
+        "name": ".38 左轮手枪",
+        "skill": "射击:手枪",
+        "damage": "1D10",
+        "range": "15 米",
+        "attacks": "1（3）",
+        "ammo": "6",
+        "malfunction": "100"
+       }
+      ],
+      "items": [
+       "开锁工具",
+       "香烟与火柴",
+       "绳索（十米）"
+      ],
+      "cash": "随身 25 元",
+      "backstory": "前巡捕房探员，因不肯在一份报告上签字而离职，如今独自接案。\n信念：账可以赖，人命不能赖。\n重要之人：当年替他顶罪的搭档老秦。\n宝贵之物：一枚磨平编号的旧警徽。\n特质：话少，记路极准，讨厌坐船。",
+      "source": "sample"
+     }
+    }
+   ],
+   "log": [
+    {
+     "type": "scene",
+     "title": "码头",
+     "description": "雾",
+     "time": "傍晚",
+     "id": "e1",
+     "seq": 1,
+     "ts": 1000,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "message",
+     "channel": "narration",
+     "speaker": "KP",
+     "text": "公开叙述",
+     "id": "e2",
+     "seq": 2,
+     "ts": 1001,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "message",
+     "channel": "narration",
+     "speaker": "KP",
+     "text": "SECRET 备注",
+     "id": "e3",
+     "seq": 3,
+     "ts": 1002,
+     "by": "kp",
+     "vis": "kp"
+    },
+    {
+     "type": "message",
+     "channel": "narration",
+     "speaker": "KP",
+     "text": "只给乙",
+     "id": "e4",
+     "seq": 4,
+     "ts": 1003,
+     "by": "kp",
+     "vis": {
+      "seats": [
+       "p2"
+      ]
+     }
+    },
+    {
+     "type": "message",
+     "channel": "action",
+     "speaker": "沈砚秋",
+     "text": "我检查木板",
+     "id": "e5",
+     "seq": 5,
+     "ts": 1004,
+     "by": "p1",
+     "vis": "public"
+    },
+    {
+     "type": "check",
+     "checkId": "c1",
+     "seatId": "p1",
+     "name": "沈砚秋",
+     "skillName": "侦查",
+     "result": {
+      "roll": {
+       "value": 67,
+       "units": 7,
+       "tens": [
+        6
+       ],
+       "bonus": 0
+      },
+      "skill": 65,
+      "difficulty": "regular",
+      "target": 65,
+      "level": "fail",
+      "success": false
+     },
+     "reason": "木板",
+     "id": "e6",
+     "seq": 6,
+     "ts": 1005,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "status",
+     "seatId": "p1",
+     "set": {
+      "hp": 5,
+      "items": [
+       "铜扣"
+      ],
+      "ticked": [
+       "侦查"
+      ],
+      "skills": {
+       "克苏鲁神话": 2
+      }
+     },
+     "note": "受伤",
+     "id": "e7",
+     "seq": 7,
+     "ts": 1006,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "clue",
+     "clueId": "k1",
+     "title": "脚印",
+     "text": "从水里来",
+     "id": "e8",
+     "seq": 8,
+     "ts": 1007,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "clue",
+     "clueId": "k2",
+     "title": "信",
+     "text": "兄长的字迹",
+     "id": "e9",
+     "seq": 9,
+     "ts": 1008,
+     "by": "kp",
+     "vis": {
+      "seats": [
+       "p1"
+      ]
+     }
+    },
+    {
+     "type": "combat",
+     "combat": {
+      "round": 1,
+      "turn": 0,
+      "order": [
+       {
+        "id": "p1",
+        "name": "沈砚秋",
+        "dex": 60,
+        "seatId": "p1"
+       }
+      ]
+     },
+     "id": "e10",
+     "seq": 10,
+     "ts": 1009,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "summary",
+     "upToSeq": 3,
+     "text": "SECRET 摘要",
+     "id": "e11",
+     "seq": 11,
+     "ts": 1010,
+     "by": "kp",
+     "vis": "kp"
+    },
+    {
+     "type": "assistant",
+     "role": "assistant",
+     "text": "SECRET 建议",
+     "id": "e12",
+     "seq": 12,
+     "ts": 1011,
+     "by": "kp",
+     "vis": "kp"
+    },
+    {
+     "type": "status",
+     "seatId": "p2",
+     "set": {
+      "san": 40
+     },
+     "note": "",
+     "id": "e13",
+     "seq": 13,
+     "ts": 1012,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "retract",
+     "fromSeq": 13,
+     "id": "e14",
+     "seq": 14,
+     "ts": 1013,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "seat",
+     "seat": {
+      "id": "p2",
+      "name": "小李",
+      "control": "remote",
+      "character": {
+       "id": "sample-gu",
+       "name": "顾长风",
+       "playerName": "",
+       "occupation": "私家侦探",
+       "age": 38,
+       "gender": "男",
+       "residence": "上海",
+       "birthplace": "天津",
+       "era": "1920s",
+       "attrs": {
+        "STR": 65,
+        "CON": 65,
+        "SIZ": 65,
+        "DEX": 60,
+        "APP": 50,
+        "INT": 65,
+        "POW": 55,
+        "EDU": 60
+       },
+       "luck": 45,
+       "hp": 13,
+       "mp": 11,
+       "san": 55,
+       "skills": {
+        "信用评级": 15,
+        "技艺:摄影": 20,
+        "乔装": 25,
+        "法律": 30,
+        "图书馆使用": 50,
+        "心理学": 50,
+        "侦查": 75,
+        "恐吓": 40,
+        "格斗:斗殴": 55,
+        "射击:手枪": 60,
+        "闪避": 60,
+        "锁匠": 36,
+        "聆听": 45
+       },
+       "weapons": [
+        {
+         "name": ".38 左轮手枪",
+         "skill": "射击:手枪",
+         "damage": "1D10",
+         "range": "15 米",
+         "attacks": "1（3）",
+         "ammo": "6",
+         "malfunction": "100"
+        }
+       ],
+       "items": [
+        "开锁工具",
+        "香烟与火柴",
+        "绳索（十米）"
+       ],
+       "cash": "随身 25 元",
+       "backstory": "前巡捕房探员，因不肯在一份报告上签字而离职，如今独自接案。\n信念：账可以赖，人命不能赖。\n重要之人：当年替他顶罪的搭档老秦。\n宝贵之物：一枚磨平编号的旧警徽。\n特质：话少，记路极准，讨厌坐船。",
+       "source": "sample"
+      }
+     },
+     "id": "e15",
+     "seq": 15,
+     "ts": 1014,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "seat",
+     "seat": {
+      "id": "p3",
+      "name": "丙",
+      "control": "ai",
+      "character": {
+       "id": "weak",
+       "name": "弱",
+       "playerName": "",
+       "occupation": "",
+       "age": 25,
+       "gender": "",
+       "residence": "",
+       "birthplace": "",
+       "era": "1920s",
+       "attrs": {
+        "STR": 20,
+        "CON": 60,
+        "SIZ": 40,
+        "DEX": 55,
+        "APP": 45,
+        "INT": 70,
+        "POW": 60,
+        "EDU": 70
+       },
+       "luck": 50,
+       "hp": 10,
+       "mp": 12,
+       "san": 60,
+       "skills": {
+        "克苏鲁神话": 12
+       },
+       "weapons": [],
+       "items": [],
+       "cash": "",
+       "backstory": "",
+       "source": "manual"
+      }
+     },
+     "id": "e16",
+     "seq": 16,
+     "ts": 1015,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "clue",
+     "clueId": "k1",
+     "title": "脚印",
+     "text": "更正后的内容",
+     "id": "e17",
+     "seq": 17,
+     "ts": 1016,
+     "by": "kp",
+     "vis": "public"
+    }
+   ],
+   "viewer": "kp"
+  },
+  "out": {
+   "events": [
+    {
+     "type": "scene",
+     "title": "码头",
+     "description": "雾",
+     "time": "傍晚",
+     "id": "e1",
+     "seq": 1,
+     "ts": 1000,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "message",
+     "channel": "narration",
+     "speaker": "KP",
+     "text": "公开叙述",
+     "id": "e2",
+     "seq": 2,
+     "ts": 1001,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "message",
+     "channel": "narration",
+     "speaker": "KP",
+     "text": "SECRET 备注",
+     "id": "e3",
+     "seq": 3,
+     "ts": 1002,
+     "by": "kp",
+     "vis": "kp"
+    },
+    {
+     "type": "message",
+     "channel": "narration",
+     "speaker": "KP",
+     "text": "只给乙",
+     "id": "e4",
+     "seq": 4,
+     "ts": 1003,
+     "by": "kp",
+     "vis": {
+      "seats": [
+       "p2"
+      ]
+     }
+    },
+    {
+     "type": "message",
+     "channel": "action",
+     "speaker": "沈砚秋",
+     "text": "我检查木板",
+     "id": "e5",
+     "seq": 5,
+     "ts": 1004,
+     "by": "p1",
+     "vis": "public"
+    },
+    {
+     "type": "check",
+     "checkId": "c1",
+     "seatId": "p1",
+     "name": "沈砚秋",
+     "skillName": "侦查",
+     "result": {
+      "roll": {
+       "value": 67,
+       "units": 7,
+       "tens": [
+        6
+       ],
+       "bonus": 0
+      },
+      "skill": 65,
+      "difficulty": "regular",
+      "target": 65,
+      "level": "fail",
+      "success": false
+     },
+     "reason": "木板",
+     "id": "e6",
+     "seq": 6,
+     "ts": 1005,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "status",
+     "seatId": "p1",
+     "set": {
+      "hp": 5,
+      "items": [
+       "铜扣"
+      ],
+      "ticked": [
+       "侦查"
+      ],
+      "skills": {
+       "克苏鲁神话": 2
+      }
+     },
+     "note": "受伤",
+     "id": "e7",
+     "seq": 7,
+     "ts": 1006,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "clue",
+     "clueId": "k1",
+     "title": "脚印",
+     "text": "从水里来",
+     "id": "e8",
+     "seq": 8,
+     "ts": 1007,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "clue",
+     "clueId": "k2",
+     "title": "信",
+     "text": "兄长的字迹",
+     "id": "e9",
+     "seq": 9,
+     "ts": 1008,
+     "by": "kp",
+     "vis": {
+      "seats": [
+       "p1"
+      ]
+     }
+    },
+    {
+     "type": "combat",
+     "combat": {
+      "round": 1,
+      "turn": 0,
+      "order": [
+       {
+        "id": "p1",
+        "name": "沈砚秋",
+        "dex": 60,
+        "seatId": "p1"
+       }
+      ]
+     },
+     "id": "e10",
+     "seq": 10,
+     "ts": 1009,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "summary",
+     "upToSeq": 3,
+     "text": "SECRET 摘要",
+     "id": "e11",
+     "seq": 11,
+     "ts": 1010,
+     "by": "kp",
+     "vis": "kp"
+    },
+    {
+     "type": "assistant",
+     "role": "assistant",
+     "text": "SECRET 建议",
+     "id": "e12",
+     "seq": 12,
+     "ts": 1011,
+     "by": "kp",
+     "vis": "kp"
+    },
+    {
+     "type": "seat",
+     "seat": {
+      "id": "p2",
+      "name": "小李",
+      "control": "remote",
+      "character": {
+       "id": "sample-gu",
+       "name": "顾长风",
+       "playerName": "",
+       "occupation": "私家侦探",
+       "age": 38,
+       "gender": "男",
+       "residence": "上海",
+       "birthplace": "天津",
+       "era": "1920s",
+       "attrs": {
+        "STR": 65,
+        "CON": 65,
+        "SIZ": 65,
+        "DEX": 60,
+        "APP": 50,
+        "INT": 65,
+        "POW": 55,
+        "EDU": 60
+       },
+       "luck": 45,
+       "hp": 13,
+       "mp": 11,
+       "san": 55,
+       "skills": {
+        "信用评级": 15,
+        "技艺:摄影": 20,
+        "乔装": 25,
+        "法律": 30,
+        "图书馆使用": 50,
+        "心理学": 50,
+        "侦查": 75,
+        "恐吓": 40,
+        "格斗:斗殴": 55,
+        "射击:手枪": 60,
+        "闪避": 60,
+        "锁匠": 36,
+        "聆听": 45
+       },
+       "weapons": [
+        {
+         "name": ".38 左轮手枪",
+         "skill": "射击:手枪",
+         "damage": "1D10",
+         "range": "15 米",
+         "attacks": "1（3）",
+         "ammo": "6",
+         "malfunction": "100"
+        }
+       ],
+       "items": [
+        "开锁工具",
+        "香烟与火柴",
+        "绳索（十米）"
+       ],
+       "cash": "随身 25 元",
+       "backstory": "前巡捕房探员，因不肯在一份报告上签字而离职，如今独自接案。\n信念：账可以赖，人命不能赖。\n重要之人：当年替他顶罪的搭档老秦。\n宝贵之物：一枚磨平编号的旧警徽。\n特质：话少，记路极准，讨厌坐船。",
+       "source": "sample"
+      }
+     },
+     "id": "e15",
+     "seq": 15,
+     "ts": 1014,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "seat",
+     "seat": {
+      "id": "p3",
+      "name": "丙",
+      "control": "ai",
+      "character": {
+       "id": "weak",
+       "name": "弱",
+       "playerName": "",
+       "occupation": "",
+       "age": 25,
+       "gender": "",
+       "residence": "",
+       "birthplace": "",
+       "era": "1920s",
+       "attrs": {
+        "STR": 20,
+        "CON": 60,
+        "SIZ": 40,
+        "DEX": 55,
+        "APP": 45,
+        "INT": 70,
+        "POW": 60,
+        "EDU": 70
+       },
+       "luck": 50,
+       "hp": 10,
+       "mp": 12,
+       "san": 60,
+       "skills": {
+        "克苏鲁神话": 12
+       },
+       "weapons": [],
+       "items": [],
+       "cash": "",
+       "backstory": "",
+       "source": "manual"
+      }
+     },
+     "id": "e16",
+     "seq": 16,
+     "ts": 1015,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "clue",
+     "clueId": "k1",
+     "title": "脚印",
+     "text": "更正后的内容",
+     "id": "e17",
+     "seq": 17,
+     "ts": 1016,
+     "by": "kp",
+     "vis": "public"
+    }
+   ],
+   "seats": [
+    {
+     "id": "kp",
+     "name": "KP",
+     "control": "ai"
+    },
+    {
+     "id": "p1",
+     "name": "甲",
+     "control": "local",
+     "character": {
+      "id": "sample-shen",
+      "name": "沈砚秋",
+      "playerName": "",
+      "occupation": "记者",
+      "age": 29,
+      "gender": "女",
+      "residence": "上海",
+      "birthplace": "杭州",
+      "era": "1920s",
+      "attrs": {
+       "STR": 50,
+       "CON": 55,
+       "SIZ": 60,
+       "DEX": 60,
+       "APP": 65,
+       "INT": 75,
+       "POW": 60,
+       "EDU": 70
+      },
+      "luck": 55,
+      "hp": 11,
+      "mp": 12,
+      "san": 60,
+      "skills": {
+       "信用评级": 20,
+       "技艺:摄影": 50,
+       "历史": 40,
+       "图书馆使用": 70,
+       "心理学": 55,
+       "话术": 50,
+       "侦查": 65,
+       "聆听": 60,
+       "潜行": 50,
+       "急救": 50,
+       "闪避": 60,
+       "汽车驾驶": 50
+      },
+      "weapons": [],
+      "items": [
+       "折叠式照相机",
+       "笔记本与钢笔",
+       "手电筒",
+       "兄长的怀表"
+      ],
+      "cash": "随身 40 元",
+      "backstory": "《申江晚报》记者，专写没人愿意管的失踪案。\n信念：凡事都要亲眼看见才算数。\n重要之人：三年前出海后再无音讯的兄长。\n宝贵之物：兄长留下的怀表，停在四点十七分。\n特质：越害怕，问题问得越快。",
+      "source": "sample"
+     }
+    },
+    {
+     "id": "p2",
+     "name": "小李",
+     "control": "remote",
+     "character": {
+      "id": "sample-gu",
+      "name": "顾长风",
+      "playerName": "",
+      "occupation": "私家侦探",
+      "age": 38,
+      "gender": "男",
+      "residence": "上海",
+      "birthplace": "天津",
+      "era": "1920s",
+      "attrs": {
+       "STR": 65,
+       "CON": 65,
+       "SIZ": 65,
+       "DEX": 60,
+       "APP": 50,
+       "INT": 65,
+       "POW": 55,
+       "EDU": 60
+      },
+      "luck": 45,
+      "hp": 13,
+      "mp": 11,
+      "san": 55,
+      "skills": {
+       "信用评级": 15,
+       "技艺:摄影": 20,
+       "乔装": 25,
+       "法律": 30,
+       "图书馆使用": 50,
+       "心理学": 50,
+       "侦查": 75,
+       "恐吓": 40,
+       "格斗:斗殴": 55,
+       "射击:手枪": 60,
+       "闪避": 60,
+       "锁匠": 36,
+       "聆听": 45
+      },
+      "weapons": [
+       {
+        "name": ".38 左轮手枪",
+        "skill": "射击:手枪",
+        "damage": "1D10",
+        "range": "15 米",
+        "attacks": "1（3）",
+        "ammo": "6",
+        "malfunction": "100"
+       }
+      ],
+      "items": [
+       "开锁工具",
+       "香烟与火柴",
+       "绳索（十米）"
+      ],
+      "cash": "随身 25 元",
+      "backstory": "前巡捕房探员，因不肯在一份报告上签字而离职，如今独自接案。\n信念：账可以赖，人命不能赖。\n重要之人：当年替他顶罪的搭档老秦。\n宝贵之物：一枚磨平编号的旧警徽。\n特质：话少，记路极准，讨厌坐船。",
+      "source": "sample"
+     }
+    },
+    {
+     "id": "p3",
+     "name": "丙",
+     "control": "ai",
+     "character": {
+      "id": "weak",
+      "name": "弱",
+      "playerName": "",
+      "occupation": "",
+      "age": 25,
+      "gender": "",
+      "residence": "",
+      "birthplace": "",
+      "era": "1920s",
+      "attrs": {
+       "STR": 20,
+       "CON": 60,
+       "SIZ": 40,
+       "DEX": 55,
+       "APP": 45,
+       "INT": 70,
+       "POW": 60,
+       "EDU": 70
+      },
+      "luck": 50,
+      "hp": 10,
+      "mp": 12,
+      "san": 60,
+      "skills": {
+       "克苏鲁神话": 12
+      },
+      "weapons": [],
+      "items": [],
+      "cash": "",
+      "backstory": "",
+      "source": "manual"
+     }
+    }
+   ],
+   "status": {
+    "p1": {
+     "hp": 5,
+     "mp": 12,
+     "san": 60,
+     "luck": 55,
+     "majorWound": false,
+     "life": "ok",
+     "sanity": "ok",
+     "dayStartSan": 60,
+     "sanLostToday": 0,
+     "conditions": [],
+     "skills": {
+      "克苏鲁神话": 2
+     },
+     "ticked": [
+      "侦查"
+     ],
+     "items": [
+      "铜扣"
+     ]
+    },
+    "p2": {
+     "hp": 13,
+     "mp": 11,
+     "san": 55,
+     "luck": 45,
+     "majorWound": false,
+     "life": "ok",
+     "sanity": "ok",
+     "dayStartSan": 55,
+     "sanLostToday": 0,
+     "conditions": [],
+     "skills": {},
+     "ticked": [],
+     "items": [
+      "开锁工具",
+      "香烟与火柴",
+      "绳索（十米）"
+     ]
+    },
+    "p3": {
+     "hp": 10,
+     "mp": 12,
+     "san": 60,
+     "luck": 50,
+     "majorWound": false,
+     "life": "ok",
+     "sanity": "ok",
+     "dayStartSan": 60,
+     "sanLostToday": 0,
+     "conditions": [],
+     "skills": {},
+     "ticked": [],
+     "items": []
+    }
+   },
+   "scene": {
+    "title": "码头",
+    "description": "雾",
+    "time": "傍晚"
+   },
+   "clues": [
+    {
+     "type": "clue",
+     "clueId": "k2",
+     "title": "信",
+     "text": "兄长的字迹",
+     "id": "e9",
+     "seq": 9,
+     "ts": 1008,
+     "by": "kp",
+     "vis": {
+      "seats": [
+       "p1"
+      ]
+     }
+    },
+    {
+     "type": "clue",
+     "clueId": "k1",
+     "title": "脚印",
+     "text": "更正后的内容",
+     "id": "e17",
+     "seq": 17,
+     "ts": 1016,
+     "by": "kp",
+     "vis": "public"
+    }
+   ],
+   "combat": {
+    "round": 1,
+    "turn": 0,
+    "order": [
+     {
+      "id": "p1",
+      "name": "沈砚秋",
+      "dex": 60,
+      "seatId": "p1"
+     }
+    ]
+   },
+   "summary": {
+    "upToSeq": 3,
+    "text": "SECRET 摘要"
+   },
+   "lastSeq": 17
+  }
+ },
+ {
+  "fn": "visibleSeqs",
+  "in": {
+   "log": [
+    {
+     "type": "scene",
+     "title": "码头",
+     "description": "雾",
+     "time": "傍晚",
+     "id": "e1",
+     "seq": 1,
+     "ts": 1000,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "message",
+     "channel": "narration",
+     "speaker": "KP",
+     "text": "公开叙述",
+     "id": "e2",
+     "seq": 2,
+     "ts": 1001,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "message",
+     "channel": "narration",
+     "speaker": "KP",
+     "text": "SECRET 备注",
+     "id": "e3",
+     "seq": 3,
+     "ts": 1002,
+     "by": "kp",
+     "vis": "kp"
+    },
+    {
+     "type": "message",
+     "channel": "narration",
+     "speaker": "KP",
+     "text": "只给乙",
+     "id": "e4",
+     "seq": 4,
+     "ts": 1003,
+     "by": "kp",
+     "vis": {
+      "seats": [
+       "p2"
+      ]
+     }
+    },
+    {
+     "type": "message",
+     "channel": "action",
+     "speaker": "沈砚秋",
+     "text": "我检查木板",
+     "id": "e5",
+     "seq": 5,
+     "ts": 1004,
+     "by": "p1",
+     "vis": "public"
+    },
+    {
+     "type": "check",
+     "checkId": "c1",
+     "seatId": "p1",
+     "name": "沈砚秋",
+     "skillName": "侦查",
+     "result": {
+      "roll": {
+       "value": 67,
+       "units": 7,
+       "tens": [
+        6
+       ],
+       "bonus": 0
+      },
+      "skill": 65,
+      "difficulty": "regular",
+      "target": 65,
+      "level": "fail",
+      "success": false
+     },
+     "reason": "木板",
+     "id": "e6",
+     "seq": 6,
+     "ts": 1005,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "status",
+     "seatId": "p1",
+     "set": {
+      "hp": 5,
+      "items": [
+       "铜扣"
+      ],
+      "ticked": [
+       "侦查"
+      ],
+      "skills": {
+       "克苏鲁神话": 2
+      }
+     },
+     "note": "受伤",
+     "id": "e7",
+     "seq": 7,
+     "ts": 1006,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "clue",
+     "clueId": "k1",
+     "title": "脚印",
+     "text": "从水里来",
+     "id": "e8",
+     "seq": 8,
+     "ts": 1007,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "clue",
+     "clueId": "k2",
+     "title": "信",
+     "text": "兄长的字迹",
+     "id": "e9",
+     "seq": 9,
+     "ts": 1008,
+     "by": "kp",
+     "vis": {
+      "seats": [
+       "p1"
+      ]
+     }
+    },
+    {
+     "type": "combat",
+     "combat": {
+      "round": 1,
+      "turn": 0,
+      "order": [
+       {
+        "id": "p1",
+        "name": "沈砚秋",
+        "dex": 60,
+        "seatId": "p1"
+       }
+      ]
+     },
+     "id": "e10",
+     "seq": 10,
+     "ts": 1009,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "summary",
+     "upToSeq": 3,
+     "text": "SECRET 摘要",
+     "id": "e11",
+     "seq": 11,
+     "ts": 1010,
+     "by": "kp",
+     "vis": "kp"
+    },
+    {
+     "type": "assistant",
+     "role": "assistant",
+     "text": "SECRET 建议",
+     "id": "e12",
+     "seq": 12,
+     "ts": 1011,
+     "by": "kp",
+     "vis": "kp"
+    },
+    {
+     "type": "status",
+     "seatId": "p2",
+     "set": {
+      "san": 40
+     },
+     "note": "",
+     "id": "e13",
+     "seq": 13,
+     "ts": 1012,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "retract",
+     "fromSeq": 13,
+     "id": "e14",
+     "seq": 14,
+     "ts": 1013,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "seat",
+     "seat": {
+      "id": "p2",
+      "name": "小李",
+      "control": "remote",
+      "character": {
+       "id": "sample-gu",
+       "name": "顾长风",
+       "playerName": "",
+       "occupation": "私家侦探",
+       "age": 38,
+       "gender": "男",
+       "residence": "上海",
+       "birthplace": "天津",
+       "era": "1920s",
+       "attrs": {
+        "STR": 65,
+        "CON": 65,
+        "SIZ": 65,
+        "DEX": 60,
+        "APP": 50,
+        "INT": 65,
+        "POW": 55,
+        "EDU": 60
+       },
+       "luck": 45,
+       "hp": 13,
+       "mp": 11,
+       "san": 55,
+       "skills": {
+        "信用评级": 15,
+        "技艺:摄影": 20,
+        "乔装": 25,
+        "法律": 30,
+        "图书馆使用": 50,
+        "心理学": 50,
+        "侦查": 75,
+        "恐吓": 40,
+        "格斗:斗殴": 55,
+        "射击:手枪": 60,
+        "闪避": 60,
+        "锁匠": 36,
+        "聆听": 45
+       },
+       "weapons": [
+        {
+         "name": ".38 左轮手枪",
+         "skill": "射击:手枪",
+         "damage": "1D10",
+         "range": "15 米",
+         "attacks": "1（3）",
+         "ammo": "6",
+         "malfunction": "100"
+        }
+       ],
+       "items": [
+        "开锁工具",
+        "香烟与火柴",
+        "绳索（十米）"
+       ],
+       "cash": "随身 25 元",
+       "backstory": "前巡捕房探员，因不肯在一份报告上签字而离职，如今独自接案。\n信念：账可以赖，人命不能赖。\n重要之人：当年替他顶罪的搭档老秦。\n宝贵之物：一枚磨平编号的旧警徽。\n特质：话少，记路极准，讨厌坐船。",
+       "source": "sample"
+      }
+     },
+     "id": "e15",
+     "seq": 15,
+     "ts": 1014,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "seat",
+     "seat": {
+      "id": "p3",
+      "name": "丙",
+      "control": "ai",
+      "character": {
+       "id": "weak",
+       "name": "弱",
+       "playerName": "",
+       "occupation": "",
+       "age": 25,
+       "gender": "",
+       "residence": "",
+       "birthplace": "",
+       "era": "1920s",
+       "attrs": {
+        "STR": 20,
+        "CON": 60,
+        "SIZ": 40,
+        "DEX": 55,
+        "APP": 45,
+        "INT": 70,
+        "POW": 60,
+        "EDU": 70
+       },
+       "luck": 50,
+       "hp": 10,
+       "mp": 12,
+       "san": 60,
+       "skills": {
+        "克苏鲁神话": 12
+       },
+       "weapons": [],
+       "items": [],
+       "cash": "",
+       "backstory": "",
+       "source": "manual"
+      }
+     },
+     "id": "e16",
+     "seq": 16,
+     "ts": 1015,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "clue",
+     "clueId": "k1",
+     "title": "脚印",
+     "text": "更正后的内容",
+     "id": "e17",
+     "seq": 17,
+     "ts": 1016,
+     "by": "kp",
+     "vis": "public"
+    }
+   ],
+   "viewer": "kp"
+  },
+  "out": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8,
+   9,
+   10,
+   11,
+   12,
+   13,
+   14,
+   15,
+   16,
+   17
+  ]
+ },
+ {
+  "fn": "replay",
+  "in": {
+   "seats": [
+    {
+     "id": "kp",
+     "name": "KP",
+     "control": "ai"
+    },
+    {
+     "id": "p1",
+     "name": "甲",
+     "control": "local",
+     "character": {
+      "id": "sample-shen",
+      "name": "沈砚秋",
+      "playerName": "",
+      "occupation": "记者",
+      "age": 29,
+      "gender": "女",
+      "residence": "上海",
+      "birthplace": "杭州",
+      "era": "1920s",
+      "attrs": {
+       "STR": 50,
+       "CON": 55,
+       "SIZ": 60,
+       "DEX": 60,
+       "APP": 65,
+       "INT": 75,
+       "POW": 60,
+       "EDU": 70
+      },
+      "luck": 55,
+      "hp": 11,
+      "mp": 12,
+      "san": 60,
+      "skills": {
+       "信用评级": 20,
+       "技艺:摄影": 50,
+       "历史": 40,
+       "图书馆使用": 70,
+       "心理学": 55,
+       "话术": 50,
+       "侦查": 65,
+       "聆听": 60,
+       "潜行": 50,
+       "急救": 50,
+       "闪避": 60,
+       "汽车驾驶": 50
+      },
+      "weapons": [],
+      "items": [
+       "折叠式照相机",
+       "笔记本与钢笔",
+       "手电筒",
+       "兄长的怀表"
+      ],
+      "cash": "随身 40 元",
+      "backstory": "《申江晚报》记者，专写没人愿意管的失踪案。\n信念：凡事都要亲眼看见才算数。\n重要之人：三年前出海后再无音讯的兄长。\n宝贵之物：兄长留下的怀表，停在四点十七分。\n特质：越害怕，问题问得越快。",
+      "source": "sample"
+     }
+    },
+    {
+     "id": "p2",
+     "name": "乙",
+     "control": "remote",
+     "character": {
+      "id": "sample-gu",
+      "name": "顾长风",
+      "playerName": "",
+      "occupation": "私家侦探",
+      "age": 38,
+      "gender": "男",
+      "residence": "上海",
+      "birthplace": "天津",
+      "era": "1920s",
+      "attrs": {
+       "STR": 65,
+       "CON": 65,
+       "SIZ": 65,
+       "DEX": 60,
+       "APP": 50,
+       "INT": 65,
+       "POW": 55,
+       "EDU": 60
+      },
+      "luck": 45,
+      "hp": 13,
+      "mp": 11,
+      "san": 55,
+      "skills": {
+       "信用评级": 15,
+       "技艺:摄影": 20,
+       "乔装": 25,
+       "法律": 30,
+       "图书馆使用": 50,
+       "心理学": 50,
+       "侦查": 75,
+       "恐吓": 40,
+       "格斗:斗殴": 55,
+       "射击:手枪": 60,
+       "闪避": 60,
+       "锁匠": 36,
+       "聆听": 45
+      },
+      "weapons": [
+       {
+        "name": ".38 左轮手枪",
+        "skill": "射击:手枪",
+        "damage": "1D10",
+        "range": "15 米",
+        "attacks": "1（3）",
+        "ammo": "6",
+        "malfunction": "100"
+       }
+      ],
+      "items": [
+       "开锁工具",
+       "香烟与火柴",
+       "绳索（十米）"
+      ],
+      "cash": "随身 25 元",
+      "backstory": "前巡捕房探员，因不肯在一份报告上签字而离职，如今独自接案。\n信念：账可以赖，人命不能赖。\n重要之人：当年替他顶罪的搭档老秦。\n宝贵之物：一枚磨平编号的旧警徽。\n特质：话少，记路极准，讨厌坐船。",
+      "source": "sample"
+     }
+    }
+   ],
+   "log": [
+    {
+     "type": "scene",
+     "title": "码头",
+     "description": "雾",
+     "time": "傍晚",
+     "id": "e1",
+     "seq": 1,
+     "ts": 1000,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "message",
+     "channel": "narration",
+     "speaker": "KP",
+     "text": "公开叙述",
+     "id": "e2",
+     "seq": 2,
+     "ts": 1001,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "message",
+     "channel": "narration",
+     "speaker": "KP",
+     "text": "SECRET 备注",
+     "id": "e3",
+     "seq": 3,
+     "ts": 1002,
+     "by": "kp",
+     "vis": "kp"
+    },
+    {
+     "type": "message",
+     "channel": "narration",
+     "speaker": "KP",
+     "text": "只给乙",
+     "id": "e4",
+     "seq": 4,
+     "ts": 1003,
+     "by": "kp",
+     "vis": {
+      "seats": [
+       "p2"
+      ]
+     }
+    },
+    {
+     "type": "message",
+     "channel": "action",
+     "speaker": "沈砚秋",
+     "text": "我检查木板",
+     "id": "e5",
+     "seq": 5,
+     "ts": 1004,
+     "by": "p1",
+     "vis": "public"
+    },
+    {
+     "type": "check",
+     "checkId": "c1",
+     "seatId": "p1",
+     "name": "沈砚秋",
+     "skillName": "侦查",
+     "result": {
+      "roll": {
+       "value": 67,
+       "units": 7,
+       "tens": [
+        6
+       ],
+       "bonus": 0
+      },
+      "skill": 65,
+      "difficulty": "regular",
+      "target": 65,
+      "level": "fail",
+      "success": false
+     },
+     "reason": "木板",
+     "id": "e6",
+     "seq": 6,
+     "ts": 1005,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "status",
+     "seatId": "p1",
+     "set": {
+      "hp": 5,
+      "items": [
+       "铜扣"
+      ],
+      "ticked": [
+       "侦查"
+      ],
+      "skills": {
+       "克苏鲁神话": 2
+      }
+     },
+     "note": "受伤",
+     "id": "e7",
+     "seq": 7,
+     "ts": 1006,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "clue",
+     "clueId": "k1",
+     "title": "脚印",
+     "text": "从水里来",
+     "id": "e8",
+     "seq": 8,
+     "ts": 1007,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "clue",
+     "clueId": "k2",
+     "title": "信",
+     "text": "兄长的字迹",
+     "id": "e9",
+     "seq": 9,
+     "ts": 1008,
+     "by": "kp",
+     "vis": {
+      "seats": [
+       "p1"
+      ]
+     }
+    },
+    {
+     "type": "combat",
+     "combat": {
+      "round": 1,
+      "turn": 0,
+      "order": [
+       {
+        "id": "p1",
+        "name": "沈砚秋",
+        "dex": 60,
+        "seatId": "p1"
+       }
+      ]
+     },
+     "id": "e10",
+     "seq": 10,
+     "ts": 1009,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "summary",
+     "upToSeq": 3,
+     "text": "SECRET 摘要",
+     "id": "e11",
+     "seq": 11,
+     "ts": 1010,
+     "by": "kp",
+     "vis": "kp"
+    },
+    {
+     "type": "assistant",
+     "role": "assistant",
+     "text": "SECRET 建议",
+     "id": "e12",
+     "seq": 12,
+     "ts": 1011,
+     "by": "kp",
+     "vis": "kp"
+    },
+    {
+     "type": "status",
+     "seatId": "p2",
+     "set": {
+      "san": 40
+     },
+     "note": "",
+     "id": "e13",
+     "seq": 13,
+     "ts": 1012,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "retract",
+     "fromSeq": 13,
+     "id": "e14",
+     "seq": 14,
+     "ts": 1013,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "seat",
+     "seat": {
+      "id": "p2",
+      "name": "小李",
+      "control": "remote",
+      "character": {
+       "id": "sample-gu",
+       "name": "顾长风",
+       "playerName": "",
+       "occupation": "私家侦探",
+       "age": 38,
+       "gender": "男",
+       "residence": "上海",
+       "birthplace": "天津",
+       "era": "1920s",
+       "attrs": {
+        "STR": 65,
+        "CON": 65,
+        "SIZ": 65,
+        "DEX": 60,
+        "APP": 50,
+        "INT": 65,
+        "POW": 55,
+        "EDU": 60
+       },
+       "luck": 45,
+       "hp": 13,
+       "mp": 11,
+       "san": 55,
+       "skills": {
+        "信用评级": 15,
+        "技艺:摄影": 20,
+        "乔装": 25,
+        "法律": 30,
+        "图书馆使用": 50,
+        "心理学": 50,
+        "侦查": 75,
+        "恐吓": 40,
+        "格斗:斗殴": 55,
+        "射击:手枪": 60,
+        "闪避": 60,
+        "锁匠": 36,
+        "聆听": 45
+       },
+       "weapons": [
+        {
+         "name": ".38 左轮手枪",
+         "skill": "射击:手枪",
+         "damage": "1D10",
+         "range": "15 米",
+         "attacks": "1（3）",
+         "ammo": "6",
+         "malfunction": "100"
+        }
+       ],
+       "items": [
+        "开锁工具",
+        "香烟与火柴",
+        "绳索（十米）"
+       ],
+       "cash": "随身 25 元",
+       "backstory": "前巡捕房探员，因不肯在一份报告上签字而离职，如今独自接案。\n信念：账可以赖，人命不能赖。\n重要之人：当年替他顶罪的搭档老秦。\n宝贵之物：一枚磨平编号的旧警徽。\n特质：话少，记路极准，讨厌坐船。",
+       "source": "sample"
+      }
+     },
+     "id": "e15",
+     "seq": 15,
+     "ts": 1014,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "seat",
+     "seat": {
+      "id": "p3",
+      "name": "丙",
+      "control": "ai",
+      "character": {
+       "id": "weak",
+       "name": "弱",
+       "playerName": "",
+       "occupation": "",
+       "age": 25,
+       "gender": "",
+       "residence": "",
+       "birthplace": "",
+       "era": "1920s",
+       "attrs": {
+        "STR": 20,
+        "CON": 60,
+        "SIZ": 40,
+        "DEX": 55,
+        "APP": 45,
+        "INT": 70,
+        "POW": 60,
+        "EDU": 70
+       },
+       "luck": 50,
+       "hp": 10,
+       "mp": 12,
+       "san": 60,
+       "skills": {
+        "克苏鲁神话": 12
+       },
+       "weapons": [],
+       "items": [],
+       "cash": "",
+       "backstory": "",
+       "source": "manual"
+      }
+     },
+     "id": "e16",
+     "seq": 16,
+     "ts": 1015,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "clue",
+     "clueId": "k1",
+     "title": "脚印",
+     "text": "更正后的内容",
+     "id": "e17",
+     "seq": 17,
+     "ts": 1016,
+     "by": "kp",
+     "vis": "public"
+    }
+   ],
+   "viewer": "p1"
+  },
+  "out": {
+   "events": [
+    {
+     "type": "scene",
+     "title": "码头",
+     "description": "雾",
+     "time": "傍晚",
+     "id": "e1",
+     "seq": 1,
+     "ts": 1000,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "message",
+     "channel": "narration",
+     "speaker": "KP",
+     "text": "公开叙述",
+     "id": "e2",
+     "seq": 2,
+     "ts": 1001,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "message",
+     "channel": "action",
+     "speaker": "沈砚秋",
+     "text": "我检查木板",
+     "id": "e5",
+     "seq": 5,
+     "ts": 1004,
+     "by": "p1",
+     "vis": "public"
+    },
+    {
+     "type": "check",
+     "checkId": "c1",
+     "seatId": "p1",
+     "name": "沈砚秋",
+     "skillName": "侦查",
+     "result": {
+      "roll": {
+       "value": 67,
+       "units": 7,
+       "tens": [
+        6
+       ],
+       "bonus": 0
+      },
+      "skill": 65,
+      "difficulty": "regular",
+      "target": 65,
+      "level": "fail",
+      "success": false
+     },
+     "reason": "木板",
+     "id": "e6",
+     "seq": 6,
+     "ts": 1005,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "status",
+     "seatId": "p1",
+     "set": {
+      "hp": 5,
+      "items": [
+       "铜扣"
+      ],
+      "ticked": [
+       "侦查"
+      ],
+      "skills": {
+       "克苏鲁神话": 2
+      }
+     },
+     "note": "受伤",
+     "id": "e7",
+     "seq": 7,
+     "ts": 1006,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "clue",
+     "clueId": "k1",
+     "title": "脚印",
+     "text": "从水里来",
+     "id": "e8",
+     "seq": 8,
+     "ts": 1007,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "clue",
+     "clueId": "k2",
+     "title": "信",
+     "text": "兄长的字迹",
+     "id": "e9",
+     "seq": 9,
+     "ts": 1008,
+     "by": "kp",
+     "vis": {
+      "seats": [
+       "p1"
+      ]
+     }
+    },
+    {
+     "type": "combat",
+     "combat": {
+      "round": 1,
+      "turn": 0,
+      "order": [
+       {
+        "id": "p1",
+        "name": "沈砚秋",
+        "dex": 60,
+        "seatId": "p1"
+       }
+      ]
+     },
+     "id": "e10",
+     "seq": 10,
+     "ts": 1009,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "seat",
+     "seat": {
+      "id": "p2",
+      "name": "小李",
+      "control": "remote",
+      "character": {
+       "id": "sample-gu",
+       "name": "顾长风",
+       "playerName": "",
+       "occupation": "私家侦探",
+       "age": 38,
+       "gender": "男",
+       "residence": "上海",
+       "birthplace": "天津",
+       "era": "1920s",
+       "attrs": {
+        "STR": 65,
+        "CON": 65,
+        "SIZ": 65,
+        "DEX": 60,
+        "APP": 50,
+        "INT": 65,
+        "POW": 55,
+        "EDU": 60
+       },
+       "luck": 45,
+       "hp": 13,
+       "mp": 11,
+       "san": 55,
+       "skills": {
+        "信用评级": 15,
+        "技艺:摄影": 20,
+        "乔装": 25,
+        "法律": 30,
+        "图书馆使用": 50,
+        "心理学": 50,
+        "侦查": 75,
+        "恐吓": 40,
+        "格斗:斗殴": 55,
+        "射击:手枪": 60,
+        "闪避": 60,
+        "锁匠": 36,
+        "聆听": 45
+       },
+       "weapons": [
+        {
+         "name": ".38 左轮手枪",
+         "skill": "射击:手枪",
+         "damage": "1D10",
+         "range": "15 米",
+         "attacks": "1（3）",
+         "ammo": "6",
+         "malfunction": "100"
+        }
+       ],
+       "items": [
+        "开锁工具",
+        "香烟与火柴",
+        "绳索（十米）"
+       ],
+       "cash": "随身 25 元",
+       "backstory": "前巡捕房探员，因不肯在一份报告上签字而离职，如今独自接案。\n信念：账可以赖，人命不能赖。\n重要之人：当年替他顶罪的搭档老秦。\n宝贵之物：一枚磨平编号的旧警徽。\n特质：话少，记路极准，讨厌坐船。",
+       "source": "sample"
+      }
+     },
+     "id": "e15",
+     "seq": 15,
+     "ts": 1014,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "seat",
+     "seat": {
+      "id": "p3",
+      "name": "丙",
+      "control": "ai",
+      "character": {
+       "id": "weak",
+       "name": "弱",
+       "playerName": "",
+       "occupation": "",
+       "age": 25,
+       "gender": "",
+       "residence": "",
+       "birthplace": "",
+       "era": "1920s",
+       "attrs": {
+        "STR": 20,
+        "CON": 60,
+        "SIZ": 40,
+        "DEX": 55,
+        "APP": 45,
+        "INT": 70,
+        "POW": 60,
+        "EDU": 70
+       },
+       "luck": 50,
+       "hp": 10,
+       "mp": 12,
+       "san": 60,
+       "skills": {
+        "克苏鲁神话": 12
+       },
+       "weapons": [],
+       "items": [],
+       "cash": "",
+       "backstory": "",
+       "source": "manual"
+      }
+     },
+     "id": "e16",
+     "seq": 16,
+     "ts": 1015,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "clue",
+     "clueId": "k1",
+     "title": "脚印",
+     "text": "更正后的内容",
+     "id": "e17",
+     "seq": 17,
+     "ts": 1016,
+     "by": "kp",
+     "vis": "public"
+    }
+   ],
+   "seats": [
+    {
+     "id": "kp",
+     "name": "KP",
+     "control": "ai"
+    },
+    {
+     "id": "p1",
+     "name": "甲",
+     "control": "local",
+     "character": {
+      "id": "sample-shen",
+      "name": "沈砚秋",
+      "playerName": "",
+      "occupation": "记者",
+      "age": 29,
+      "gender": "女",
+      "residence": "上海",
+      "birthplace": "杭州",
+      "era": "1920s",
+      "attrs": {
+       "STR": 50,
+       "CON": 55,
+       "SIZ": 60,
+       "DEX": 60,
+       "APP": 65,
+       "INT": 75,
+       "POW": 60,
+       "EDU": 70
+      },
+      "luck": 55,
+      "hp": 11,
+      "mp": 12,
+      "san": 60,
+      "skills": {
+       "信用评级": 20,
+       "技艺:摄影": 50,
+       "历史": 40,
+       "图书馆使用": 70,
+       "心理学": 55,
+       "话术": 50,
+       "侦查": 65,
+       "聆听": 60,
+       "潜行": 50,
+       "急救": 50,
+       "闪避": 60,
+       "汽车驾驶": 50
+      },
+      "weapons": [],
+      "items": [
+       "折叠式照相机",
+       "笔记本与钢笔",
+       "手电筒",
+       "兄长的怀表"
+      ],
+      "cash": "随身 40 元",
+      "backstory": "《申江晚报》记者，专写没人愿意管的失踪案。\n信念：凡事都要亲眼看见才算数。\n重要之人：三年前出海后再无音讯的兄长。\n宝贵之物：兄长留下的怀表，停在四点十七分。\n特质：越害怕，问题问得越快。",
+      "source": "sample"
+     }
+    },
+    {
+     "id": "p2",
+     "name": "小李",
+     "control": "remote",
+     "character": {
+      "id": "sample-gu",
+      "name": "顾长风",
+      "playerName": "",
+      "occupation": "私家侦探",
+      "age": 38,
+      "gender": "男",
+      "residence": "上海",
+      "birthplace": "天津",
+      "era": "1920s",
+      "attrs": {
+       "STR": 65,
+       "CON": 65,
+       "SIZ": 65,
+       "DEX": 60,
+       "APP": 50,
+       "INT": 65,
+       "POW": 55,
+       "EDU": 60
+      },
+      "luck": 45,
+      "hp": 13,
+      "mp": 11,
+      "san": 55,
+      "skills": {
+       "信用评级": 15,
+       "技艺:摄影": 20,
+       "乔装": 25,
+       "法律": 30,
+       "图书馆使用": 50,
+       "心理学": 50,
+       "侦查": 75,
+       "恐吓": 40,
+       "格斗:斗殴": 55,
+       "射击:手枪": 60,
+       "闪避": 60,
+       "锁匠": 36,
+       "聆听": 45
+      },
+      "weapons": [
+       {
+        "name": ".38 左轮手枪",
+        "skill": "射击:手枪",
+        "damage": "1D10",
+        "range": "15 米",
+        "attacks": "1（3）",
+        "ammo": "6",
+        "malfunction": "100"
+       }
+      ],
+      "items": [
+       "开锁工具",
+       "香烟与火柴",
+       "绳索（十米）"
+      ],
+      "cash": "随身 25 元",
+      "backstory": "前巡捕房探员，因不肯在一份报告上签字而离职，如今独自接案。\n信念：账可以赖，人命不能赖。\n重要之人：当年替他顶罪的搭档老秦。\n宝贵之物：一枚磨平编号的旧警徽。\n特质：话少，记路极准，讨厌坐船。",
+      "source": "sample"
+     }
+    },
+    {
+     "id": "p3",
+     "name": "丙",
+     "control": "ai",
+     "character": {
+      "id": "weak",
+      "name": "弱",
+      "playerName": "",
+      "occupation": "",
+      "age": 25,
+      "gender": "",
+      "residence": "",
+      "birthplace": "",
+      "era": "1920s",
+      "attrs": {
+       "STR": 20,
+       "CON": 60,
+       "SIZ": 40,
+       "DEX": 55,
+       "APP": 45,
+       "INT": 70,
+       "POW": 60,
+       "EDU": 70
+      },
+      "luck": 50,
+      "hp": 10,
+      "mp": 12,
+      "san": 60,
+      "skills": {
+       "克苏鲁神话": 12
+      },
+      "weapons": [],
+      "items": [],
+      "cash": "",
+      "backstory": "",
+      "source": "manual"
+     }
+    }
+   ],
+   "status": {
+    "p1": {
+     "hp": 5,
+     "mp": 12,
+     "san": 60,
+     "luck": 55,
+     "majorWound": false,
+     "life": "ok",
+     "sanity": "ok",
+     "dayStartSan": 60,
+     "sanLostToday": 0,
+     "conditions": [],
+     "skills": {
+      "克苏鲁神话": 2
+     },
+     "ticked": [
+      "侦查"
+     ],
+     "items": [
+      "铜扣"
+     ]
+    },
+    "p2": {
+     "hp": 13,
+     "mp": 11,
+     "san": 55,
+     "luck": 45,
+     "majorWound": false,
+     "life": "ok",
+     "sanity": "ok",
+     "dayStartSan": 55,
+     "sanLostToday": 0,
+     "conditions": [],
+     "skills": {},
+     "ticked": [],
+     "items": [
+      "开锁工具",
+      "香烟与火柴",
+      "绳索（十米）"
+     ]
+    },
+    "p3": {
+     "hp": 10,
+     "mp": 12,
+     "san": 60,
+     "luck": 50,
+     "majorWound": false,
+     "life": "ok",
+     "sanity": "ok",
+     "dayStartSan": 60,
+     "sanLostToday": 0,
+     "conditions": [],
+     "skills": {},
+     "ticked": [],
+     "items": []
+    }
+   },
+   "scene": {
+    "title": "码头",
+    "description": "雾",
+    "time": "傍晚"
+   },
+   "clues": [
+    {
+     "type": "clue",
+     "clueId": "k2",
+     "title": "信",
+     "text": "兄长的字迹",
+     "id": "e9",
+     "seq": 9,
+     "ts": 1008,
+     "by": "kp",
+     "vis": {
+      "seats": [
+       "p1"
+      ]
+     }
+    },
+    {
+     "type": "clue",
+     "clueId": "k1",
+     "title": "脚印",
+     "text": "更正后的内容",
+     "id": "e17",
+     "seq": 17,
+     "ts": 1016,
+     "by": "kp",
+     "vis": "public"
+    }
+   ],
+   "combat": {
+    "round": 1,
+    "turn": 0,
+    "order": [
+     {
+      "id": "p1",
+      "name": "沈砚秋",
+      "dex": 60,
+      "seatId": "p1"
+     }
+    ]
+   },
+   "summary": null,
+   "lastSeq": 17
+  }
+ },
+ {
+  "fn": "visibleSeqs",
+  "in": {
+   "log": [
+    {
+     "type": "scene",
+     "title": "码头",
+     "description": "雾",
+     "time": "傍晚",
+     "id": "e1",
+     "seq": 1,
+     "ts": 1000,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "message",
+     "channel": "narration",
+     "speaker": "KP",
+     "text": "公开叙述",
+     "id": "e2",
+     "seq": 2,
+     "ts": 1001,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "message",
+     "channel": "narration",
+     "speaker": "KP",
+     "text": "SECRET 备注",
+     "id": "e3",
+     "seq": 3,
+     "ts": 1002,
+     "by": "kp",
+     "vis": "kp"
+    },
+    {
+     "type": "message",
+     "channel": "narration",
+     "speaker": "KP",
+     "text": "只给乙",
+     "id": "e4",
+     "seq": 4,
+     "ts": 1003,
+     "by": "kp",
+     "vis": {
+      "seats": [
+       "p2"
+      ]
+     }
+    },
+    {
+     "type": "message",
+     "channel": "action",
+     "speaker": "沈砚秋",
+     "text": "我检查木板",
+     "id": "e5",
+     "seq": 5,
+     "ts": 1004,
+     "by": "p1",
+     "vis": "public"
+    },
+    {
+     "type": "check",
+     "checkId": "c1",
+     "seatId": "p1",
+     "name": "沈砚秋",
+     "skillName": "侦查",
+     "result": {
+      "roll": {
+       "value": 67,
+       "units": 7,
+       "tens": [
+        6
+       ],
+       "bonus": 0
+      },
+      "skill": 65,
+      "difficulty": "regular",
+      "target": 65,
+      "level": "fail",
+      "success": false
+     },
+     "reason": "木板",
+     "id": "e6",
+     "seq": 6,
+     "ts": 1005,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "status",
+     "seatId": "p1",
+     "set": {
+      "hp": 5,
+      "items": [
+       "铜扣"
+      ],
+      "ticked": [
+       "侦查"
+      ],
+      "skills": {
+       "克苏鲁神话": 2
+      }
+     },
+     "note": "受伤",
+     "id": "e7",
+     "seq": 7,
+     "ts": 1006,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "clue",
+     "clueId": "k1",
+     "title": "脚印",
+     "text": "从水里来",
+     "id": "e8",
+     "seq": 8,
+     "ts": 1007,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "clue",
+     "clueId": "k2",
+     "title": "信",
+     "text": "兄长的字迹",
+     "id": "e9",
+     "seq": 9,
+     "ts": 1008,
+     "by": "kp",
+     "vis": {
+      "seats": [
+       "p1"
+      ]
+     }
+    },
+    {
+     "type": "combat",
+     "combat": {
+      "round": 1,
+      "turn": 0,
+      "order": [
+       {
+        "id": "p1",
+        "name": "沈砚秋",
+        "dex": 60,
+        "seatId": "p1"
+       }
+      ]
+     },
+     "id": "e10",
+     "seq": 10,
+     "ts": 1009,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "summary",
+     "upToSeq": 3,
+     "text": "SECRET 摘要",
+     "id": "e11",
+     "seq": 11,
+     "ts": 1010,
+     "by": "kp",
+     "vis": "kp"
+    },
+    {
+     "type": "assistant",
+     "role": "assistant",
+     "text": "SECRET 建议",
+     "id": "e12",
+     "seq": 12,
+     "ts": 1011,
+     "by": "kp",
+     "vis": "kp"
+    },
+    {
+     "type": "status",
+     "seatId": "p2",
+     "set": {
+      "san": 40
+     },
+     "note": "",
+     "id": "e13",
+     "seq": 13,
+     "ts": 1012,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "retract",
+     "fromSeq": 13,
+     "id": "e14",
+     "seq": 14,
+     "ts": 1013,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "seat",
+     "seat": {
+      "id": "p2",
+      "name": "小李",
+      "control": "remote",
+      "character": {
+       "id": "sample-gu",
+       "name": "顾长风",
+       "playerName": "",
+       "occupation": "私家侦探",
+       "age": 38,
+       "gender": "男",
+       "residence": "上海",
+       "birthplace": "天津",
+       "era": "1920s",
+       "attrs": {
+        "STR": 65,
+        "CON": 65,
+        "SIZ": 65,
+        "DEX": 60,
+        "APP": 50,
+        "INT": 65,
+        "POW": 55,
+        "EDU": 60
+       },
+       "luck": 45,
+       "hp": 13,
+       "mp": 11,
+       "san": 55,
+       "skills": {
+        "信用评级": 15,
+        "技艺:摄影": 20,
+        "乔装": 25,
+        "法律": 30,
+        "图书馆使用": 50,
+        "心理学": 50,
+        "侦查": 75,
+        "恐吓": 40,
+        "格斗:斗殴": 55,
+        "射击:手枪": 60,
+        "闪避": 60,
+        "锁匠": 36,
+        "聆听": 45
+       },
+       "weapons": [
+        {
+         "name": ".38 左轮手枪",
+         "skill": "射击:手枪",
+         "damage": "1D10",
+         "range": "15 米",
+         "attacks": "1（3）",
+         "ammo": "6",
+         "malfunction": "100"
+        }
+       ],
+       "items": [
+        "开锁工具",
+        "香烟与火柴",
+        "绳索（十米）"
+       ],
+       "cash": "随身 25 元",
+       "backstory": "前巡捕房探员，因不肯在一份报告上签字而离职，如今独自接案。\n信念：账可以赖，人命不能赖。\n重要之人：当年替他顶罪的搭档老秦。\n宝贵之物：一枚磨平编号的旧警徽。\n特质：话少，记路极准，讨厌坐船。",
+       "source": "sample"
+      }
+     },
+     "id": "e15",
+     "seq": 15,
+     "ts": 1014,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "seat",
+     "seat": {
+      "id": "p3",
+      "name": "丙",
+      "control": "ai",
+      "character": {
+       "id": "weak",
+       "name": "弱",
+       "playerName": "",
+       "occupation": "",
+       "age": 25,
+       "gender": "",
+       "residence": "",
+       "birthplace": "",
+       "era": "1920s",
+       "attrs": {
+        "STR": 20,
+        "CON": 60,
+        "SIZ": 40,
+        "DEX": 55,
+        "APP": 45,
+        "INT": 70,
+        "POW": 60,
+        "EDU": 70
+       },
+       "luck": 50,
+       "hp": 10,
+       "mp": 12,
+       "san": 60,
+       "skills": {
+        "克苏鲁神话": 12
+       },
+       "weapons": [],
+       "items": [],
+       "cash": "",
+       "backstory": "",
+       "source": "manual"
+      }
+     },
+     "id": "e16",
+     "seq": 16,
+     "ts": 1015,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "clue",
+     "clueId": "k1",
+     "title": "脚印",
+     "text": "更正后的内容",
+     "id": "e17",
+     "seq": 17,
+     "ts": 1016,
+     "by": "kp",
+     "vis": "public"
+    }
+   ],
+   "viewer": "p1"
+  },
+  "out": [
+   1,
+   2,
+   5,
+   6,
+   7,
+   8,
+   9,
+   10,
+   13,
+   14,
+   15,
+   16,
+   17
+  ]
+ },
+ {
+  "fn": "logFor",
+  "in": {
+   "log": [
+    {
+     "type": "scene",
+     "title": "码头",
+     "description": "雾",
+     "time": "傍晚",
+     "id": "e1",
+     "seq": 1,
+     "ts": 1000,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "message",
+     "channel": "narration",
+     "speaker": "KP",
+     "text": "公开叙述",
+     "id": "e2",
+     "seq": 2,
+     "ts": 1001,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "message",
+     "channel": "narration",
+     "speaker": "KP",
+     "text": "SECRET 备注",
+     "id": "e3",
+     "seq": 3,
+     "ts": 1002,
+     "by": "kp",
+     "vis": "kp"
+    },
+    {
+     "type": "message",
+     "channel": "narration",
+     "speaker": "KP",
+     "text": "只给乙",
+     "id": "e4",
+     "seq": 4,
+     "ts": 1003,
+     "by": "kp",
+     "vis": {
+      "seats": [
+       "p2"
+      ]
+     }
+    },
+    {
+     "type": "message",
+     "channel": "action",
+     "speaker": "沈砚秋",
+     "text": "我检查木板",
+     "id": "e5",
+     "seq": 5,
+     "ts": 1004,
+     "by": "p1",
+     "vis": "public"
+    },
+    {
+     "type": "check",
+     "checkId": "c1",
+     "seatId": "p1",
+     "name": "沈砚秋",
+     "skillName": "侦查",
+     "result": {
+      "roll": {
+       "value": 67,
+       "units": 7,
+       "tens": [
+        6
+       ],
+       "bonus": 0
+      },
+      "skill": 65,
+      "difficulty": "regular",
+      "target": 65,
+      "level": "fail",
+      "success": false
+     },
+     "reason": "木板",
+     "id": "e6",
+     "seq": 6,
+     "ts": 1005,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "status",
+     "seatId": "p1",
+     "set": {
+      "hp": 5,
+      "items": [
+       "铜扣"
+      ],
+      "ticked": [
+       "侦查"
+      ],
+      "skills": {
+       "克苏鲁神话": 2
+      }
+     },
+     "note": "受伤",
+     "id": "e7",
+     "seq": 7,
+     "ts": 1006,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "clue",
+     "clueId": "k1",
+     "title": "脚印",
+     "text": "从水里来",
+     "id": "e8",
+     "seq": 8,
+     "ts": 1007,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "clue",
+     "clueId": "k2",
+     "title": "信",
+     "text": "兄长的字迹",
+     "id": "e9",
+     "seq": 9,
+     "ts": 1008,
+     "by": "kp",
+     "vis": {
+      "seats": [
+       "p1"
+      ]
+     }
+    },
+    {
+     "type": "combat",
+     "combat": {
+      "round": 1,
+      "turn": 0,
+      "order": [
+       {
+        "id": "p1",
+        "name": "沈砚秋",
+        "dex": 60,
+        "seatId": "p1"
+       }
+      ]
+     },
+     "id": "e10",
+     "seq": 10,
+     "ts": 1009,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "summary",
+     "upToSeq": 3,
+     "text": "SECRET 摘要",
+     "id": "e11",
+     "seq": 11,
+     "ts": 1010,
+     "by": "kp",
+     "vis": "kp"
+    },
+    {
+     "type": "assistant",
+     "role": "assistant",
+     "text": "SECRET 建议",
+     "id": "e12",
+     "seq": 12,
+     "ts": 1011,
+     "by": "kp",
+     "vis": "kp"
+    },
+    {
+     "type": "status",
+     "seatId": "p2",
+     "set": {
+      "san": 40
+     },
+     "note": "",
+     "id": "e13",
+     "seq": 13,
+     "ts": 1012,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "retract",
+     "fromSeq": 13,
+     "id": "e14",
+     "seq": 14,
+     "ts": 1013,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "seat",
+     "seat": {
+      "id": "p2",
+      "name": "小李",
+      "control": "remote",
+      "character": {
+       "id": "sample-gu",
+       "name": "顾长风",
+       "playerName": "",
+       "occupation": "私家侦探",
+       "age": 38,
+       "gender": "男",
+       "residence": "上海",
+       "birthplace": "天津",
+       "era": "1920s",
+       "attrs": {
+        "STR": 65,
+        "CON": 65,
+        "SIZ": 65,
+        "DEX": 60,
+        "APP": 50,
+        "INT": 65,
+        "POW": 55,
+        "EDU": 60
+       },
+       "luck": 45,
+       "hp": 13,
+       "mp": 11,
+       "san": 55,
+       "skills": {
+        "信用评级": 15,
+        "技艺:摄影": 20,
+        "乔装": 25,
+        "法律": 30,
+        "图书馆使用": 50,
+        "心理学": 50,
+        "侦查": 75,
+        "恐吓": 40,
+        "格斗:斗殴": 55,
+        "射击:手枪": 60,
+        "闪避": 60,
+        "锁匠": 36,
+        "聆听": 45
+       },
+       "weapons": [
+        {
+         "name": ".38 左轮手枪",
+         "skill": "射击:手枪",
+         "damage": "1D10",
+         "range": "15 米",
+         "attacks": "1（3）",
+         "ammo": "6",
+         "malfunction": "100"
+        }
+       ],
+       "items": [
+        "开锁工具",
+        "香烟与火柴",
+        "绳索（十米）"
+       ],
+       "cash": "随身 25 元",
+       "backstory": "前巡捕房探员，因不肯在一份报告上签字而离职，如今独自接案。\n信念：账可以赖，人命不能赖。\n重要之人：当年替他顶罪的搭档老秦。\n宝贵之物：一枚磨平编号的旧警徽。\n特质：话少，记路极准，讨厌坐船。",
+       "source": "sample"
+      }
+     },
+     "id": "e15",
+     "seq": 15,
+     "ts": 1014,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "seat",
+     "seat": {
+      "id": "p3",
+      "name": "丙",
+      "control": "ai",
+      "character": {
+       "id": "weak",
+       "name": "弱",
+       "playerName": "",
+       "occupation": "",
+       "age": 25,
+       "gender": "",
+       "residence": "",
+       "birthplace": "",
+       "era": "1920s",
+       "attrs": {
+        "STR": 20,
+        "CON": 60,
+        "SIZ": 40,
+        "DEX": 55,
+        "APP": 45,
+        "INT": 70,
+        "POW": 60,
+        "EDU": 70
+       },
+       "luck": 50,
+       "hp": 10,
+       "mp": 12,
+       "san": 60,
+       "skills": {
+        "克苏鲁神话": 12
+       },
+       "weapons": [],
+       "items": [],
+       "cash": "",
+       "backstory": "",
+       "source": "manual"
+      }
+     },
+     "id": "e16",
+     "seq": 16,
+     "ts": 1015,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "clue",
+     "clueId": "k1",
+     "title": "脚印",
+     "text": "更正后的内容",
+     "id": "e17",
+     "seq": 17,
+     "ts": 1016,
+     "by": "kp",
+     "vis": "public"
+    }
+   ],
+   "viewer": "p1",
+   "after": 2
+  },
+  "out": [
+   {
+    "type": "message",
+    "channel": "action",
+    "speaker": "沈砚秋",
+    "text": "我检查木板",
+    "id": "e5",
+    "seq": 5,
+    "ts": 1004,
+    "by": "p1",
+    "vis": "public"
+   },
+   {
+    "type": "check",
+    "checkId": "c1",
+    "seatId": "p1",
+    "name": "沈砚秋",
+    "skillName": "侦查",
+    "result": {
+     "roll": {
+      "value": 67,
+      "units": 7,
+      "tens": [
+       6
+      ],
+      "bonus": 0
+     },
+     "skill": 65,
+     "difficulty": "regular",
+     "target": 65,
+     "level": "fail",
+     "success": false
+    },
+    "reason": "木板",
+    "id": "e6",
+    "seq": 6,
+    "ts": 1005,
+    "by": "kp",
+    "vis": "public"
+   },
+   {
+    "type": "status",
+    "seatId": "p1",
+    "set": {
+     "hp": 5,
+     "items": [
+      "铜扣"
+     ],
+     "ticked": [
+      "侦查"
+     ],
+     "skills": {
+      "克苏鲁神话": 2
+     }
+    },
+    "note": "受伤",
+    "id": "e7",
+    "seq": 7,
+    "ts": 1006,
+    "by": "kp",
+    "vis": "public"
+   },
+   {
+    "type": "clue",
+    "clueId": "k1",
+    "title": "脚印",
+    "text": "从水里来",
+    "id": "e8",
+    "seq": 8,
+    "ts": 1007,
+    "by": "kp",
+    "vis": "public"
+   },
+   {
+    "type": "clue",
+    "clueId": "k2",
+    "title": "信",
+    "text": "兄长的字迹",
+    "id": "e9",
+    "seq": 9,
+    "ts": 1008,
+    "by": "kp",
+    "vis": {
+     "seats": [
+      "p1"
+     ]
+    }
+   },
+   {
+    "type": "combat",
+    "combat": {
+     "round": 1,
+     "turn": 0,
+     "order": [
+      {
+       "id": "p1",
+       "name": "沈砚秋",
+       "dex": 60,
+       "seatId": "p1"
+      }
+     ]
+    },
+    "id": "e10",
+    "seq": 10,
+    "ts": 1009,
+    "by": "kp",
+    "vis": "public"
+   },
+   {
+    "type": "status",
+    "seatId": "p2",
+    "set": {
+     "san": 40
+    },
+    "note": "",
+    "id": "e13",
+    "seq": 13,
+    "ts": 1012,
+    "by": "kp",
+    "vis": "public"
+   },
+   {
+    "type": "retract",
+    "fromSeq": 13,
+    "id": "e14",
+    "seq": 14,
+    "ts": 1013,
+    "by": "kp",
+    "vis": "public"
+   },
+   {
+    "type": "seat",
+    "seat": {
+     "id": "p2",
+     "name": "小李",
+     "control": "remote",
+     "character": {
+      "id": "sample-gu",
+      "name": "顾长风",
+      "playerName": "",
+      "occupation": "私家侦探",
+      "age": 38,
+      "gender": "男",
+      "residence": "",
+      "birthplace": "",
+      "era": "1920s",
+      "attrs": {
+       "STR": 65,
+       "CON": 65,
+       "SIZ": 65,
+       "DEX": 60,
+       "APP": 50,
+       "INT": 65,
+       "POW": 55,
+       "EDU": 60
+      },
+      "luck": 45,
+      "hp": 13,
+      "mp": 11,
+      "san": 55,
+      "skills": {},
+      "weapons": [],
+      "items": [],
+      "cash": "",
+      "backstory": "",
+      "source": "sample"
+     }
+    },
+    "id": "e15",
+    "seq": 15,
+    "ts": 1014,
+    "by": "kp",
+    "vis": "public"
+   },
+   {
+    "type": "seat",
+    "seat": {
+     "id": "p3",
+     "name": "丙",
+     "control": "ai",
+     "character": {
+      "id": "weak",
+      "name": "弱",
+      "playerName": "",
+      "occupation": "",
+      "age": 25,
+      "gender": "",
+      "residence": "",
+      "birthplace": "",
+      "era": "1920s",
+      "attrs": {
+       "STR": 20,
+       "CON": 60,
+       "SIZ": 40,
+       "DEX": 55,
+       "APP": 45,
+       "INT": 70,
+       "POW": 60,
+       "EDU": 70
+      },
+      "luck": 50,
+      "hp": 10,
+      "mp": 12,
+      "san": 60,
+      "skills": {},
+      "weapons": [],
+      "items": [],
+      "cash": "",
+      "backstory": "",
+      "source": "manual"
+     }
+    },
+    "id": "e16",
+    "seq": 16,
+    "ts": 1015,
+    "by": "kp",
+    "vis": "public"
+   },
+   {
+    "type": "clue",
+    "clueId": "k1",
+    "title": "脚印",
+    "text": "更正后的内容",
+    "id": "e17",
+    "seq": 17,
+    "ts": 1016,
+    "by": "kp",
+    "vis": "public"
+   }
+  ]
+ },
+ {
+  "fn": "replay",
+  "in": {
+   "seats": [
+    {
+     "id": "kp",
+     "name": "KP",
+     "control": "ai"
+    },
+    {
+     "id": "p1",
+     "name": "甲",
+     "control": "local",
+     "character": {
+      "id": "sample-shen",
+      "name": "沈砚秋",
+      "playerName": "",
+      "occupation": "记者",
+      "age": 29,
+      "gender": "女",
+      "residence": "上海",
+      "birthplace": "杭州",
+      "era": "1920s",
+      "attrs": {
+       "STR": 50,
+       "CON": 55,
+       "SIZ": 60,
+       "DEX": 60,
+       "APP": 65,
+       "INT": 75,
+       "POW": 60,
+       "EDU": 70
+      },
+      "luck": 55,
+      "hp": 11,
+      "mp": 12,
+      "san": 60,
+      "skills": {
+       "信用评级": 20,
+       "技艺:摄影": 50,
+       "历史": 40,
+       "图书馆使用": 70,
+       "心理学": 55,
+       "话术": 50,
+       "侦查": 65,
+       "聆听": 60,
+       "潜行": 50,
+       "急救": 50,
+       "闪避": 60,
+       "汽车驾驶": 50
+      },
+      "weapons": [],
+      "items": [
+       "折叠式照相机",
+       "笔记本与钢笔",
+       "手电筒",
+       "兄长的怀表"
+      ],
+      "cash": "随身 40 元",
+      "backstory": "《申江晚报》记者，专写没人愿意管的失踪案。\n信念：凡事都要亲眼看见才算数。\n重要之人：三年前出海后再无音讯的兄长。\n宝贵之物：兄长留下的怀表，停在四点十七分。\n特质：越害怕，问题问得越快。",
+      "source": "sample"
+     }
+    },
+    {
+     "id": "p2",
+     "name": "乙",
+     "control": "remote",
+     "character": {
+      "id": "sample-gu",
+      "name": "顾长风",
+      "playerName": "",
+      "occupation": "私家侦探",
+      "age": 38,
+      "gender": "男",
+      "residence": "上海",
+      "birthplace": "天津",
+      "era": "1920s",
+      "attrs": {
+       "STR": 65,
+       "CON": 65,
+       "SIZ": 65,
+       "DEX": 60,
+       "APP": 50,
+       "INT": 65,
+       "POW": 55,
+       "EDU": 60
+      },
+      "luck": 45,
+      "hp": 13,
+      "mp": 11,
+      "san": 55,
+      "skills": {
+       "信用评级": 15,
+       "技艺:摄影": 20,
+       "乔装": 25,
+       "法律": 30,
+       "图书馆使用": 50,
+       "心理学": 50,
+       "侦查": 75,
+       "恐吓": 40,
+       "格斗:斗殴": 55,
+       "射击:手枪": 60,
+       "闪避": 60,
+       "锁匠": 36,
+       "聆听": 45
+      },
+      "weapons": [
+       {
+        "name": ".38 左轮手枪",
+        "skill": "射击:手枪",
+        "damage": "1D10",
+        "range": "15 米",
+        "attacks": "1（3）",
+        "ammo": "6",
+        "malfunction": "100"
+       }
+      ],
+      "items": [
+       "开锁工具",
+       "香烟与火柴",
+       "绳索（十米）"
+      ],
+      "cash": "随身 25 元",
+      "backstory": "前巡捕房探员，因不肯在一份报告上签字而离职，如今独自接案。\n信念：账可以赖，人命不能赖。\n重要之人：当年替他顶罪的搭档老秦。\n宝贵之物：一枚磨平编号的旧警徽。\n特质：话少，记路极准，讨厌坐船。",
+      "source": "sample"
+     }
+    }
+   ],
+   "log": [
+    {
+     "type": "scene",
+     "title": "码头",
+     "description": "雾",
+     "time": "傍晚",
+     "id": "e1",
+     "seq": 1,
+     "ts": 1000,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "message",
+     "channel": "narration",
+     "speaker": "KP",
+     "text": "公开叙述",
+     "id": "e2",
+     "seq": 2,
+     "ts": 1001,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "message",
+     "channel": "narration",
+     "speaker": "KP",
+     "text": "SECRET 备注",
+     "id": "e3",
+     "seq": 3,
+     "ts": 1002,
+     "by": "kp",
+     "vis": "kp"
+    },
+    {
+     "type": "message",
+     "channel": "narration",
+     "speaker": "KP",
+     "text": "只给乙",
+     "id": "e4",
+     "seq": 4,
+     "ts": 1003,
+     "by": "kp",
+     "vis": {
+      "seats": [
+       "p2"
+      ]
+     }
+    },
+    {
+     "type": "message",
+     "channel": "action",
+     "speaker": "沈砚秋",
+     "text": "我检查木板",
+     "id": "e5",
+     "seq": 5,
+     "ts": 1004,
+     "by": "p1",
+     "vis": "public"
+    },
+    {
+     "type": "check",
+     "checkId": "c1",
+     "seatId": "p1",
+     "name": "沈砚秋",
+     "skillName": "侦查",
+     "result": {
+      "roll": {
+       "value": 67,
+       "units": 7,
+       "tens": [
+        6
+       ],
+       "bonus": 0
+      },
+      "skill": 65,
+      "difficulty": "regular",
+      "target": 65,
+      "level": "fail",
+      "success": false
+     },
+     "reason": "木板",
+     "id": "e6",
+     "seq": 6,
+     "ts": 1005,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "status",
+     "seatId": "p1",
+     "set": {
+      "hp": 5,
+      "items": [
+       "铜扣"
+      ],
+      "ticked": [
+       "侦查"
+      ],
+      "skills": {
+       "克苏鲁神话": 2
+      }
+     },
+     "note": "受伤",
+     "id": "e7",
+     "seq": 7,
+     "ts": 1006,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "clue",
+     "clueId": "k1",
+     "title": "脚印",
+     "text": "从水里来",
+     "id": "e8",
+     "seq": 8,
+     "ts": 1007,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "clue",
+     "clueId": "k2",
+     "title": "信",
+     "text": "兄长的字迹",
+     "id": "e9",
+     "seq": 9,
+     "ts": 1008,
+     "by": "kp",
+     "vis": {
+      "seats": [
+       "p1"
+      ]
+     }
+    },
+    {
+     "type": "combat",
+     "combat": {
+      "round": 1,
+      "turn": 0,
+      "order": [
+       {
+        "id": "p1",
+        "name": "沈砚秋",
+        "dex": 60,
+        "seatId": "p1"
+       }
+      ]
+     },
+     "id": "e10",
+     "seq": 10,
+     "ts": 1009,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "summary",
+     "upToSeq": 3,
+     "text": "SECRET 摘要",
+     "id": "e11",
+     "seq": 11,
+     "ts": 1010,
+     "by": "kp",
+     "vis": "kp"
+    },
+    {
+     "type": "assistant",
+     "role": "assistant",
+     "text": "SECRET 建议",
+     "id": "e12",
+     "seq": 12,
+     "ts": 1011,
+     "by": "kp",
+     "vis": "kp"
+    },
+    {
+     "type": "status",
+     "seatId": "p2",
+     "set": {
+      "san": 40
+     },
+     "note": "",
+     "id": "e13",
+     "seq": 13,
+     "ts": 1012,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "retract",
+     "fromSeq": 13,
+     "id": "e14",
+     "seq": 14,
+     "ts": 1013,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "seat",
+     "seat": {
+      "id": "p2",
+      "name": "小李",
+      "control": "remote",
+      "character": {
+       "id": "sample-gu",
+       "name": "顾长风",
+       "playerName": "",
+       "occupation": "私家侦探",
+       "age": 38,
+       "gender": "男",
+       "residence": "上海",
+       "birthplace": "天津",
+       "era": "1920s",
+       "attrs": {
+        "STR": 65,
+        "CON": 65,
+        "SIZ": 65,
+        "DEX": 60,
+        "APP": 50,
+        "INT": 65,
+        "POW": 55,
+        "EDU": 60
+       },
+       "luck": 45,
+       "hp": 13,
+       "mp": 11,
+       "san": 55,
+       "skills": {
+        "信用评级": 15,
+        "技艺:摄影": 20,
+        "乔装": 25,
+        "法律": 30,
+        "图书馆使用": 50,
+        "心理学": 50,
+        "侦查": 75,
+        "恐吓": 40,
+        "格斗:斗殴": 55,
+        "射击:手枪": 60,
+        "闪避": 60,
+        "锁匠": 36,
+        "聆听": 45
+       },
+       "weapons": [
+        {
+         "name": ".38 左轮手枪",
+         "skill": "射击:手枪",
+         "damage": "1D10",
+         "range": "15 米",
+         "attacks": "1（3）",
+         "ammo": "6",
+         "malfunction": "100"
+        }
+       ],
+       "items": [
+        "开锁工具",
+        "香烟与火柴",
+        "绳索（十米）"
+       ],
+       "cash": "随身 25 元",
+       "backstory": "前巡捕房探员，因不肯在一份报告上签字而离职，如今独自接案。\n信念：账可以赖，人命不能赖。\n重要之人：当年替他顶罪的搭档老秦。\n宝贵之物：一枚磨平编号的旧警徽。\n特质：话少，记路极准，讨厌坐船。",
+       "source": "sample"
+      }
+     },
+     "id": "e15",
+     "seq": 15,
+     "ts": 1014,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "seat",
+     "seat": {
+      "id": "p3",
+      "name": "丙",
+      "control": "ai",
+      "character": {
+       "id": "weak",
+       "name": "弱",
+       "playerName": "",
+       "occupation": "",
+       "age": 25,
+       "gender": "",
+       "residence": "",
+       "birthplace": "",
+       "era": "1920s",
+       "attrs": {
+        "STR": 20,
+        "CON": 60,
+        "SIZ": 40,
+        "DEX": 55,
+        "APP": 45,
+        "INT": 70,
+        "POW": 60,
+        "EDU": 70
+       },
+       "luck": 50,
+       "hp": 10,
+       "mp": 12,
+       "san": 60,
+       "skills": {
+        "克苏鲁神话": 12
+       },
+       "weapons": [],
+       "items": [],
+       "cash": "",
+       "backstory": "",
+       "source": "manual"
+      }
+     },
+     "id": "e16",
+     "seq": 16,
+     "ts": 1015,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "clue",
+     "clueId": "k1",
+     "title": "脚印",
+     "text": "更正后的内容",
+     "id": "e17",
+     "seq": 17,
+     "ts": 1016,
+     "by": "kp",
+     "vis": "public"
+    }
+   ],
+   "viewer": "p2"
+  },
+  "out": {
+   "events": [
+    {
+     "type": "scene",
+     "title": "码头",
+     "description": "雾",
+     "time": "傍晚",
+     "id": "e1",
+     "seq": 1,
+     "ts": 1000,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "message",
+     "channel": "narration",
+     "speaker": "KP",
+     "text": "公开叙述",
+     "id": "e2",
+     "seq": 2,
+     "ts": 1001,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "message",
+     "channel": "narration",
+     "speaker": "KP",
+     "text": "只给乙",
+     "id": "e4",
+     "seq": 4,
+     "ts": 1003,
+     "by": "kp",
+     "vis": {
+      "seats": [
+       "p2"
+      ]
+     }
+    },
+    {
+     "type": "message",
+     "channel": "action",
+     "speaker": "沈砚秋",
+     "text": "我检查木板",
+     "id": "e5",
+     "seq": 5,
+     "ts": 1004,
+     "by": "p1",
+     "vis": "public"
+    },
+    {
+     "type": "check",
+     "checkId": "c1",
+     "seatId": "p1",
+     "name": "沈砚秋",
+     "skillName": "侦查",
+     "result": {
+      "roll": {
+       "value": 67,
+       "units": 7,
+       "tens": [
+        6
+       ],
+       "bonus": 0
+      },
+      "skill": 65,
+      "difficulty": "regular",
+      "target": 65,
+      "level": "fail",
+      "success": false
+     },
+     "reason": "木板",
+     "id": "e6",
+     "seq": 6,
+     "ts": 1005,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "status",
+     "seatId": "p1",
+     "set": {
+      "hp": 5,
+      "items": [
+       "铜扣"
+      ],
+      "ticked": [
+       "侦查"
+      ],
+      "skills": {
+       "克苏鲁神话": 2
+      }
+     },
+     "note": "受伤",
+     "id": "e7",
+     "seq": 7,
+     "ts": 1006,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "clue",
+     "clueId": "k1",
+     "title": "脚印",
+     "text": "从水里来",
+     "id": "e8",
+     "seq": 8,
+     "ts": 1007,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "combat",
+     "combat": {
+      "round": 1,
+      "turn": 0,
+      "order": [
+       {
+        "id": "p1",
+        "name": "沈砚秋",
+        "dex": 60,
+        "seatId": "p1"
+       }
+      ]
+     },
+     "id": "e10",
+     "seq": 10,
+     "ts": 1009,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "seat",
+     "seat": {
+      "id": "p2",
+      "name": "小李",
+      "control": "remote",
+      "character": {
+       "id": "sample-gu",
+       "name": "顾长风",
+       "playerName": "",
+       "occupation": "私家侦探",
+       "age": 38,
+       "gender": "男",
+       "residence": "上海",
+       "birthplace": "天津",
+       "era": "1920s",
+       "attrs": {
+        "STR": 65,
+        "CON": 65,
+        "SIZ": 65,
+        "DEX": 60,
+        "APP": 50,
+        "INT": 65,
+        "POW": 55,
+        "EDU": 60
+       },
+       "luck": 45,
+       "hp": 13,
+       "mp": 11,
+       "san": 55,
+       "skills": {
+        "信用评级": 15,
+        "技艺:摄影": 20,
+        "乔装": 25,
+        "法律": 30,
+        "图书馆使用": 50,
+        "心理学": 50,
+        "侦查": 75,
+        "恐吓": 40,
+        "格斗:斗殴": 55,
+        "射击:手枪": 60,
+        "闪避": 60,
+        "锁匠": 36,
+        "聆听": 45
+       },
+       "weapons": [
+        {
+         "name": ".38 左轮手枪",
+         "skill": "射击:手枪",
+         "damage": "1D10",
+         "range": "15 米",
+         "attacks": "1（3）",
+         "ammo": "6",
+         "malfunction": "100"
+        }
+       ],
+       "items": [
+        "开锁工具",
+        "香烟与火柴",
+        "绳索（十米）"
+       ],
+       "cash": "随身 25 元",
+       "backstory": "前巡捕房探员，因不肯在一份报告上签字而离职，如今独自接案。\n信念：账可以赖，人命不能赖。\n重要之人：当年替他顶罪的搭档老秦。\n宝贵之物：一枚磨平编号的旧警徽。\n特质：话少，记路极准，讨厌坐船。",
+       "source": "sample"
+      }
+     },
+     "id": "e15",
+     "seq": 15,
+     "ts": 1014,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "seat",
+     "seat": {
+      "id": "p3",
+      "name": "丙",
+      "control": "ai",
+      "character": {
+       "id": "weak",
+       "name": "弱",
+       "playerName": "",
+       "occupation": "",
+       "age": 25,
+       "gender": "",
+       "residence": "",
+       "birthplace": "",
+       "era": "1920s",
+       "attrs": {
+        "STR": 20,
+        "CON": 60,
+        "SIZ": 40,
+        "DEX": 55,
+        "APP": 45,
+        "INT": 70,
+        "POW": 60,
+        "EDU": 70
+       },
+       "luck": 50,
+       "hp": 10,
+       "mp": 12,
+       "san": 60,
+       "skills": {
+        "克苏鲁神话": 12
+       },
+       "weapons": [],
+       "items": [],
+       "cash": "",
+       "backstory": "",
+       "source": "manual"
+      }
+     },
+     "id": "e16",
+     "seq": 16,
+     "ts": 1015,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "clue",
+     "clueId": "k1",
+     "title": "脚印",
+     "text": "更正后的内容",
+     "id": "e17",
+     "seq": 17,
+     "ts": 1016,
+     "by": "kp",
+     "vis": "public"
+    }
+   ],
+   "seats": [
+    {
+     "id": "kp",
+     "name": "KP",
+     "control": "ai"
+    },
+    {
+     "id": "p1",
+     "name": "甲",
+     "control": "local",
+     "character": {
+      "id": "sample-shen",
+      "name": "沈砚秋",
+      "playerName": "",
+      "occupation": "记者",
+      "age": 29,
+      "gender": "女",
+      "residence": "上海",
+      "birthplace": "杭州",
+      "era": "1920s",
+      "attrs": {
+       "STR": 50,
+       "CON": 55,
+       "SIZ": 60,
+       "DEX": 60,
+       "APP": 65,
+       "INT": 75,
+       "POW": 60,
+       "EDU": 70
+      },
+      "luck": 55,
+      "hp": 11,
+      "mp": 12,
+      "san": 60,
+      "skills": {
+       "信用评级": 20,
+       "技艺:摄影": 50,
+       "历史": 40,
+       "图书馆使用": 70,
+       "心理学": 55,
+       "话术": 50,
+       "侦查": 65,
+       "聆听": 60,
+       "潜行": 50,
+       "急救": 50,
+       "闪避": 60,
+       "汽车驾驶": 50
+      },
+      "weapons": [],
+      "items": [
+       "折叠式照相机",
+       "笔记本与钢笔",
+       "手电筒",
+       "兄长的怀表"
+      ],
+      "cash": "随身 40 元",
+      "backstory": "《申江晚报》记者，专写没人愿意管的失踪案。\n信念：凡事都要亲眼看见才算数。\n重要之人：三年前出海后再无音讯的兄长。\n宝贵之物：兄长留下的怀表，停在四点十七分。\n特质：越害怕，问题问得越快。",
+      "source": "sample"
+     }
+    },
+    {
+     "id": "p2",
+     "name": "小李",
+     "control": "remote",
+     "character": {
+      "id": "sample-gu",
+      "name": "顾长风",
+      "playerName": "",
+      "occupation": "私家侦探",
+      "age": 38,
+      "gender": "男",
+      "residence": "上海",
+      "birthplace": "天津",
+      "era": "1920s",
+      "attrs": {
+       "STR": 65,
+       "CON": 65,
+       "SIZ": 65,
+       "DEX": 60,
+       "APP": 50,
+       "INT": 65,
+       "POW": 55,
+       "EDU": 60
+      },
+      "luck": 45,
+      "hp": 13,
+      "mp": 11,
+      "san": 55,
+      "skills": {
+       "信用评级": 15,
+       "技艺:摄影": 20,
+       "乔装": 25,
+       "法律": 30,
+       "图书馆使用": 50,
+       "心理学": 50,
+       "侦查": 75,
+       "恐吓": 40,
+       "格斗:斗殴": 55,
+       "射击:手枪": 60,
+       "闪避": 60,
+       "锁匠": 36,
+       "聆听": 45
+      },
+      "weapons": [
+       {
+        "name": ".38 左轮手枪",
+        "skill": "射击:手枪",
+        "damage": "1D10",
+        "range": "15 米",
+        "attacks": "1（3）",
+        "ammo": "6",
+        "malfunction": "100"
+       }
+      ],
+      "items": [
+       "开锁工具",
+       "香烟与火柴",
+       "绳索（十米）"
+      ],
+      "cash": "随身 25 元",
+      "backstory": "前巡捕房探员，因不肯在一份报告上签字而离职，如今独自接案。\n信念：账可以赖，人命不能赖。\n重要之人：当年替他顶罪的搭档老秦。\n宝贵之物：一枚磨平编号的旧警徽。\n特质：话少，记路极准，讨厌坐船。",
+      "source": "sample"
+     }
+    },
+    {
+     "id": "p3",
+     "name": "丙",
+     "control": "ai",
+     "character": {
+      "id": "weak",
+      "name": "弱",
+      "playerName": "",
+      "occupation": "",
+      "age": 25,
+      "gender": "",
+      "residence": "",
+      "birthplace": "",
+      "era": "1920s",
+      "attrs": {
+       "STR": 20,
+       "CON": 60,
+       "SIZ": 40,
+       "DEX": 55,
+       "APP": 45,
+       "INT": 70,
+       "POW": 60,
+       "EDU": 70
+      },
+      "luck": 50,
+      "hp": 10,
+      "mp": 12,
+      "san": 60,
+      "skills": {
+       "克苏鲁神话": 12
+      },
+      "weapons": [],
+      "items": [],
+      "cash": "",
+      "backstory": "",
+      "source": "manual"
+     }
+    }
+   ],
+   "status": {
+    "p1": {
+     "hp": 5,
+     "mp": 12,
+     "san": 60,
+     "luck": 55,
+     "majorWound": false,
+     "life": "ok",
+     "sanity": "ok",
+     "dayStartSan": 60,
+     "sanLostToday": 0,
+     "conditions": [],
+     "skills": {
+      "克苏鲁神话": 2
+     },
+     "ticked": [
+      "侦查"
+     ],
+     "items": [
+      "铜扣"
+     ]
+    },
+    "p2": {
+     "hp": 13,
+     "mp": 11,
+     "san": 55,
+     "luck": 45,
+     "majorWound": false,
+     "life": "ok",
+     "sanity": "ok",
+     "dayStartSan": 55,
+     "sanLostToday": 0,
+     "conditions": [],
+     "skills": {},
+     "ticked": [],
+     "items": [
+      "开锁工具",
+      "香烟与火柴",
+      "绳索（十米）"
+     ]
+    },
+    "p3": {
+     "hp": 10,
+     "mp": 12,
+     "san": 60,
+     "luck": 50,
+     "majorWound": false,
+     "life": "ok",
+     "sanity": "ok",
+     "dayStartSan": 60,
+     "sanLostToday": 0,
+     "conditions": [],
+     "skills": {},
+     "ticked": [],
+     "items": []
+    }
+   },
+   "scene": {
+    "title": "码头",
+    "description": "雾",
+    "time": "傍晚"
+   },
+   "clues": [
+    {
+     "type": "clue",
+     "clueId": "k1",
+     "title": "脚印",
+     "text": "更正后的内容",
+     "id": "e17",
+     "seq": 17,
+     "ts": 1016,
+     "by": "kp",
+     "vis": "public"
+    }
+   ],
+   "combat": {
+    "round": 1,
+    "turn": 0,
+    "order": [
+     {
+      "id": "p1",
+      "name": "沈砚秋",
+      "dex": 60,
+      "seatId": "p1"
+     }
+    ]
+   },
+   "summary": null,
+   "lastSeq": 17
+  }
+ },
+ {
+  "fn": "visibleSeqs",
+  "in": {
+   "log": [
+    {
+     "type": "scene",
+     "title": "码头",
+     "description": "雾",
+     "time": "傍晚",
+     "id": "e1",
+     "seq": 1,
+     "ts": 1000,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "message",
+     "channel": "narration",
+     "speaker": "KP",
+     "text": "公开叙述",
+     "id": "e2",
+     "seq": 2,
+     "ts": 1001,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "message",
+     "channel": "narration",
+     "speaker": "KP",
+     "text": "SECRET 备注",
+     "id": "e3",
+     "seq": 3,
+     "ts": 1002,
+     "by": "kp",
+     "vis": "kp"
+    },
+    {
+     "type": "message",
+     "channel": "narration",
+     "speaker": "KP",
+     "text": "只给乙",
+     "id": "e4",
+     "seq": 4,
+     "ts": 1003,
+     "by": "kp",
+     "vis": {
+      "seats": [
+       "p2"
+      ]
+     }
+    },
+    {
+     "type": "message",
+     "channel": "action",
+     "speaker": "沈砚秋",
+     "text": "我检查木板",
+     "id": "e5",
+     "seq": 5,
+     "ts": 1004,
+     "by": "p1",
+     "vis": "public"
+    },
+    {
+     "type": "check",
+     "checkId": "c1",
+     "seatId": "p1",
+     "name": "沈砚秋",
+     "skillName": "侦查",
+     "result": {
+      "roll": {
+       "value": 67,
+       "units": 7,
+       "tens": [
+        6
+       ],
+       "bonus": 0
+      },
+      "skill": 65,
+      "difficulty": "regular",
+      "target": 65,
+      "level": "fail",
+      "success": false
+     },
+     "reason": "木板",
+     "id": "e6",
+     "seq": 6,
+     "ts": 1005,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "status",
+     "seatId": "p1",
+     "set": {
+      "hp": 5,
+      "items": [
+       "铜扣"
+      ],
+      "ticked": [
+       "侦查"
+      ],
+      "skills": {
+       "克苏鲁神话": 2
+      }
+     },
+     "note": "受伤",
+     "id": "e7",
+     "seq": 7,
+     "ts": 1006,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "clue",
+     "clueId": "k1",
+     "title": "脚印",
+     "text": "从水里来",
+     "id": "e8",
+     "seq": 8,
+     "ts": 1007,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "clue",
+     "clueId": "k2",
+     "title": "信",
+     "text": "兄长的字迹",
+     "id": "e9",
+     "seq": 9,
+     "ts": 1008,
+     "by": "kp",
+     "vis": {
+      "seats": [
+       "p1"
+      ]
+     }
+    },
+    {
+     "type": "combat",
+     "combat": {
+      "round": 1,
+      "turn": 0,
+      "order": [
+       {
+        "id": "p1",
+        "name": "沈砚秋",
+        "dex": 60,
+        "seatId": "p1"
+       }
+      ]
+     },
+     "id": "e10",
+     "seq": 10,
+     "ts": 1009,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "summary",
+     "upToSeq": 3,
+     "text": "SECRET 摘要",
+     "id": "e11",
+     "seq": 11,
+     "ts": 1010,
+     "by": "kp",
+     "vis": "kp"
+    },
+    {
+     "type": "assistant",
+     "role": "assistant",
+     "text": "SECRET 建议",
+     "id": "e12",
+     "seq": 12,
+     "ts": 1011,
+     "by": "kp",
+     "vis": "kp"
+    },
+    {
+     "type": "status",
+     "seatId": "p2",
+     "set": {
+      "san": 40
+     },
+     "note": "",
+     "id": "e13",
+     "seq": 13,
+     "ts": 1012,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "retract",
+     "fromSeq": 13,
+     "id": "e14",
+     "seq": 14,
+     "ts": 1013,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "seat",
+     "seat": {
+      "id": "p2",
+      "name": "小李",
+      "control": "remote",
+      "character": {
+       "id": "sample-gu",
+       "name": "顾长风",
+       "playerName": "",
+       "occupation": "私家侦探",
+       "age": 38,
+       "gender": "男",
+       "residence": "上海",
+       "birthplace": "天津",
+       "era": "1920s",
+       "attrs": {
+        "STR": 65,
+        "CON": 65,
+        "SIZ": 65,
+        "DEX": 60,
+        "APP": 50,
+        "INT": 65,
+        "POW": 55,
+        "EDU": 60
+       },
+       "luck": 45,
+       "hp": 13,
+       "mp": 11,
+       "san": 55,
+       "skills": {
+        "信用评级": 15,
+        "技艺:摄影": 20,
+        "乔装": 25,
+        "法律": 30,
+        "图书馆使用": 50,
+        "心理学": 50,
+        "侦查": 75,
+        "恐吓": 40,
+        "格斗:斗殴": 55,
+        "射击:手枪": 60,
+        "闪避": 60,
+        "锁匠": 36,
+        "聆听": 45
+       },
+       "weapons": [
+        {
+         "name": ".38 左轮手枪",
+         "skill": "射击:手枪",
+         "damage": "1D10",
+         "range": "15 米",
+         "attacks": "1（3）",
+         "ammo": "6",
+         "malfunction": "100"
+        }
+       ],
+       "items": [
+        "开锁工具",
+        "香烟与火柴",
+        "绳索（十米）"
+       ],
+       "cash": "随身 25 元",
+       "backstory": "前巡捕房探员，因不肯在一份报告上签字而离职，如今独自接案。\n信念：账可以赖，人命不能赖。\n重要之人：当年替他顶罪的搭档老秦。\n宝贵之物：一枚磨平编号的旧警徽。\n特质：话少，记路极准，讨厌坐船。",
+       "source": "sample"
+      }
+     },
+     "id": "e15",
+     "seq": 15,
+     "ts": 1014,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "seat",
+     "seat": {
+      "id": "p3",
+      "name": "丙",
+      "control": "ai",
+      "character": {
+       "id": "weak",
+       "name": "弱",
+       "playerName": "",
+       "occupation": "",
+       "age": 25,
+       "gender": "",
+       "residence": "",
+       "birthplace": "",
+       "era": "1920s",
+       "attrs": {
+        "STR": 20,
+        "CON": 60,
+        "SIZ": 40,
+        "DEX": 55,
+        "APP": 45,
+        "INT": 70,
+        "POW": 60,
+        "EDU": 70
+       },
+       "luck": 50,
+       "hp": 10,
+       "mp": 12,
+       "san": 60,
+       "skills": {
+        "克苏鲁神话": 12
+       },
+       "weapons": [],
+       "items": [],
+       "cash": "",
+       "backstory": "",
+       "source": "manual"
+      }
+     },
+     "id": "e16",
+     "seq": 16,
+     "ts": 1015,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "clue",
+     "clueId": "k1",
+     "title": "脚印",
+     "text": "更正后的内容",
+     "id": "e17",
+     "seq": 17,
+     "ts": 1016,
+     "by": "kp",
+     "vis": "public"
+    }
+   ],
+   "viewer": "p2"
+  },
+  "out": [
+   1,
+   2,
+   4,
+   5,
+   6,
+   7,
+   8,
+   10,
+   13,
+   14,
+   15,
+   16,
+   17
+  ]
+ },
+ {
+  "fn": "logFor",
+  "in": {
+   "log": [
+    {
+     "type": "scene",
+     "title": "码头",
+     "description": "雾",
+     "time": "傍晚",
+     "id": "e1",
+     "seq": 1,
+     "ts": 1000,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "message",
+     "channel": "narration",
+     "speaker": "KP",
+     "text": "公开叙述",
+     "id": "e2",
+     "seq": 2,
+     "ts": 1001,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "message",
+     "channel": "narration",
+     "speaker": "KP",
+     "text": "SECRET 备注",
+     "id": "e3",
+     "seq": 3,
+     "ts": 1002,
+     "by": "kp",
+     "vis": "kp"
+    },
+    {
+     "type": "message",
+     "channel": "narration",
+     "speaker": "KP",
+     "text": "只给乙",
+     "id": "e4",
+     "seq": 4,
+     "ts": 1003,
+     "by": "kp",
+     "vis": {
+      "seats": [
+       "p2"
+      ]
+     }
+    },
+    {
+     "type": "message",
+     "channel": "action",
+     "speaker": "沈砚秋",
+     "text": "我检查木板",
+     "id": "e5",
+     "seq": 5,
+     "ts": 1004,
+     "by": "p1",
+     "vis": "public"
+    },
+    {
+     "type": "check",
+     "checkId": "c1",
+     "seatId": "p1",
+     "name": "沈砚秋",
+     "skillName": "侦查",
+     "result": {
+      "roll": {
+       "value": 67,
+       "units": 7,
+       "tens": [
+        6
+       ],
+       "bonus": 0
+      },
+      "skill": 65,
+      "difficulty": "regular",
+      "target": 65,
+      "level": "fail",
+      "success": false
+     },
+     "reason": "木板",
+     "id": "e6",
+     "seq": 6,
+     "ts": 1005,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "status",
+     "seatId": "p1",
+     "set": {
+      "hp": 5,
+      "items": [
+       "铜扣"
+      ],
+      "ticked": [
+       "侦查"
+      ],
+      "skills": {
+       "克苏鲁神话": 2
+      }
+     },
+     "note": "受伤",
+     "id": "e7",
+     "seq": 7,
+     "ts": 1006,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "clue",
+     "clueId": "k1",
+     "title": "脚印",
+     "text": "从水里来",
+     "id": "e8",
+     "seq": 8,
+     "ts": 1007,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "clue",
+     "clueId": "k2",
+     "title": "信",
+     "text": "兄长的字迹",
+     "id": "e9",
+     "seq": 9,
+     "ts": 1008,
+     "by": "kp",
+     "vis": {
+      "seats": [
+       "p1"
+      ]
+     }
+    },
+    {
+     "type": "combat",
+     "combat": {
+      "round": 1,
+      "turn": 0,
+      "order": [
+       {
+        "id": "p1",
+        "name": "沈砚秋",
+        "dex": 60,
+        "seatId": "p1"
+       }
+      ]
+     },
+     "id": "e10",
+     "seq": 10,
+     "ts": 1009,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "summary",
+     "upToSeq": 3,
+     "text": "SECRET 摘要",
+     "id": "e11",
+     "seq": 11,
+     "ts": 1010,
+     "by": "kp",
+     "vis": "kp"
+    },
+    {
+     "type": "assistant",
+     "role": "assistant",
+     "text": "SECRET 建议",
+     "id": "e12",
+     "seq": 12,
+     "ts": 1011,
+     "by": "kp",
+     "vis": "kp"
+    },
+    {
+     "type": "status",
+     "seatId": "p2",
+     "set": {
+      "san": 40
+     },
+     "note": "",
+     "id": "e13",
+     "seq": 13,
+     "ts": 1012,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "retract",
+     "fromSeq": 13,
+     "id": "e14",
+     "seq": 14,
+     "ts": 1013,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "seat",
+     "seat": {
+      "id": "p2",
+      "name": "小李",
+      "control": "remote",
+      "character": {
+       "id": "sample-gu",
+       "name": "顾长风",
+       "playerName": "",
+       "occupation": "私家侦探",
+       "age": 38,
+       "gender": "男",
+       "residence": "上海",
+       "birthplace": "天津",
+       "era": "1920s",
+       "attrs": {
+        "STR": 65,
+        "CON": 65,
+        "SIZ": 65,
+        "DEX": 60,
+        "APP": 50,
+        "INT": 65,
+        "POW": 55,
+        "EDU": 60
+       },
+       "luck": 45,
+       "hp": 13,
+       "mp": 11,
+       "san": 55,
+       "skills": {
+        "信用评级": 15,
+        "技艺:摄影": 20,
+        "乔装": 25,
+        "法律": 30,
+        "图书馆使用": 50,
+        "心理学": 50,
+        "侦查": 75,
+        "恐吓": 40,
+        "格斗:斗殴": 55,
+        "射击:手枪": 60,
+        "闪避": 60,
+        "锁匠": 36,
+        "聆听": 45
+       },
+       "weapons": [
+        {
+         "name": ".38 左轮手枪",
+         "skill": "射击:手枪",
+         "damage": "1D10",
+         "range": "15 米",
+         "attacks": "1（3）",
+         "ammo": "6",
+         "malfunction": "100"
+        }
+       ],
+       "items": [
+        "开锁工具",
+        "香烟与火柴",
+        "绳索（十米）"
+       ],
+       "cash": "随身 25 元",
+       "backstory": "前巡捕房探员，因不肯在一份报告上签字而离职，如今独自接案。\n信念：账可以赖，人命不能赖。\n重要之人：当年替他顶罪的搭档老秦。\n宝贵之物：一枚磨平编号的旧警徽。\n特质：话少，记路极准，讨厌坐船。",
+       "source": "sample"
+      }
+     },
+     "id": "e15",
+     "seq": 15,
+     "ts": 1014,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "seat",
+     "seat": {
+      "id": "p3",
+      "name": "丙",
+      "control": "ai",
+      "character": {
+       "id": "weak",
+       "name": "弱",
+       "playerName": "",
+       "occupation": "",
+       "age": 25,
+       "gender": "",
+       "residence": "",
+       "birthplace": "",
+       "era": "1920s",
+       "attrs": {
+        "STR": 20,
+        "CON": 60,
+        "SIZ": 40,
+        "DEX": 55,
+        "APP": 45,
+        "INT": 70,
+        "POW": 60,
+        "EDU": 70
+       },
+       "luck": 50,
+       "hp": 10,
+       "mp": 12,
+       "san": 60,
+       "skills": {
+        "克苏鲁神话": 12
+       },
+       "weapons": [],
+       "items": [],
+       "cash": "",
+       "backstory": "",
+       "source": "manual"
+      }
+     },
+     "id": "e16",
+     "seq": 16,
+     "ts": 1015,
+     "by": "kp",
+     "vis": "public"
+    },
+    {
+     "type": "clue",
+     "clueId": "k1",
+     "title": "脚印",
+     "text": "更正后的内容",
+     "id": "e17",
+     "seq": 17,
+     "ts": 1016,
+     "by": "kp",
+     "vis": "public"
+    }
+   ],
+   "viewer": "p2",
+   "after": 2
+  },
+  "out": [
+   {
+    "type": "message",
+    "channel": "narration",
+    "speaker": "KP",
+    "text": "只给乙",
+    "id": "e4",
+    "seq": 4,
+    "ts": 1003,
+    "by": "kp",
+    "vis": {
+     "seats": [
+      "p2"
+     ]
+    }
+   },
+   {
+    "type": "message",
+    "channel": "action",
+    "speaker": "沈砚秋",
+    "text": "我检查木板",
+    "id": "e5",
+    "seq": 5,
+    "ts": 1004,
+    "by": "p1",
+    "vis": "public"
+   },
+   {
+    "type": "check",
+    "checkId": "c1",
+    "seatId": "p1",
+    "name": "沈砚秋",
+    "skillName": "侦查",
+    "result": {
+     "roll": {
+      "value": 67,
+      "units": 7,
+      "tens": [
+       6
+      ],
+      "bonus": 0
+     },
+     "skill": 65,
+     "difficulty": "regular",
+     "target": 65,
+     "level": "fail",
+     "success": false
+    },
+    "reason": "木板",
+    "id": "e6",
+    "seq": 6,
+    "ts": 1005,
+    "by": "kp",
+    "vis": "public"
+   },
+   {
+    "type": "status",
+    "seatId": "p1",
+    "set": {
+     "hp": 5
+    },
+    "note": "受伤",
+    "id": "e7",
+    "seq": 7,
+    "ts": 1006,
+    "by": "kp",
+    "vis": "public"
+   },
+   {
+    "type": "clue",
+    "clueId": "k1",
+    "title": "脚印",
+    "text": "从水里来",
+    "id": "e8",
+    "seq": 8,
+    "ts": 1007,
+    "by": "kp",
+    "vis": "public"
+   },
+   {
+    "type": "combat",
+    "combat": {
+     "round": 1,
+     "turn": 0,
+     "order": [
+      {
+       "id": "p1",
+       "name": "沈砚秋",
+       "dex": 60,
+       "seatId": "p1"
+      }
+     ]
+    },
+    "id": "e10",
+    "seq": 10,
+    "ts": 1009,
+    "by": "kp",
+    "vis": "public"
+   },
+   {
+    "type": "status",
+    "seatId": "p2",
+    "set": {
+     "san": 40
+    },
+    "note": "",
+    "id": "e13",
+    "seq": 13,
+    "ts": 1012,
+    "by": "kp",
+    "vis": "public"
+   },
+   {
+    "type": "retract",
+    "fromSeq": 13,
+    "id": "e14",
+    "seq": 14,
+    "ts": 1013,
+    "by": "kp",
+    "vis": "public"
+   },
+   {
+    "type": "seat",
+    "seat": {
+     "id": "p2",
+     "name": "小李",
+     "control": "remote",
+     "character": {
+      "id": "sample-gu",
+      "name": "顾长风",
+      "playerName": "",
+      "occupation": "私家侦探",
+      "age": 38,
+      "gender": "男",
+      "residence": "上海",
+      "birthplace": "天津",
+      "era": "1920s",
+      "attrs": {
+       "STR": 65,
+       "CON": 65,
+       "SIZ": 65,
+       "DEX": 60,
+       "APP": 50,
+       "INT": 65,
+       "POW": 55,
+       "EDU": 60
+      },
+      "luck": 45,
+      "hp": 13,
+      "mp": 11,
+      "san": 55,
+      "skills": {
+       "信用评级": 15,
+       "技艺:摄影": 20,
+       "乔装": 25,
+       "法律": 30,
+       "图书馆使用": 50,
+       "心理学": 50,
+       "侦查": 75,
+       "恐吓": 40,
+       "格斗:斗殴": 55,
+       "射击:手枪": 60,
+       "闪避": 60,
+       "锁匠": 36,
+       "聆听": 45
+      },
+      "weapons": [
+       {
+        "name": ".38 左轮手枪",
+        "skill": "射击:手枪",
+        "damage": "1D10",
+        "range": "15 米",
+        "attacks": "1（3）",
+        "ammo": "6",
+        "malfunction": "100"
+       }
+      ],
+      "items": [
+       "开锁工具",
+       "香烟与火柴",
+       "绳索（十米）"
+      ],
+      "cash": "随身 25 元",
+      "backstory": "前巡捕房探员，因不肯在一份报告上签字而离职，如今独自接案。\n信念：账可以赖，人命不能赖。\n重要之人：当年替他顶罪的搭档老秦。\n宝贵之物：一枚磨平编号的旧警徽。\n特质：话少，记路极准，讨厌坐船。",
+      "source": "sample"
+     }
+    },
+    "id": "e15",
+    "seq": 15,
+    "ts": 1014,
+    "by": "kp",
+    "vis": "public"
+   },
+   {
+    "type": "seat",
+    "seat": {
+     "id": "p3",
+     "name": "丙",
+     "control": "ai",
+     "character": {
+      "id": "weak",
+      "name": "弱",
+      "playerName": "",
+      "occupation": "",
+      "age": 25,
+      "gender": "",
+      "residence": "",
+      "birthplace": "",
+      "era": "1920s",
+      "attrs": {
+       "STR": 20,
+       "CON": 60,
+       "SIZ": 40,
+       "DEX": 55,
+       "APP": 45,
+       "INT": 70,
+       "POW": 60,
+       "EDU": 70
+      },
+      "luck": 50,
+      "hp": 10,
+      "mp": 12,
+      "san": 60,
+      "skills": {},
+      "weapons": [],
+      "items": [],
+      "cash": "",
+      "backstory": "",
+      "source": "manual"
+     }
+    },
+    "id": "e16",
+    "seq": 16,
+    "ts": 1015,
+    "by": "kp",
+    "vis": "public"
+   },
+   {
+    "type": "clue",
+    "clueId": "k1",
+    "title": "脚印",
+    "text": "更正后的内容",
+    "id": "e17",
+    "seq": 17,
+    "ts": 1016,
+    "by": "kp",
+    "vis": "public"
+   }
+  ]
+ }
+]

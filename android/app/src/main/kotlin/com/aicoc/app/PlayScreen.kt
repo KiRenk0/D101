@@ -1,0 +1,471 @@
+package com.aicoc.app
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SecondaryScrollableTabRow
+import androidx.compose.material3.SmallExtendedFloatingActionButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.aicoc.core.AssistantEvent
+import com.aicoc.core.Channel
+import com.aicoc.core.CheckEvent
+import com.aicoc.core.ClueEvent
+import com.aicoc.core.CocException
+import com.aicoc.core.CombatEvent
+import com.aicoc.core.Control
+import com.aicoc.core.Difficulty
+import com.aicoc.core.GameEvent
+import com.aicoc.core.GameState
+import com.aicoc.core.Level
+import com.aicoc.core.MessageEvent
+import com.aicoc.core.Outcome
+import com.aicoc.core.RollEvent
+import com.aicoc.core.RpgRules
+import com.aicoc.core.RuleSystem
+import com.aicoc.core.Rules
+import com.aicoc.core.SanEvent
+import com.aicoc.core.SceneEvent
+import com.aicoc.core.Seat
+import com.aicoc.core.SeatEvent
+import com.aicoc.core.StatusEvent
+import com.aicoc.core.SummaryEvent
+import com.aicoc.core.TestEvent
+import com.aicoc.core.Visibility
+import com.aicoc.core.engine.Prompts
+import com.aicoc.core.net.GateKind
+import com.aicoc.core.net.GuestStatus
+import com.aicoc.core.play.GuestTable
+import com.aicoc.core.play.HostTable
+import com.aicoc.core.play.Table
+import kotlinx.coroutines.launch
+
+/** 跑团界面。手机上用标签切换对话与资料，宽屏时并排显示。 */
+class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
+    val host = t as? HostTable
+    private var tick by mutableIntStateOf(0)
+
+    val view by derivedStateOf { tick.let { t.view } }
+    val busy by derivedStateOf { tick.let { t.busy } }
+    val draft by derivedStateOf { tick.let { t.draft } }
+    val gates by derivedStateOf { tick.let { t.gates.filter { g -> g.seatId in t.mine } } }
+    private val offline by derivedStateOf { tick.let { t.offline } }
+    private val denied by derivedStateOf { tick.let { (t as? GuestTable)?.guest?.takeIf { it.status == GuestStatus.Denied }?.reason } }
+
+    private val opened = mutableStateListOf<String>()
+    private var pushing by mutableStateOf<String?>(null)
+    private var pushText by mutableStateOf("")
+    private var count by mutableIntStateOf(200)
+    private var stick by mutableStateOf(true)
+    private val composer = Composer(this) { stick = true }
+    private val sheet = SheetPanel(this)
+
+    private class SideTab(val id: String, val label: String, val body: @Composable () -> Unit)
+
+    private val side: List<SideTab> = buildList {
+        val tools = host?.takeIf { t.isKp }
+        if (tools != null) KpTools(this@PlayScreen, tools).let { add(SideTab("tools", "主持") { it.View() }) }
+        add(SideTab("sheet", "角色") { sheet.View() })
+        add(SideTab("clues", "线索") { CluesPanel(this@PlayScreen) })
+        if (tools != null) {
+            ModulePanel(this@PlayScreen, tools).let { add(SideTab("module", "模组") { it.View() }) }
+            HelperPanel(this@PlayScreen, tools).let { add(SideTab("helper", "助理") { it.View() }) }
+        }
+    }
+    private var tab by mutableStateOf("talk")
+
+    init {
+        scope.launch { t.changes.collect { tick++ } }
+        scope.launch { t.notices.collect { app.say(it) } }
+        // 需要玩家掷骰时，自动回到对话
+        scope.launch { snapshotFlow { gates.size }.collect { if (it > 0) tab = "talk" } }
+    }
+
+    override val title get() = view.state.scene?.title ?: t.title
+    override val subtitle get() = view.state.scene?.let { s -> listOfNotNull(s.time, t.title).filter { it.isNotEmpty() }.joinToString(" · ") } ?: "尚未开场"
+    override val messageGap: Dp get() = 52.dp
+    override fun closed() = t.close()
+
+    @Composable
+    override fun Actions(row: RowScope) = IconBtn(Icons.Flag, "结团") { app.open(EndScreen(app, this)) }
+
+    @Composable
+    override fun Content(pad: PaddingValues) {
+        val android = LocalView.current
+        // 等待模型时不熄屏，否则系统可能断网
+        DisposableEffect(busy) {
+            android.keepScreenOn = busy
+            onDispose { android.keepScreenOn = false }
+        }
+        val wide = windowWidth() >= 840
+        Column(Modifier.fillMaxSize().padding(pad)) {
+            Banner()
+            if (wide) Row {
+                Column(Modifier.weight(1f)) { Talk() }
+                VerticalDivider()
+                Column(Modifier.width(380.dp)) {
+                    if (tab == "talk") tab = side[0].id
+                    Tabs(side.map { it.id to it.label })
+                    side.find { it.id == tab }?.body?.invoke()
+                }
+            } else {
+                Tabs(listOf("talk" to "对话") + side.map { it.id to it.label })
+                if (tab == "talk") Talk() else side.find { it.id == tab }?.body?.invoke()
+            }
+        }
+    }
+
+    @Composable
+    private fun Tabs(tabs: List<Option>) = SecondaryScrollableTabRow(maxOf(0, tabs.indexOfFirst { it.first == tab }), edgePadding = 8.dp, containerColor = Color.Transparent, minTabWidth = 64.dp) {
+        for ((id, label) in tabs) Tab(id == tab, { tab = id }, text = { Text(label) })
+    }
+
+    @Composable
+    private fun Banner() {
+        val text = denied?.let { "已离开房间：$it" } ?: if (offline) "与房主断开了连接，正在重连…" else return
+        Note(Modifier.padding(12.dp, 4.dp), LocalCoc.current.danger) { Text(text) }
+    }
+
+    @Composable
+    private fun ColumnScope.Talk() {
+        // 打字时让出空间给对话
+        val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        if (!typing) Party(view.state)
+        HorizontalDivider()
+        Log(Modifier.weight(1f))
+        HorizontalDivider()
+        composer.View()
+    }
+
+    // ---------- 队伍 ----------
+
+    @Composable
+    private fun Party(s: GameState) {
+        if (s.investigators.isEmpty()) return
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(12.dp, 8.dp), Arrangement.spacedBy(8.dp)) {
+            for (seat in s.investigators) {
+                val c = seat.character!!
+                val st = s.status.getValue(seat.id)
+                val mine = t.isKp || seat.id in t.mine
+                Surface({
+                    if (mine) {
+                        sheet.seat = seat.id
+                        tab = "sheet"
+                    }
+                }, Modifier.width(196.dp), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                    Row(Modifier.padding(8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                        Avatar(c, 40.dp)
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(c.name, Modifier.weight(1f, false), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+                                Muted(if (seat.control == Control.Ai) "AI" else seat.name)
+                            }
+                            Bar("生命", st.hp, c.derived.hpMax, LocalCoc.current.danger)
+                            val r = c.rpg
+                            when {
+                                r == null -> Bar("理智", st.san, 99, MaterialTheme.colorScheme.primary)
+                                // 联机时看不到队友的属性，也就没有幸运上限
+                                c.system == RuleSystem.Cpred -> r.stats["幸运"]?.let { Bar("幸运", st.luck, it, MaterialTheme.colorScheme.primary) }
+                                c.system == RuleSystem.Dnd5e -> Muted("护甲等级 ${r.armor}${st.rpg?.tempHp?.takeIf { it > 0 }?.let { "　临时生命 $it" }.orEmpty()}")
+                            }
+                            val flags = Prompts.flags(st)
+                            if (flags.isNotEmpty()) Text(flags.joinToString(" · "), color = LocalCoc.current.danger, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
+        }
+        s.combat?.let { f ->
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(16.dp, 0.dp, 16.dp, 8.dp), Arrangement.spacedBy(12.dp)) {
+                Strong("战斗 第 ${f.round} 轮")
+                f.order.forEachIndexed { i, x -> Text(if (i == f.turn) "▶ ${x.name}" else x.name, color = if (i == f.turn) LocalCoc.current.mark else MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium) }
+            }
+        }
+    }
+
+    @Composable
+    private fun Bar(label: String, value: Int, max: Int, color: Color) {
+        val part = if (max > 0) (value.toFloat() / max).coerceIn(0f, 1f) else 0f
+        Text(
+            "$label $value/$max",
+            Modifier.fillMaxWidth().height(17.dp).clip(MaterialTheme.shapes.extraSmall).background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                .drawBehind { drawRect(color.copy(alpha = 0.35f), size = Size(size.width * part, size.height)) }.padding(horizontal = 6.dp),
+            style = MaterialTheme.typography.labelSmall,
+        )
+    }
+
+    // ---------- 对话 ----------
+
+    private class Line(val event: GameEvent, val canPush: Boolean)
+
+    private val rows by derivedStateOf {
+        val events = view.state.events
+        val checks = events.filterIsInstance<CheckEvent>().groupBy { it.checkId }
+        events.filter { e ->
+            when (e) {
+                is SummaryEvent, is AssistantEvent, is SeatEvent -> false
+                is StatusEvent -> e.note.isNotEmpty()
+                // 花费幸运后会再记一次，只显示后一次
+                is CheckEvent -> (e.luckSpent ?: 0) > 0 || checks.getValue(e.checkId).none { (it.luckSpent ?: 0) > 0 }
+                else -> true
+            }
+        }.map { e ->
+            Line(
+                e,
+                e is CheckEvent && !busy && e.seatId != null && e.seatId != Seat.KP && e.seatId in t.mine && !e.final && !e.pushed && e.vis != Visibility.Kp && e.skillName != "幸运" &&
+                    checks.getValue(e.checkId).last().id == e.id && Rules.canPush(e.result),
+            )
+        }.asReversed()
+    }
+
+    /** 倒序排列：内容增长时天然贴着底部，不必每个字都滚动。 */
+    @Composable
+    private fun Log(modifier: Modifier) = Box(modifier.fillMaxWidth(), Alignment.TopCenter) {
+        val list = rememberLazyListState()
+        // 程序自己滚动时不算用户在翻看
+        var following by remember { mutableStateOf(false) }
+        LaunchedEffect(list) {
+            snapshotFlow { (list.isScrollInProgress && !following) to (list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset < 120) }.collect { (moving, bottom) -> if (moving) stick = bottom }
+        }
+        val newest = rows.firstOrNull()?.event?.id
+        LaunchedEffect(newest, gates.size, draft == null, busy, stick) {
+            if (!stick) return@LaunchedEffect
+            following = true
+            try {
+                list.scrollToItem(0)
+            } finally {
+                following = false
+            }
+        }
+        val draft = draft?.takeIf { !it.private }
+        LazyColumn(
+            Modifier.widthIn(max = 760.dp).fillMaxSize(), list, PaddingValues(14.dp, 12.dp), reverseLayout = true,
+            verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.Bottom),
+        ) {
+            if (busy && draft == null && gates.isEmpty()) item("wait") { Loading("正在构思…") }
+            items(gates, { it.id }) { g ->
+                val name = view.state.seat(g.seatId)?.displayName.orEmpty()
+                Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.primaryContainer, border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary)) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), Arrangement.spacedBy(8.dp)) {
+                        Text("$name　${g.text}", style = MaterialTheme.typography.titleMedium)
+                        Buttons {
+                            if (g.kind == GateKind.Roll) PlainBtn("掷骰", Look.Primary, icon = Icons.Dice) { t.answer(g.id, true) }
+                            else {
+                                PlainBtn("花费 ${g.cost} 点幸运，改为成功", Look.Primary) { t.answer(g.id, true) }
+                                PlainBtn("接受失败", Look.Outline) { t.answer(g.id, false) }
+                            }
+                        }
+                    }
+                }
+            }
+            if (draft != null) item("draft") {
+                val speaker = if (draft.seatId == Seat.KP) null else view.state.seat(draft.seatId)?.displayName
+                Tile(color = if (speaker == null) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surfaceContainerHigh) {
+                    if (speaker != null) Muted(speaker)
+                    Rich(draft.text)
+                }
+            }
+            items(rows.take(count), { it.event.id }) { Entry(it) }
+            if (rows.size > count) item("more") { PlainBtn("显示更早的记录", Look.Text) { count += 200 } }
+            if (rows.isEmpty() && draft == null && !busy) item("empty") {
+                when {
+                    t.isKp -> Empty("由你开场。可以在下方直接叙述，或用“主持”页设置场景。")
+                    host == null -> Empty("等待开场。")
+                    else -> Empty("一切就绪。") { Btn("开始故事", Look.Primary, Icons.Play) { t.advance() } }
+                }
+            }
+        }
+        if (!stick) SmallExtendedFloatingActionButton({ stick = true }, Modifier.align(Alignment.BottomCenter).padding(12.dp)) { Text("回到最新") }
+    }
+
+    private fun quoted(s: String) = "“${s.trim('“', '”', '"', '「', '」')}”"
+
+    @Composable
+    private fun Entry(row: Line) {
+        val ev = row.event
+        val s = view.state
+        fun who(id: String) = s.seat(id)?.displayName ?: id
+        val seats = (ev.vis as? Visibility.Seats)?.seats
+        val only = seats.orEmpty().joinToString("、", transform = ::who)
+        // 共用屏幕时，私密内容要由本人点开
+        val shared = seats != null && !t.isKp && t.mine.size > 1
+        if (shared && ev.id !in opened) {
+            Note {
+                Text("有一条只给 $only 的内容")
+                PlainBtn("我是本人，查看") { opened += ev.id }
+            }
+            return
+        }
+        var menu by remember { mutableStateOf(false) }
+        Box(Modifier.fillMaxWidth().then(if (host == null) Modifier else Modifier.combinedClickable(onLongClickLabel = "撤回", onLongClick = { menu = true }) {})) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                EventBody(row, s, ::who)
+                if (ev.vis != Visibility.Public) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (seats == null) "仅 KP 可见" else "仅 $only 可见", color = LocalCoc.current.mark, style = MaterialTheme.typography.labelMedium)
+                    if (shared) PlainBtn("收起", Look.Text) { opened -= ev.id }
+                }
+            }
+            DropdownMenu(menu, { menu = false }) {
+                DropdownMenuItem({ Text("撤回到这里之前") }, {
+                    menu = false
+                    task { if (app.confirm("撤回到这里之前？", "这一条以及之后的所有内容都会作废，包括掷骰和伤害。", "撤回", true)) host!!.session.retractFrom(ev.seq) }
+                })
+            }
+        }
+    }
+
+    @Composable
+    private fun EventBody(row: Line, s: GameState, who: (String) -> String) {
+        val c = MaterialTheme.colorScheme
+        when (val e = row.event) {
+            is MessageEvent -> when (e.channel) {
+                Channel.Narration -> Tile(color = c.surfaceContainerLow) { Rich(e.text) }
+                Channel.Npc -> Note {
+                    Muted(e.speaker)
+                    Rich(quoted(e.text))
+                }
+                Channel.Ooc -> Text("${e.speaker}（场外）：${e.text}", color = c.onSurfaceVariant, style = MaterialTheme.typography.bodySmall.story())
+                else -> Tile(color = if (e.by in t.mine) lerp(c.surfaceContainerLow, c.primary, 0.16f) else c.surfaceContainerHigh) {
+                    Muted(e.speaker)
+                    Rich(if (e.channel == Channel.Say) quoted(e.text) else e.text)
+                }
+            }
+            is RollEvent -> Small("${e.label}：${e.result.expr} = ${e.result.total}${if (e.result.groups.any { it.rolls.size > 1 }) "　[${e.result.groups.flatMap { it.rolls }.joinToString(", ")}]" else ""}")
+            is CheckEvent -> CheckCard(e, row.canPush)
+            is TestEvent -> {
+                val r = e.result
+                val plain = r.outcome == Outcome.None
+                ResultCard(if (plain) "${r.total}" else RpgRules.name(r.outcome), r.success || plain, r.outcome == Outcome.Critical || r.outcome == Outcome.Fumble) {
+                    Strong("${e.name}　${e.skillName}")
+                    e.reason?.takeIf { it.isNotEmpty() }?.let { Muted(it) }
+                    Text(listOf(RpgRules.formula(r), RpgRules.goal(r)).filter { it.isNotEmpty() }.joinToString("　"), fontWeight = FontWeight.Medium)
+                    if (r.parts.isNotEmpty()) Muted(r.parts)
+                }
+            }
+            is SanEvent -> {
+                val r = e.result
+                ResultCard(if (r.permanent) "永久疯狂" else if (r.fumble) "大失败" else if (r.success) "稳住" else "动摇", r.success, r.fumble || r.permanent) {
+                    Strong("${who(e.seatId)}　理智检定")
+                    if (e.reason.isNotEmpty()) Muted(e.reason)
+                    Text("${r.roll.value} / ${r.before}　损失 ${r.loss}")
+                }
+            }
+            is StatusEvent -> Small("${who(e.seatId)}：${e.note}")
+            is ClueEvent -> Note {
+                Strong("发现线索　${e.title}")
+                Story(e.text)
+            }
+            is SceneEvent -> Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally) {
+                HorizontalDivider()
+                Text(e.title, Modifier.padding(top = 6.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleLargeEmphasized)
+                e.time?.takeIf { it.isNotEmpty() }?.let { Muted(it) }
+                if (e.description.isNotEmpty()) Story(e.description, align = TextAlign.Center)
+                HorizontalDivider(Modifier.padding(top = 6.dp))
+            }
+            is CombatEvent -> Small(e.combat?.let { "战斗第 ${it.round} 轮，轮到 ${it.order[it.turn].name}" } ?: "战斗结束")
+            else -> Unit
+        }
+    }
+
+    @Composable
+    private fun Small(text: String) = Text(text, Modifier.fillMaxWidth().padding(4.dp, 2.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+    /** @param solid 大成功与大失败用实底，一眼能看出来 */
+    @Composable
+    private fun ResultCard(verdict: String, good: Boolean, solid: Boolean, below: @Composable () -> Unit = {}, body: @Composable () -> Unit) {
+        val x = LocalCoc.current
+        val color = if (good) x.good else x.danger
+        Tile(color = MaterialTheme.colorScheme.surfaceContainerLow) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) { body() }
+                Surface(Modifier.rotate(if (x.tilt) -5f else 0f), if (x.tilt) MaterialTheme.shapes.extraSmall else MaterialTheme.shapes.medium, if (solid) color else Color.Transparent, border = BorderStroke(2.dp, color)) {
+                    Text(verdict, Modifier.widthIn(max = 120.dp).padding(10.dp, 4.dp), if (solid) MaterialTheme.colorScheme.surfaceContainerLow else color, style = MaterialTheme.typography.titleMediumEmphasized, textAlign = TextAlign.Center)
+                }
+            }
+            below()
+        }
+    }
+
+    @Composable
+    private fun CheckCard(e: CheckEvent, canPush: Boolean) {
+        val r = e.result
+        val miss = !r.success && r.level != Level.Fail && r.level != Level.Fumble
+        ResultCard(if (miss) "${Rules.name(r.level)}，未达难度" else Rules.name(r.level), r.success, r.level == Level.Critical || r.level == Level.Fumble, below = {
+            if (canPush && pushing != e.id) PlainBtn("孤注一掷", Look.Outline) {
+                pushing = e.id
+                pushText = ""
+            } else if (canPush) {
+                Field("如何孤注一掷", pushText, placeholder = "你打算怎样豁出去？失败的后果会更严重", max = 500, lines = 2) { pushText = it }
+                Buttons {
+                    Btn("重掷", Look.Danger) {
+                        if (pushText.isBlank()) throw CocException("请先写明你打算怎样豁出去")
+                        pushing = null
+                        t.push(e.checkId, pushText)
+                    }
+                    PlainBtn("算了", Look.Text) { pushing = null }
+                }
+            }
+        }) {
+            Strong("${e.name}　${if (e.pushed) "孤注一掷 " else ""}${e.skillName}")
+            e.reason?.takeIf { it.isNotEmpty() }?.let { Muted(it) }
+            Text(buildString {
+                append("${r.roll.value} / ${r.target}")
+                if (r.difficulty != Difficulty.Regular) append("（${Rules.name(r.difficulty)}）")
+                if (r.roll.bonus != 0) append("　${if (r.roll.bonus > 0) "奖励" else "惩罚"}骰 ${r.roll.tens.joinToString("·") { "${it * 10}" }}")
+                if ((e.luckSpent ?: 0) > 0) append("　幸运 −${e.luckSpent}")
+            }, fontWeight = FontWeight.Medium)
+        }
+    }
+}

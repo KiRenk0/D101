@@ -1,0 +1,59 @@
+[
+ {
+  "label": "DeepSeek",
+  "kind": "openai",
+  "baseUrl": "https://api.deepseek.com/v1"
+ },
+ {
+  "label": "通义千问",
+  "kind": "openai",
+  "baseUrl": "https://dashscope.aliyuncs.com/compatible-mode/v1"
+ },
+ {
+  "label": "Kimi",
+  "kind": "openai",
+  "baseUrl": "https://api.moonshot.cn/v1"
+ },
+ {
+  "label": "智谱",
+  "kind": "openai",
+  "baseUrl": "https://open.bigmodel.cn/api/paas/v4"
+ },
+ {
+  "label": "硅基流动",
+  "kind": "openai",
+  "baseUrl": "https://api.siliconflow.cn/v1"
+ },
+ {
+  "label": "OpenRouter",
+  "kind": "openai",
+  "baseUrl": "https://openrouter.ai/api/v1"
+ },
+ {
+  "label": "OpenAI",
+  "kind": "openai",
+  "baseUrl": "https://api.openai.com/v1"
+ },
+ {
+  "label": "Anthropic",
+  "kind": "anthropic",
+  "baseUrl": "https://api.anthropic.com/v1"
+ },
+ {
+  "label": "Gemini",
+  "kind": "gemini",
+  "baseUrl": "https://generativelanguage.googleapis.com/v1beta"
+ },
+ {
+  "label": "Ollama（本机）",
+  "kind": "openai",
+  "baseUrl": "http://127.0.0.1:11434/v1",
+  "local": true
+ },
+ {
+  "label": "LM Studio（本机）",
+  "kind": "openai",
+  "baseUrl": "http://127.0.0.1:1234/v1",
+  "local": true
+ }
+]

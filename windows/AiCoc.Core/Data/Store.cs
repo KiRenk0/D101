@@ -1,0 +1,202 @@
+using System.Text.Json.Serialization;
+using AiCoc.Core.Engine;
+using AiCoc.Core.Llm;
+using Microsoft.Data.Sqlite;
+
+namespace AiCoc.Core.Data;
+
+public sealed record Game
+{
+    public required string Id { get; init; }
+    public string Title { get; init; } = "";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public RuleSystem System { get; init; }
+    /// <summary>开局时的座位；其后的变化在日志里</summary>
+    public List<Seat> Seats { get; init; } = [];
+    public string? ModuleId { get; init; }
+    public List<string> BookIds { get; init; } = [];
+    /// <summary>键为 kp、player、summary；没有的用设置里的默认模型</summary>
+    public Dictionary<string, string> Models { get; init; } = [];
+    /// <summary>额外的主持要求，如风格、尺度</summary>
+    public string House { get; init; } = "";
+    public long CreatedAt { get; init; }
+    public long UpdatedAt { get; init; }
+}
+
+/// <summary>本地 SQLite 数据库。可在任意线程调用。</summary>
+public sealed class Store : IDisposable
+{
+    private const string CharacterKind = "character", BookKindName = "book", GameKind = "game", ProfileKind = "profile";
+
+    private readonly SqliteConnection _db;
+    private readonly Lock _lock = new();
+    private int _depth;
+
+    /// <summary>角色卡、资料、存档或接口有增删改时触发，不含游戏内的事件追加。</summary>
+    public event Action? Changed;
+
+    public Store(string path)
+    {
+        if (Path.GetDirectoryName(Path.GetFullPath(path)) is { } dir) Directory.CreateDirectory(dir);
+        _db = new(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
+        _db.Open();
+        Exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;");
+        Exec("""
+            CREATE TABLE IF NOT EXISTS docs (kind TEXT NOT NULL, id TEXT NOT NULL, updated INTEGER NOT NULL, json TEXT NOT NULL, UNIQUE (kind, id));
+            CREATE TABLE IF NOT EXISTS events (game TEXT NOT NULL, seq INTEGER NOT NULL, json TEXT NOT NULL, PRIMARY KEY (game, seq)) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, json TEXT NOT NULL);
+            """);
+    }
+
+    public void Dispose() => _db.Dispose();
+    public static long Now => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+    // ---------- SQL ----------
+
+    private SqliteCommand Command(string sql, (string, object)[] args)
+    {
+        var c = _db.CreateCommand();
+        c.CommandText = sql;
+        foreach (var (k, v) in args) c.Parameters.AddWithValue(k, v);
+        return c;
+    }
+
+    private int Exec(string sql, params (string, object)[] args)
+    {
+        lock (_lock)
+        {
+            using var c = Command(sql, args);
+            return c.ExecuteNonQuery();
+        }
+    }
+
+    private List<T> Query<T>(string sql, Func<SqliteDataReader, T> map, params (string, object)[] args)
+    {
+        lock (_lock)
+        {
+            using var c = Command(sql, args);
+            using var r = c.ExecuteReader();
+            var rows = new List<T>();
+            while (r.Read()) rows.Add(map(r));
+            return rows;
+        }
+    }
+
+    /// <summary>全部成功或全部撤销。可以嵌套。</summary>
+    public T Transaction<T>(Func<T> run)
+    {
+        lock (_lock)
+        {
+            if (_depth > 0) return run();
+            Exec("BEGIN IMMEDIATE");
+            _depth++;
+            try
+            {
+                var r = run();
+                Exec("COMMIT");
+                return r;
+            }
+            catch
+            {
+                Exec("ROLLBACK");
+                throw;
+            }
+            finally
+            {
+                _depth--;
+            }
+        }
+    }
+
+    // ---------- 文档 ----------
+
+    private void Put<T>(string kind, string id, T value, long? updated = null)
+    {
+        Exec("INSERT INTO docs (kind, id, updated, json) VALUES ($k, $i, $u, $j) ON CONFLICT (kind, id) DO UPDATE SET updated = $u, json = $j",
+            ("$k", kind), ("$i", id), ("$u", updated ?? Now), ("$j", Json.Write(value)));
+        Changed?.Invoke();
+    }
+    private List<(T Value, long Updated)> All<T>(string kind, string order) =>
+        Query($"SELECT json, updated FROM docs WHERE kind = $k ORDER BY {order}", r => (Json.Read<T>(r.GetString(0)), r.GetInt64(1)), ("$k", kind));
+    private (T Value, long Updated)? One<T>(string kind, string id) where T : class =>
+        Query("SELECT json, updated FROM docs WHERE kind = $k AND id = $i", r => (Json.Read<T>(r.GetString(0)), r.GetInt64(1)), ("$k", kind), ("$i", id)) is [var x] ? x : null;
+    private void Remove(string kind, string id)
+    {
+        Exec("DELETE FROM docs WHERE kind = $k AND id = $i", ("$k", kind), ("$i", id));
+        Changed?.Invoke();
+    }
+
+    public List<(Character Value, long Updated)> CharacterRows() => All<Character>(CharacterKind, "updated DESC, rowid DESC");
+    public List<Character> Characters() => [.. CharacterRows().Select(x => x.Value)];
+    public Character? Character(string id) => One<Character>(CharacterKind, id)?.Value;
+    public void Save(Character c, long? updated = null) => Put(CharacterKind, c.Id, c.Validated(), updated);
+    public void DeleteCharacter(string id) => Remove(CharacterKind, id);
+
+    public List<Book> Books() => [.. All<Book>(BookKindName, "rowid DESC").Select(x => x.Value)];
+    public Book? Book(string id) => One<Book>(BookKindName, id)?.Value;
+    public void Save(Book b) => Put(BookKindName, b.Id, b);
+    /// <summary>正在被存档使用的模组和故事书不能删，否则那局会缺资料。</summary>
+    public void DeleteBook(string id)
+    {
+        var used = Games().Where(g => g.ModuleId == id || g.BookIds.Contains(id)).Select(g => g.Title).ToList();
+        if (used.Count > 0) throw new CocException($"还有存档在使用它：{string.Join('、', used)}");
+        Remove(BookKindName, id);
+    }
+
+    public List<Game> Games() => [.. All<Game>(GameKind, "updated DESC, rowid DESC").Select(x => x.Value with { UpdatedAt = x.Updated })];
+    public Game? Game(string id) => One<Game>(GameKind, id) is { } x ? x.Value with { UpdatedAt = x.Updated } : null;
+    public void Save(Game g, long? updated = null) => Put(GameKind, g.Id, g, updated);
+    public void DeleteGame(string id) => Transaction(() =>
+    {
+        Exec("DELETE FROM events WHERE game = $g", ("$g", id));
+        Exec("DELETE FROM settings WHERE key = $k", ("$k", $"room:{id}"));
+        Remove(GameKind, id);
+        return 0;
+    });
+
+    public List<LlmProfile> Profiles() => [.. All<LlmProfile>(ProfileKind, "rowid").Select(x => x.Value)];
+    public LlmProfile? Profile(string id) => One<LlmProfile>(ProfileKind, id)?.Value;
+    public void Save(LlmProfile p) => Put(ProfileKind, p.Id, p);
+    public void DeleteProfile(string id) => Remove(ProfileKind, id);
+
+    // ---------- 事件 ----------
+
+    public List<GameEvent> Log(string gameId) => Query("SELECT json FROM events WHERE game = $g ORDER BY seq", r => Json.Read<GameEvent>(r.GetString(0)), ("$g", gameId));
+
+    /// <summary>追加事件。序号在事务内分配，同时追加也不会重号。</summary>
+    public List<GameEvent> Append(string gameId, IReadOnlyList<GameEvent> items, string by) => Transaction(() =>
+    {
+        var last = Query("SELECT COALESCE(MAX(seq), 0) FROM events WHERE game = $g", r => r.GetInt32(0), ("$g", gameId))[0];
+        var added = items.Select(e => GameLog.Stamp(last++, e, by, e.Vis)).ToList();
+        AddRaw(gameId, added);
+        Exec("UPDATE docs SET updated = $u WHERE kind = $k AND id = $i", ("$u", Now), ("$k", GameKind), ("$i", gameId));
+        return added;
+    });
+
+    internal void AddRaw(string gameId, IEnumerable<GameEvent> events)
+    {
+        foreach (var e in events) Exec("INSERT INTO events (game, seq, json) VALUES ($g, $s, $j)", ("$g", gameId), ("$s", e.Seq), ("$j", Json.Write(e)));
+    }
+
+    // ---------- 设置 ----------
+
+    public T? Setting<T>(string key) => Query("SELECT json FROM settings WHERE key = $k", r => r.GetString(0), ("$k", key)) is [var j] ? Json.Read<T>(j) : default;
+    public void SetSetting<T>(string key, T value) =>
+        Exec("INSERT INTO settings (key, json) VALUES ($k, $j) ON CONFLICT (key) DO UPDATE SET json = $j", ("$k", key), ("$j", Json.Write(value)));
+
+    /// <summary>载入示例。已有的不重复添加，也不覆盖用户改过的内容。</summary>
+    /// <summary>通用规则的示例是一本小规则书，其余为短模组和示例卡。</summary>
+    public void InstallSamples(RuleSystem system = default) => Transaction(() =>
+    {
+        if (system == RuleSystem.Custom)
+        {
+            var rules = RulePack.Sample();
+            if (Book(rules.Id) is null) Save(rules with { CreatedAt = Now });
+            return 0;
+        }
+        var s = SampleSet.Load(system);
+        foreach (var c in s.Characters)
+            if (Character(c.Id) is null) Save(c);
+        if (Book(s.Module.Id) is null) Save(s.Module with { CreatedAt = Now });
+        return 0;
+    });
+}

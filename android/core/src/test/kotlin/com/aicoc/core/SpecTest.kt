@@ -1,0 +1,235 @@
+package com.aicoc.core
+
+import com.aicoc.core.importer.Documents
+import com.aicoc.core.importer.Drafts
+import com.aicoc.core.engine.Book
+import com.aicoc.core.engine.Library
+import com.aicoc.core.engine.Prompts
+import com.aicoc.core.engine.RuleLibrary
+import com.aicoc.core.engine.RulePack
+import com.aicoc.core.engine.RuleSheet
+import com.aicoc.core.importer.Lorebook
+import com.aicoc.core.importer.RpgText
+import com.aicoc.core.importer.SheetData
+import com.aicoc.core.importer.Tavern
+import com.aicoc.core.importer.TextCard
+import com.aicoc.core.importer.XlsxCard
+import com.aicoc.core.llm.Thinking
+import com.aicoc.core.net.logForDevice
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.io.File
+import kotlin.math.abs
+
+/** 逐条运行 shared/spec 里的标准用例，保证与 Windows 端行为一致。 */
+class SpecTest {
+    private inline fun <reified T> out(v: T): JsonElement = json.encodeToJsonElement(v)
+    private inline fun <reified T> JsonElement.to(): T = json.decodeFromJsonElement(this)
+    private inline fun <reified T> JsonElement.at(key: String): T = jsonObject.getValue(key).to()
+    private fun JsonElement.int(key: String, fallback: Int = 0) = jsonObject[key]?.jsonPrimitive?.int ?: fallback
+    private val JsonElement.s get() = jsonPrimitive.content
+    private fun JsonElement.occ() = Chargen.find(at("occupation"))!!
+    private fun obj(vararg p: Pair<String, JsonElement>) = JsonObject(p.toMap())
+
+    private inline fun <reified T : Any> JsonElement.opt(key: String): T? = jsonObject[key]?.takeUnless { it is JsonNull }?.to()
+    private fun shown(t: TestResult) = obj("result" to out(t), "text" to out(RpgRules.describe(t)))
+
+    private fun cell(e: JsonElement): Any? = when {
+        e is JsonObject -> SheetData.Merged
+        e is JsonNull -> null
+        e.jsonPrimitive.isString -> e.s
+        else -> e.jsonPrimitive.doubleOrNull
+    }
+
+    private fun run(fn: String, x: JsonElement, r: Rng): JsonElement = when (fn) {
+        "thinkingPlan" -> out(Thinking.plan(x.to()))
+        "rollDice" -> out(Dice.roll(x.s, r))
+        "diceRange" -> out(Dice.range(x.s))
+        "rollPercentile" -> out(Dice.percentile(x.jsonPrimitive.int, r))
+        "judge" -> {
+            val all = (1..100).map { Rules.judge(it, x.int("skill"), x.at("difficulty")) }
+            obj("levels" to JsonPrimitive(all.joinToString("") { "${it.level.ordinal}" }), "success" to JsonPrimitive(all.joinToString("") { if (it.success) "1" else "0" }))
+        }
+        "check" -> {
+            val c = Rules.check(x.int("skill"), x.at("difficulty"), x.int("bonus"), r)
+            JsonObject(out(c).jsonObject + ("luckCost" to JsonPrimitive(Rules.luckCost(c))))
+        }
+        "opposed" -> {
+            val (a, b) = listOf("a", "b").map { x.jsonObject.getValue(it) }
+            JsonPrimitive(Rules.opposed(a.int("skill"), a.at("level"), b.int("skill"), b.at("level")))
+        }
+        "resolveMelee" -> JsonPrimitive(Rules.resolveMelee(x.at("attack"), x.at("defend"), x.at<String>("mode") == "dodge"))
+        "damageBonus" -> Rules.damageBonus(x.int("str"), x.int("siz")).let { (db, build) -> obj("db" to JsonPrimitive(db), "build" to JsonPrimitive(build)) }
+        "derive" -> out(Rules.derive(x.at("attrs"), x.int("age")))
+        "ageRule" -> out(Rules.ageRule(x.jsonPrimitive.int))
+        "applyAge" -> out(Rules.applyAge(x.at("attrs"), x.int("age"), x.at("split"), r))
+        "parseSanLoss" -> out(Rules.parseSanLoss(x.s))
+        "sanCheck" -> out(Rules.sanCheck(x.int("san"), x.int("dayStartSan"), x.int("lostToday"), x.at("loss"), x.int("bonus"), r))
+        "applyDamage" -> out(Rules.applyDamage(x.int("hp"), x.int("hpMax"), x.at("majorWound"), x.int("damage"), x.int("armor")))
+        "improveSkill" -> out(Rules.improveSkill(x.jsonPrimitive.int, r))
+
+        "normalizeSkill" -> {
+            val name = Skills.normalize(x.s)
+            val a = Attrs(STR = 50, CON = 60, SIZ = 65, DEX = 55, APP = 45, INT = 70, POW = 60, EDU = 70)
+            obj("name" to JsonPrimitive(name), "known" to JsonPrimitive(Skills.isKnown(name)), "base" to JsonPrimitive(Skills.base(name, a)))
+        }
+        "cleanLabel" -> JsonPrimitive(Skills.cleanLabel(x.s))
+
+        "derivedOf" -> out(x.to<Character>().derived)
+        "initialStatus" -> out(Status.initial(x.to()))
+        "resolveValue" -> out(Sheet.resolve(x.at("character"), x.at("name")))
+        "weaponDamage" -> JsonPrimitive(Sheet.weaponDamage(x.at("character"), x.at("damage")))
+        "settle" -> out(Sheet.settle(x.at("character"), x.at("status"), r))
+
+        "rollAttrs" -> out(Chargen.rollAttrs(r))
+        "rollLuck" -> JsonPrimitive(Chargen.rollLuck(x.jsonPrimitive.int, r))
+        "checkPointBuy" -> out(Chargen.checkPointBuy(x.to()))
+        "autoAgeSplit" -> Chargen.autoAgeSplit(x.at("attrs"), x.int("age"))?.let { out(it) } ?: JsonNull
+        "occupationInfo" -> x.occ().let { o ->
+            val a = x.at<Attrs>("attrs")
+            obj("points" to JsonPrimitive(Chargen.occupationPoints(o, a)), "interest" to JsonPrimitive(Chargen.interestPoints(a)), "text" to JsonPrimitive(Chargen.describe(o)))
+        }
+        "checkAllocation" -> out(Chargen.check(x.at("attrs"), x.occ(), x.at("allocation")))
+        "fitAllocation" -> {
+            val a = x.at<Attrs>("attrs")
+            val f = Chargen.fit(a, x.occ(), x.at("allocation"))
+            JsonObject(out(f).jsonObject + ("values" to out(Chargen.skillValues(a, f))))
+        }
+        "unmatchedSkills" -> out(Chargen.unmatchedSkills(x.occ(), x.at<List<String>>("skills")))
+
+        "splitChunks" -> out(Retrieval.splitChunks(x.s))
+        "estimateTokens" -> JsonPrimitive(Retrieval.estimateTokens(x.s))
+        "tokenize" -> out(Retrieval.tokenize(x.s))
+        "search" -> JsonArray(Bm25(Retrieval.splitChunks(x.at("text"))).search(x.at("query"), x.int("limit")).map { obj("id" to JsonPrimitive(it.chunk.id), "score" to JsonPrimitive(it.score)) })
+
+        "parseTextCard" -> TextCard.parse(x.s).let { d -> obj("draft" to out(d), "review" to out(Drafts.review(d)), "character" to out(Drafts.toCharacter(d))) }
+        "parseSheets" -> out(XlsxCard.parse(x.jsonArray.map { s -> SheetData(s.at("name"), s.jsonObject.getValue("rows").jsonArray.map { row -> row.jsonArray.map(::cell) }) }))
+        "parseLorebook" -> out(Lorebook.parse(x))
+        "triggerLore" -> out(Lorebook.trigger(Lorebook.parse(x.jsonObject.getValue("book")), x.at("text")).map { it.content })
+        "parseTavernCard" -> out(Tavern.parse(x))
+        "joinPdfLines" -> JsonPrimitive(Documents.joinPdfLines(x.s))
+        "tidy" -> JsonPrimitive(Documents.tidy(x.s))
+
+        "rpgSuggest" -> out(RpgChargen.suggest(x.at("system"), x.at("class"), x.jsonObject["origin"]?.s.orEmpty(), x.int("level")))
+        "rpgCheck" -> out(RpgChargen.check(x.to()))
+        "rpgFit" -> out(RpgChargen.fit(x.to()))
+        "rpgBuild" -> RpgChargen.build(x.to()).let { c ->
+            obj(
+                "card" to out(c), "summary" to out(RpgRules.summary(c)), "sheet" to out(Prompts.characterSheet(c)), "status" to out(Status.initial(c)),
+                "weapons" to JsonArray(c.weapons.map { obj("hit" to out(RpgRules.weaponHit(c, it)), "damage" to out(RpgRules.weaponDamage(c, it))) }),
+            )
+        }
+        "rpgLevelUp" -> RpgChargen.levelUp(x.to()).let { (c, note) -> obj("hpMax" to out(c.hpMax), "rpg" to out(c.rpg), "note" to out(note)) }
+        "rpgPointCost" -> RpgChargen.pointCost(x.to<List<Int>>())?.let { out(it) } ?: JsonNull
+        "rpgRollScores" -> out(RpgChargen.rollScores(r))
+        "rpgCanonical" -> out(RpgRules.canonical(x.at("system"), x.at("name")))
+        "rpgResolve" -> out(RpgRules.resolve(x.at("character"), x.at("name"), x.opt("status")))
+        "rpgWeapon" -> obj("hit" to out(RpgRules.weaponHit(x.at("character"), x.at("weapon"))), "damage" to out(RpgRules.weaponDamage(x.at("character"), x.at("weapon"))))
+        "rpgDoubleDice" -> out(RpgRules.doubleDice(x.s))
+        "rpgD20" -> shown(RpgRules.d20(x.int("modifier"), "加值", x.opt("target"), x.int("mode"), x.at("attack"), r))
+        "rpgD10" -> shown(RpgRules.d10(x.int("modifier"), "加值", x.opt("target"), r))
+        "rpgFree" -> shown(RpgRules.free(x.at("dice"), x.int("value"), "数值", x.int("modifier"), x.opt("target"), x.at("low"), r))
+        "rpgHurt" -> out(RpgRules.hurt(x.at("character"), x.at("status"), x.int("amount"), x.at("options")))
+        "rpgHeal" -> out(RpgRules.heal(x.at("character"), x.at("status"), x.int("amount")))
+        "rpgDeathSave" -> RpgRules.deathSave(x.at("character"), x.at("status"), r).let { (t, c) -> obj("result" to shown(t), "change" to out(c)) }
+        "rpgRest" -> out(RpgRules.rest(x.at("character"), x.at("status"), x.at("kind"), x.int("hitDice"), r))
+        "rpgInitiative" -> shown(RpgRules.initiative(x.at("character"), null, r))
+        "rpgText" -> out(RpgText.parse(x.at("system"), x.at("text")))
+
+        "ruleSheet" -> x.at<RuleSheet>("sheet").checked().let { obj("sheet" to out(it), "text" to out(it.toText()), "card" to out(it.newCard("新人")), "filled" to out(it.fill(x.at("character")))) }
+        "ruleMap" -> out(RuleSheet.parseMap(x.s))
+        "ruleResources" -> RuleSheet.parseResources(x.s).let { obj("list" to out(it), "text" to out(RuleSheet.resourceText(it))) }
+        "rulePack" -> {
+            if (!RulePack.matches(x)) throw CocException("不是规则包")
+            val b = RulePack.read(x, "文件名").copy(createdAt = 0)
+            obj("book" to out(b), "written" to json.parseToJsonElement(RulePack.write(b)))
+        }
+        "ruleExcerpt" -> out(RuleLibrary.excerpt(Book("b", text = x.at("text")), x.at("topics"), x.int("tokens")))
+        "ruleSearch" -> Library(null, x.at("books")).let { l ->
+            obj("found" to out(l.searchRules(x.at("query"), 3)), "lore" to out(l.searchLore(x.at("query"), 3)), "outlines" to out(l.rules.map { it.outline }), "dice" to out(l.check?.dice))
+        }
+
+        "replay" -> out(GameLog.replay(x.at("seats"), GameLog.visible(x.at("log"), x.at("viewer"))))
+        "visibleSeqs" -> out(GameLog.visible(x.at("log"), x.at("viewer")).map { it.seq })
+        "logFor" -> out(logForDevice(x.at("log"), x.at("viewer"), x.int("after")))
+        else -> error("没有对应的实现")
+    }
+
+    private fun matches(file: String) {
+        val cases = json.parseToJsonElement(File(System.getProperty("spec.dir"), "$file.json").readText()).jsonArray
+        assertTrue("没有用例", cases.isNotEmpty())
+        val failures = cases.mapNotNull { c ->
+            val fn = c.at<String>("fn")
+            runCase(c.jsonObject, fn)?.let { "$fn ${c.jsonObject["in"].toString().take(160)}\n    $it" }
+        }
+        if (failures.isNotEmpty()) fail("${failures.size}/${cases.size} 条不一致：\n${failures.take(12).joinToString("\n")}")
+    }
+
+    private val ids = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+    private fun runCase(c: JsonObject, fn: String): String? {
+        val rolls = c["rolls"]?.to<List<List<Int>>>().orEmpty()
+        var used = 0
+        val rng: Rng = { sides ->
+            val (s, v) = rolls.getOrNull(used++) ?: error("掷骰次数比标准多")
+            check(s == sides) { "第 $used 次应掷 D$s，实际 D$sides" }
+            v
+        }
+        var error: String? = null
+        var got: JsonElement = JsonNull
+        try {
+            got = json.parseToJsonElement(run(fn, c.getValue("in"), rng).toString().replace(ids, "<id>"))
+        } catch (e: CocException) {
+            error = e.message
+        } catch (e: Exception) {
+            return "异常 $e"
+        }
+        if (used != rolls.size) return "掷了 $used 次，应为 ${rolls.size} 次"
+        val want = c["error"]?.s
+        if (want != null) return if (error == want) null else "应报错“$want”，实际“${error ?: "未报错"}”"
+        return if (error != null) "意外报错：$error" else diff(c["out"], got, "$")
+    }
+
+    private fun missing(e: JsonElement?) = e == null || e is JsonNull
+
+    /** 返回第一处差异。缺少的字段与 null 视为相同。 */
+    private fun diff(want: JsonElement?, got: JsonElement?, path: String): String? {
+        val wrong = "$path: 应为 ${want.toString().take(200)}，实际 ${got.toString().take(200)}"
+        if (missing(want) && missing(got)) return null
+        if (missing(want) || missing(got)) return wrong
+        return when {
+            want is JsonObject && got is JsonObject -> (want.keys + got.keys).firstNotNullOfOrNull { diff(want[it], got[it], "$path.$it") }
+            want is JsonArray && got is JsonArray -> if (want.size != got.size) wrong else want.indices.firstNotNullOfOrNull { diff(want[it], got[it], "$path[$it]") }
+            want is JsonPrimitive && got is JsonPrimitive && want.isString == got.isString -> {
+                val x = want.doubleOrNull
+                val y = got.doubleOrNull
+                if (want.content == got.content || (!want.isString && x != null && y != null && (x == y || (x % 1 != 0.0 && abs(x - y) < 1e-6)))) null else wrong
+            }
+            else -> wrong
+        }
+    }
+
+    @Test fun dice() = matches("dice")
+    @Test fun rules() = matches("rules")
+    @Test fun skills() = matches("skills")
+    @Test fun character() = matches("character")
+    @Test fun chargen() = matches("chargen")
+    @Test fun retrieval() = matches("retrieval")
+    @Test fun importing() = matches("import")
+    @Test fun events() = matches("events")
+    @Test fun thinking() = matches("thinking")
+    @Test fun rpg() = matches("rpg")
+}

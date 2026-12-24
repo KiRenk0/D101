@@ -1,0 +1,15 @@
+global using System.IO;
+global using System.Windows;
+global using System.Windows.Controls;
+global using System.Windows.Media;
+global using AiCoc.Core;
+global using AiCoc.Core.Play;
+global using Icon = Wpf.Ui.Controls.SymbolRegular;
+global using Look = Wpf.Ui.Controls.ControlAppearance;
+global using SeatControl = AiCoc.Core.Control;
+global using UiButton = Wpf.Ui.Controls.Button;
+global using UiTextBox = Wpf.Ui.Controls.TextBox;
+global using TextBlock = System.Windows.Controls.TextBlock;
+global using ThemeMode = AiCoc.Core.Play.ThemeMode;
+global using Vis = AiCoc.Core.Visibility;
+global using Visibility = System.Windows.Visibility;

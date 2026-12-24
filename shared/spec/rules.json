@@ -1,0 +1,12015 @@
+[
+ {
+  "fn": "judge",
+  "in": {
+   "skill": 0,
+   "difficulty": "regular"
+  },
+  "out": {
+   "levels": "5111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111100000",
+   "success": "1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+  }
+ },
+ {
+  "fn": "judge",
+  "in": {
+   "skill": 0,
+   "difficulty": "hard"
+  },
+  "out": {
+   "levels": "5111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111100000",
+   "success": "1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+  }
+ },
+ {
+  "fn": "judge",
+  "in": {
+   "skill": 0,
+   "difficulty": "extreme"
+  },
+  "out": {
+   "levels": "5111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111100000",
+   "success": "1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+  }
+ },
+ {
+  "fn": "judge",
+  "in": {
+   "skill": 1,
+   "difficulty": "regular"
+  },
+  "out": {
+   "levels": "5111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111100000",
+   "success": "1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+  }
+ },
+ {
+  "fn": "judge",
+  "in": {
+   "skill": 1,
+   "difficulty": "hard"
+  },
+  "out": {
+   "levels": "5111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111100000",
+   "success": "1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+  }
+ },
+ {
+  "fn": "judge",
+  "in": {
+   "skill": 1,
+   "difficulty": "extreme"
+  },
+  "out": {
+   "levels": "5111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111100000",
+   "success": "1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+  }
+ },
+ {
+  "fn": "judge",
+  "in": {
+   "skill": 5,
+   "difficulty": "regular"
+  },
+  "out": {
+   "levels": "5322211111111111111111111111111111111111111111111111111111111111111111111111111111111111111111100000",
+   "success": "1111100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+  }
+ },
+ {
+  "fn": "judge",
+  "in": {
+   "skill": 5,
+   "difficulty": "hard"
+  },
+  "out": {
+   "levels": "5322211111111111111111111111111111111111111111111111111111111111111111111111111111111111111111100000",
+   "success": "1100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+  }
+ },
+ {
+  "fn": "judge",
+  "in": {
+   "skill": 5,
+   "difficulty": "extreme"
+  },
+  "out": {
+   "levels": "5322211111111111111111111111111111111111111111111111111111111111111111111111111111111111111111100000",
+   "success": "1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+  }
+ },
+ {
+  "fn": "judge",
+  "in": {
+   "skill": 20,
+   "difficulty": "regular"
+  },
+  "out": {
+   "levels": "5444333333222222222211111111111111111111111111111111111111111111111111111111111111111111111111100000",
+   "success": "1111111111111111111100000000000000000000000000000000000000000000000000000000000000000000000000000000"
+  }
+ },
+ {
+  "fn": "judge",
+  "in": {
+   "skill": 20,
+   "difficulty": "hard"
+  },
+  "out": {
+   "levels": "5444333333222222222211111111111111111111111111111111111111111111111111111111111111111111111111100000",
+   "success": "1111111111000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+  }
+ },
+ {
+  "fn": "judge",
+  "in": {
+   "skill": 20,
+   "difficulty": "extreme"
+  },
+  "out": {
+   "levels": "5444333333222222222211111111111111111111111111111111111111111111111111111111111111111111111111100000",
+   "success": "1111000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+  }
+ },
+ {
+  "fn": "judge",
+  "in": {
+   "skill": 49,
+   "difficulty": "regular"
+  },
+  "out": {
+   "levels": "5444444443333333333333332222222222222222222222222111111111111111111111111111111111111111111111100000",
+   "success": "1111111111111111111111111111111111111111111111111000000000000000000000000000000000000000000000000000"
+  }
+ },
+ {
+  "fn": "judge",
+  "in": {
+   "skill": 49,
+   "difficulty": "hard"
+  },
+  "out": {
+   "levels": "5444444443333333333333332222222222222222222222222111111111111111111111111111111111111111111111100000",
+   "success": "1111111111111111111111110000000000000000000000000000000000000000000000000000000000000000000000000000"
+  }
+ },
+ {
+  "fn": "judge",
+  "in": {
+   "skill": 49,
+   "difficulty": "extreme"
+  },
+  "out": {
+   "levels": "5444444443333333333333332222222222222222222222222111111111111111111111111111111111111111111111100000",
+   "success": "1111111110000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+  }
+ },
+ {
+  "fn": "judge",
+  "in": {
+   "skill": 50,
+   "difficulty": "regular"
+  },
+  "out": {
+   "levels": "5444444444333333333333333222222222222222222222222211111111111111111111111111111111111111111111111110",
+   "success": "1111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000"
+  }
+ },
+ {
+  "fn": "judge",
+  "in": {
+   "skill": 50,
+   "difficulty": "hard"
+  },
+  "out": {
+   "levels": "5444444444333333333333333222222222222222222222222211111111111111111111111111111111111111111111100000",
+   "success": "1111111111111111111111111000000000000000000000000000000000000000000000000000000000000000000000000000"
+  }
+ },
+ {
+  "fn": "judge",
+  "in": {
+   "skill": 50,
+   "difficulty": "extreme"
+  },
+  "out": {
+   "levels": "5444444444333333333333333222222222222222222222222211111111111111111111111111111111111111111111100000",
+   "success": "1111111111000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+  }
+ },
+ {
+  "fn": "judge",
+  "in": {
+   "skill": 60,
+   "difficulty": "regular"
+  },
+  "out": {
+   "levels": "5444444444443333333333333333332222222222222222222222222222221111111111111111111111111111111111111110",
+   "success": "1111111111111111111111111111111111111111111111111111111111110000000000000000000000000000000000000000"
+  }
+ },
+ {
+  "fn": "judge",
+  "in": {
+   "skill": 60,
+   "difficulty": "hard"
+  },
+  "out": {
+   "levels": "5444444444443333333333333333332222222222222222222222222222221111111111111111111111111111111111100000",
+   "success": "1111111111111111111111111111110000000000000000000000000000000000000000000000000000000000000000000000"
+  }
+ },
+ {
+  "fn": "judge",
+  "in": {
+   "skill": 60,
+   "difficulty": "extreme"
+  },
+  "out": {
+   "levels": "5444444444443333333333333333332222222222222222222222222222221111111111111111111111111111111111100000",
+   "success": "1111111111110000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+  }
+ },
+ {
+  "fn": "judge",
+  "in": {
+   "skill": 98,
+   "difficulty": "regular"
+  },
+  "out": {
+   "levels": "5444444444444444444333333333333333333333333333333222222222222222222222222222222222222222222222222210",
+   "success": "1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111100"
+  }
+ },
+ {
+  "fn": "judge",
+  "in": {
+   "skill": 98,
+   "difficulty": "hard"
+  },
+  "out": {
+   "levels": "5444444444444444444333333333333333333333333333333222222222222222222222222222222222222222222222200000",
+   "success": "1111111111111111111111111111111111111111111111111000000000000000000000000000000000000000000000000000"
+  }
+ },
+ {
+  "fn": "judge",
+  "in": {
+   "skill": 98,
+   "difficulty": "extreme"
+  },
+  "out": {
+   "levels": "5444444444444444444333333333333333333333333333333222222222222222222222222222222222222222222222200000",
+   "success": "1111111111111111111000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+  }
+ },
+ {
+  "fn": "judge",
+  "in": {
+   "skill": 99,
+   "difficulty": "regular"
+  },
+  "out": {
+   "levels": "5444444444444444444333333333333333333333333333333222222222222222222222222222222222222222222222222220",
+   "success": "1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111110"
+  }
+ },
+ {
+  "fn": "judge",
+  "in": {
+   "skill": 99,
+   "difficulty": "hard"
+  },
+  "out": {
+   "levels": "5444444444444444444333333333333333333333333333333222222222222222222222222222222222222222222222200000",
+   "success": "1111111111111111111111111111111111111111111111111000000000000000000000000000000000000000000000000000"
+  }
+ },
+ {
+  "fn": "judge",
+  "in": {
+   "skill": 99,
+   "difficulty": "extreme"
+  },
+  "out": {
+   "levels": "5444444444444444444333333333333333333333333333333222222222222222222222222222222222222222222222200000",
+   "success": "1111111111111111111000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+  }
+ },
+ {
+  "fn": "judge",
+  "in": {
+   "skill": 100,
+   "difficulty": "regular"
+  },
+  "out": {
+   "levels": "5444444444444444444433333333333333333333333333333322222222222222222222222222222222222222222222222220",
+   "success": "1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111110"
+  }
+ },
+ {
+  "fn": "judge",
+  "in": {
+   "skill": 100,
+   "difficulty": "hard"
+  },
+  "out": {
+   "levels": "5444444444444444444433333333333333333333333333333322222222222222222222222222222222222222222222222220",
+   "success": "1111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000"
+  }
+ },
+ {
+  "fn": "judge",
+  "in": {
+   "skill": 100,
+   "difficulty": "extreme"
+  },
+  "out": {
+   "levels": "5444444444444444444433333333333333333333333333333322222222222222222222222222222222222222222222200000",
+   "success": "1111111111111111111100000000000000000000000000000000000000000000000000000000000000000000000000000000"
+  }
+ },
+ {
+  "fn": "judge",
+  "in": {
+   "skill": 120,
+   "difficulty": "regular"
+  },
+  "out": {
+   "levels": "5444444444444444444444443333333333333333333333333333333333332222222222222222222222222222222222222220",
+   "success": "1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111110"
+  }
+ },
+ {
+  "fn": "judge",
+  "in": {
+   "skill": 120,
+   "difficulty": "hard"
+  },
+  "out": {
+   "levels": "5444444444444444444444443333333333333333333333333333333333332222222222222222222222222222222222222220",
+   "success": "1111111111111111111111111111111111111111111111111111111111110000000000000000000000000000000000000000"
+  }
+ },
+ {
+  "fn": "judge",
+  "in": {
+   "skill": 120,
+   "difficulty": "extreme"
+  },
+  "out": {
+   "levels": "5444444444444444444444443333333333333333333333333333333333332222222222222222222222222222222222200000",
+   "success": "1111111111111111111111110000000000000000000000000000000000000000000000000000000000000000000000000000"
+  }
+ },
+ {
+  "fn": "judge",
+  "in": {
+   "skill": 250,
+   "difficulty": "regular"
+  },
+  "out": {
+   "levels": "5444444444444444444444444444444444444444444444444433333333333333333333333333333333333333333333333330",
+   "success": "1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111110"
+  }
+ },
+ {
+  "fn": "judge",
+  "in": {
+   "skill": 250,
+   "difficulty": "hard"
+  },
+  "out": {
+   "levels": "5444444444444444444444444444444444444444444444444433333333333333333333333333333333333333333333333330",
+   "success": "1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111110"
+  }
+ },
+ {
+  "fn": "judge",
+  "in": {
+   "skill": 250,
+   "difficulty": "extreme"
+  },
+  "out": {
+   "levels": "5444444444444444444444444444444444444444444444444433333333333333333333333333333333333333333333333330",
+   "success": "1111111111111111111111111111111111111111111111111100000000000000000000000000000000000000000000000000"
+  }
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 15,
+   "difficulty": "regular",
+   "bonus": -2
+  },
+  "out": {
+   "roll": {
+    "value": 56,
+    "units": 6,
+    "tens": [
+     5,
+     2,
+     4
+    ],
+    "bonus": -2
+   },
+   "skill": 15,
+   "difficulty": "regular",
+   "target": 15,
+   "level": "fail",
+   "success": false,
+   "luckCost": 41
+  },
+  "rolls": [
+   [
+    10,
+    6
+   ],
+   [
+    10,
+    5
+   ],
+   [
+    10,
+    2
+   ],
+   [
+    10,
+    4
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 17,
+   "difficulty": "hard",
+   "bonus": -1
+  },
+  "out": {
+   "roll": {
+    "value": 91,
+    "units": 1,
+    "tens": [
+     9,
+     0
+    ],
+    "bonus": -1
+   },
+   "skill": 17,
+   "difficulty": "hard",
+   "target": 8,
+   "level": "fail",
+   "success": false,
+   "luckCost": 83
+  },
+  "rolls": [
+   [
+    10,
+    1
+   ],
+   [
+    10,
+    9
+   ],
+   [
+    10,
+    10
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 19,
+   "difficulty": "extreme",
+   "bonus": 0
+  },
+  "out": {
+   "roll": {
+    "value": 49,
+    "units": 9,
+    "tens": [
+     4
+    ],
+    "bonus": 0
+   },
+   "skill": 19,
+   "difficulty": "extreme",
+   "target": 3,
+   "level": "fail",
+   "success": false,
+   "luckCost": 46
+  },
+  "rolls": [
+   [
+    10,
+    9
+   ],
+   [
+    10,
+    4
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 21,
+   "difficulty": "regular",
+   "bonus": 1
+  },
+  "out": {
+   "roll": {
+    "value": 14,
+    "units": 4,
+    "tens": [
+     9,
+     1
+    ],
+    "bonus": 1
+   },
+   "skill": 21,
+   "difficulty": "regular",
+   "target": 21,
+   "level": "regular",
+   "success": true,
+   "luckCost": null
+  },
+  "rolls": [
+   [
+    10,
+    4
+   ],
+   [
+    10,
+    9
+   ],
+   [
+    10,
+    1
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 23,
+   "difficulty": "hard",
+   "bonus": 2
+  },
+  "out": {
+   "roll": {
+    "value": 48,
+    "units": 8,
+    "tens": [
+     4,
+     9,
+     8
+    ],
+    "bonus": 2
+   },
+   "skill": 23,
+   "difficulty": "hard",
+   "target": 11,
+   "level": "fail",
+   "success": false,
+   "luckCost": 37
+  },
+  "rolls": [
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    4
+   ],
+   [
+    10,
+    9
+   ],
+   [
+    10,
+    8
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 25,
+   "difficulty": "extreme",
+   "bonus": -2
+  },
+  "out": {
+   "roll": {
+    "value": 98,
+    "units": 8,
+    "tens": [
+     9,
+     4,
+     0
+    ],
+    "bonus": -2
+   },
+   "skill": 25,
+   "difficulty": "extreme",
+   "target": 5,
+   "level": "fumble",
+   "success": false,
+   "luckCost": null
+  },
+  "rolls": [
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    9
+   ],
+   [
+    10,
+    4
+   ],
+   [
+    10,
+    10
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 27,
+   "difficulty": "regular",
+   "bonus": -1
+  },
+  "out": {
+   "roll": {
+    "value": 93,
+    "units": 3,
+    "tens": [
+     9,
+     9
+    ],
+    "bonus": -1
+   },
+   "skill": 27,
+   "difficulty": "regular",
+   "target": 27,
+   "level": "fail",
+   "success": false,
+   "luckCost": 66
+  },
+  "rolls": [
+   [
+    10,
+    3
+   ],
+   [
+    10,
+    9
+   ],
+   [
+    10,
+    9
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 29,
+   "difficulty": "hard",
+   "bonus": 0
+  },
+  "out": {
+   "roll": {
+    "value": 21,
+    "units": 1,
+    "tens": [
+     2
+    ],
+    "bonus": 0
+   },
+   "skill": 29,
+   "difficulty": "hard",
+   "target": 14,
+   "level": "regular",
+   "success": false,
+   "luckCost": 7
+  },
+  "rolls": [
+   [
+    10,
+    1
+   ],
+   [
+    10,
+    2
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 31,
+   "difficulty": "extreme",
+   "bonus": 1
+  },
+  "out": {
+   "roll": {
+    "value": 19,
+    "units": 9,
+    "tens": [
+     1,
+     3
+    ],
+    "bonus": 1
+   },
+   "skill": 31,
+   "difficulty": "extreme",
+   "target": 6,
+   "level": "regular",
+   "success": false,
+   "luckCost": 13
+  },
+  "rolls": [
+   [
+    10,
+    9
+   ],
+   [
+    10,
+    1
+   ],
+   [
+    10,
+    3
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 33,
+   "difficulty": "regular",
+   "bonus": 2
+  },
+  "out": {
+   "roll": {
+    "value": 39,
+    "units": 9,
+    "tens": [
+     8,
+     3,
+     3
+    ],
+    "bonus": 2
+   },
+   "skill": 33,
+   "difficulty": "regular",
+   "target": 33,
+   "level": "fail",
+   "success": false,
+   "luckCost": 6
+  },
+  "rolls": [
+   [
+    10,
+    9
+   ],
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    3
+   ],
+   [
+    10,
+    3
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 35,
+   "difficulty": "hard",
+   "bonus": -2
+  },
+  "out": {
+   "roll": {
+    "value": 76,
+    "units": 6,
+    "tens": [
+     6,
+     4,
+     7
+    ],
+    "bonus": -2
+   },
+   "skill": 35,
+   "difficulty": "hard",
+   "target": 17,
+   "level": "fail",
+   "success": false,
+   "luckCost": 59
+  },
+  "rolls": [
+   [
+    10,
+    6
+   ],
+   [
+    10,
+    6
+   ],
+   [
+    10,
+    4
+   ],
+   [
+    10,
+    7
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 37,
+   "difficulty": "extreme",
+   "bonus": -1
+  },
+  "out": {
+   "roll": {
+    "value": 59,
+    "units": 9,
+    "tens": [
+     5,
+     1
+    ],
+    "bonus": -1
+   },
+   "skill": 37,
+   "difficulty": "extreme",
+   "target": 7,
+   "level": "fail",
+   "success": false,
+   "luckCost": 52
+  },
+  "rolls": [
+   [
+    10,
+    9
+   ],
+   [
+    10,
+    5
+   ],
+   [
+    10,
+    1
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 39,
+   "difficulty": "regular",
+   "bonus": 0
+  },
+  "out": {
+   "roll": {
+    "value": 58,
+    "units": 8,
+    "tens": [
+     5
+    ],
+    "bonus": 0
+   },
+   "skill": 39,
+   "difficulty": "regular",
+   "target": 39,
+   "level": "fail",
+   "success": false,
+   "luckCost": 19
+  },
+  "rolls": [
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    5
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 41,
+   "difficulty": "hard",
+   "bonus": 1
+  },
+  "out": {
+   "roll": {
+    "value": 30,
+    "units": 0,
+    "tens": [
+     3,
+     0
+    ],
+    "bonus": 1
+   },
+   "skill": 41,
+   "difficulty": "hard",
+   "target": 20,
+   "level": "regular",
+   "success": false,
+   "luckCost": 10
+  },
+  "rolls": [
+   [
+    10,
+    10
+   ],
+   [
+    10,
+    3
+   ],
+   [
+    10,
+    10
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 43,
+   "difficulty": "extreme",
+   "bonus": 2
+  },
+  "out": {
+   "roll": {
+    "value": 34,
+    "units": 4,
+    "tens": [
+     8,
+     3,
+     7
+    ],
+    "bonus": 2
+   },
+   "skill": 43,
+   "difficulty": "extreme",
+   "target": 8,
+   "level": "regular",
+   "success": false,
+   "luckCost": 26
+  },
+  "rolls": [
+   [
+    10,
+    4
+   ],
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    3
+   ],
+   [
+    10,
+    7
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 45,
+   "difficulty": "regular",
+   "bonus": -2
+  },
+  "out": {
+   "roll": {
+    "value": 96,
+    "units": 6,
+    "tens": [
+     2,
+     9,
+     8
+    ],
+    "bonus": -2
+   },
+   "skill": 45,
+   "difficulty": "regular",
+   "target": 45,
+   "level": "fumble",
+   "success": false,
+   "luckCost": null
+  },
+  "rolls": [
+   [
+    10,
+    6
+   ],
+   [
+    10,
+    2
+   ],
+   [
+    10,
+    9
+   ],
+   [
+    10,
+    8
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 47,
+   "difficulty": "hard",
+   "bonus": -1
+  },
+  "out": {
+   "roll": {
+    "value": 95,
+    "units": 5,
+    "tens": [
+     8,
+     9
+    ],
+    "bonus": -1
+   },
+   "skill": 47,
+   "difficulty": "hard",
+   "target": 23,
+   "level": "fail",
+   "success": false,
+   "luckCost": 72
+  },
+  "rolls": [
+   [
+    10,
+    5
+   ],
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    9
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 49,
+   "difficulty": "extreme",
+   "bonus": 0
+  },
+  "out": {
+   "roll": {
+    "value": 2,
+    "units": 2,
+    "tens": [
+     0
+    ],
+    "bonus": 0
+   },
+   "skill": 49,
+   "difficulty": "extreme",
+   "target": 9,
+   "level": "extreme",
+   "success": true,
+   "luckCost": null
+  },
+  "rolls": [
+   [
+    10,
+    2
+   ],
+   [
+    10,
+    10
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 51,
+   "difficulty": "regular",
+   "bonus": 1
+  },
+  "out": {
+   "roll": {
+    "value": 43,
+    "units": 3,
+    "tens": [
+     5,
+     4
+    ],
+    "bonus": 1
+   },
+   "skill": 51,
+   "difficulty": "regular",
+   "target": 51,
+   "level": "regular",
+   "success": true,
+   "luckCost": null
+  },
+  "rolls": [
+   [
+    10,
+    3
+   ],
+   [
+    10,
+    5
+   ],
+   [
+    10,
+    4
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 53,
+   "difficulty": "hard",
+   "bonus": 2
+  },
+  "out": {
+   "roll": {
+    "value": 48,
+    "units": 8,
+    "tens": [
+     5,
+     4,
+     6
+    ],
+    "bonus": 2
+   },
+   "skill": 53,
+   "difficulty": "hard",
+   "target": 26,
+   "level": "regular",
+   "success": false,
+   "luckCost": 22
+  },
+  "rolls": [
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    5
+   ],
+   [
+    10,
+    4
+   ],
+   [
+    10,
+    6
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 55,
+   "difficulty": "extreme",
+   "bonus": -2
+  },
+  "out": {
+   "roll": {
+    "value": 99,
+    "units": 9,
+    "tens": [
+     7,
+     1,
+     9
+    ],
+    "bonus": -2
+   },
+   "skill": 55,
+   "difficulty": "extreme",
+   "target": 11,
+   "level": "fumble",
+   "success": false,
+   "luckCost": null
+  },
+  "rolls": [
+   [
+    10,
+    9
+   ],
+   [
+    10,
+    7
+   ],
+   [
+    10,
+    1
+   ],
+   [
+    10,
+    9
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 57,
+   "difficulty": "regular",
+   "bonus": -1
+  },
+  "out": {
+   "roll": {
+    "value": 77,
+    "units": 7,
+    "tens": [
+     7,
+     3
+    ],
+    "bonus": -1
+   },
+   "skill": 57,
+   "difficulty": "regular",
+   "target": 57,
+   "level": "fail",
+   "success": false,
+   "luckCost": 20
+  },
+  "rolls": [
+   [
+    10,
+    7
+   ],
+   [
+    10,
+    7
+   ],
+   [
+    10,
+    3
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 59,
+   "difficulty": "hard",
+   "bonus": 0
+  },
+  "out": {
+   "roll": {
+    "value": 15,
+    "units": 5,
+    "tens": [
+     1
+    ],
+    "bonus": 0
+   },
+   "skill": 59,
+   "difficulty": "hard",
+   "target": 29,
+   "level": "hard",
+   "success": true,
+   "luckCost": null
+  },
+  "rolls": [
+   [
+    10,
+    5
+   ],
+   [
+    10,
+    1
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 61,
+   "difficulty": "extreme",
+   "bonus": 1
+  },
+  "out": {
+   "roll": {
+    "value": 65,
+    "units": 5,
+    "tens": [
+     8,
+     6
+    ],
+    "bonus": 1
+   },
+   "skill": 61,
+   "difficulty": "extreme",
+   "target": 12,
+   "level": "fail",
+   "success": false,
+   "luckCost": 53
+  },
+  "rolls": [
+   [
+    10,
+    5
+   ],
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    6
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 63,
+   "difficulty": "regular",
+   "bonus": 2
+  },
+  "out": {
+   "roll": {
+    "value": 70,
+    "units": 0,
+    "tens": [
+     8,
+     0,
+     7
+    ],
+    "bonus": 2
+   },
+   "skill": 63,
+   "difficulty": "regular",
+   "target": 63,
+   "level": "fail",
+   "success": false,
+   "luckCost": 7
+  },
+  "rolls": [
+   [
+    10,
+    10
+   ],
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    10
+   ],
+   [
+    10,
+    7
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 65,
+   "difficulty": "hard",
+   "bonus": -2
+  },
+  "out": {
+   "roll": {
+    "value": 57,
+    "units": 7,
+    "tens": [
+     5,
+     1,
+     3
+    ],
+    "bonus": -2
+   },
+   "skill": 65,
+   "difficulty": "hard",
+   "target": 32,
+   "level": "regular",
+   "success": false,
+   "luckCost": 25
+  },
+  "rolls": [
+   [
+    10,
+    7
+   ],
+   [
+    10,
+    5
+   ],
+   [
+    10,
+    1
+   ],
+   [
+    10,
+    3
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 67,
+   "difficulty": "extreme",
+   "bonus": -1
+  },
+  "out": {
+   "roll": {
+    "value": 85,
+    "units": 5,
+    "tens": [
+     6,
+     8
+    ],
+    "bonus": -1
+   },
+   "skill": 67,
+   "difficulty": "extreme",
+   "target": 13,
+   "level": "fail",
+   "success": false,
+   "luckCost": 72
+  },
+  "rolls": [
+   [
+    10,
+    5
+   ],
+   [
+    10,
+    6
+   ],
+   [
+    10,
+    8
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 69,
+   "difficulty": "regular",
+   "bonus": 0
+  },
+  "out": {
+   "roll": {
+    "value": 7,
+    "units": 7,
+    "tens": [
+     0
+    ],
+    "bonus": 0
+   },
+   "skill": 69,
+   "difficulty": "regular",
+   "target": 69,
+   "level": "extreme",
+   "success": true,
+   "luckCost": null
+  },
+  "rolls": [
+   [
+    10,
+    7
+   ],
+   [
+    10,
+    10
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 71,
+   "difficulty": "hard",
+   "bonus": 1
+  },
+  "out": {
+   "roll": {
+    "value": 3,
+    "units": 3,
+    "tens": [
+     2,
+     0
+    ],
+    "bonus": 1
+   },
+   "skill": 71,
+   "difficulty": "hard",
+   "target": 35,
+   "level": "extreme",
+   "success": true,
+   "luckCost": null
+  },
+  "rolls": [
+   [
+    10,
+    3
+   ],
+   [
+    10,
+    2
+   ],
+   [
+    10,
+    10
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 73,
+   "difficulty": "extreme",
+   "bonus": 2
+  },
+  "out": {
+   "roll": {
+    "value": 10,
+    "units": 0,
+    "tens": [
+     1,
+     9,
+     6
+    ],
+    "bonus": 2
+   },
+   "skill": 73,
+   "difficulty": "extreme",
+   "target": 14,
+   "level": "extreme",
+   "success": true,
+   "luckCost": null
+  },
+  "rolls": [
+   [
+    10,
+    10
+   ],
+   [
+    10,
+    1
+   ],
+   [
+    10,
+    9
+   ],
+   [
+    10,
+    6
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 75,
+   "difficulty": "regular",
+   "bonus": -2
+  },
+  "out": {
+   "roll": {
+    "value": 86,
+    "units": 6,
+    "tens": [
+     5,
+     5,
+     8
+    ],
+    "bonus": -2
+   },
+   "skill": 75,
+   "difficulty": "regular",
+   "target": 75,
+   "level": "fail",
+   "success": false,
+   "luckCost": 11
+  },
+  "rolls": [
+   [
+    10,
+    6
+   ],
+   [
+    10,
+    5
+   ],
+   [
+    10,
+    5
+   ],
+   [
+    10,
+    8
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 77,
+   "difficulty": "hard",
+   "bonus": -1
+  },
+  "out": {
+   "roll": {
+    "value": 28,
+    "units": 8,
+    "tens": [
+     2,
+     0
+    ],
+    "bonus": -1
+   },
+   "skill": 77,
+   "difficulty": "hard",
+   "target": 38,
+   "level": "hard",
+   "success": true,
+   "luckCost": null
+  },
+  "rolls": [
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    2
+   ],
+   [
+    10,
+    10
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 79,
+   "difficulty": "extreme",
+   "bonus": 0
+  },
+  "out": {
+   "roll": {
+    "value": 95,
+    "units": 5,
+    "tens": [
+     9
+    ],
+    "bonus": 0
+   },
+   "skill": 79,
+   "difficulty": "extreme",
+   "target": 15,
+   "level": "fail",
+   "success": false,
+   "luckCost": 80
+  },
+  "rolls": [
+   [
+    10,
+    5
+   ],
+   [
+    10,
+    9
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 81,
+   "difficulty": "regular",
+   "bonus": 1
+  },
+  "out": {
+   "roll": {
+    "value": 13,
+    "units": 3,
+    "tens": [
+     1,
+     1
+    ],
+    "bonus": 1
+   },
+   "skill": 81,
+   "difficulty": "regular",
+   "target": 81,
+   "level": "extreme",
+   "success": true,
+   "luckCost": null
+  },
+  "rolls": [
+   [
+    10,
+    3
+   ],
+   [
+    10,
+    1
+   ],
+   [
+    10,
+    1
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 83,
+   "difficulty": "hard",
+   "bonus": 2
+  },
+  "out": {
+   "roll": {
+    "value": 20,
+    "units": 0,
+    "tens": [
+     3,
+     7,
+     2
+    ],
+    "bonus": 2
+   },
+   "skill": 83,
+   "difficulty": "hard",
+   "target": 41,
+   "level": "hard",
+   "success": true,
+   "luckCost": null
+  },
+  "rolls": [
+   [
+    10,
+    10
+   ],
+   [
+    10,
+    3
+   ],
+   [
+    10,
+    7
+   ],
+   [
+    10,
+    2
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 85,
+   "difficulty": "extreme",
+   "bonus": -2
+  },
+  "out": {
+   "roll": {
+    "value": 91,
+    "units": 1,
+    "tens": [
+     4,
+     6,
+     9
+    ],
+    "bonus": -2
+   },
+   "skill": 85,
+   "difficulty": "extreme",
+   "target": 17,
+   "level": "fail",
+   "success": false,
+   "luckCost": 74
+  },
+  "rolls": [
+   [
+    10,
+    1
+   ],
+   [
+    10,
+    4
+   ],
+   [
+    10,
+    6
+   ],
+   [
+    10,
+    9
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 87,
+   "difficulty": "regular",
+   "bonus": -1
+  },
+  "out": {
+   "roll": {
+    "value": 86,
+    "units": 6,
+    "tens": [
+     8,
+     5
+    ],
+    "bonus": -1
+   },
+   "skill": 87,
+   "difficulty": "regular",
+   "target": 87,
+   "level": "regular",
+   "success": true,
+   "luckCost": null
+  },
+  "rolls": [
+   [
+    10,
+    6
+   ],
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    5
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 89,
+   "difficulty": "hard",
+   "bonus": 0
+  },
+  "out": {
+   "roll": {
+    "value": 23,
+    "units": 3,
+    "tens": [
+     2
+    ],
+    "bonus": 0
+   },
+   "skill": 89,
+   "difficulty": "hard",
+   "target": 44,
+   "level": "hard",
+   "success": true,
+   "luckCost": null
+  },
+  "rolls": [
+   [
+    10,
+    3
+   ],
+   [
+    10,
+    2
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 91,
+   "difficulty": "extreme",
+   "bonus": 1
+  },
+  "out": {
+   "roll": {
+    "value": 28,
+    "units": 8,
+    "tens": [
+     8,
+     2
+    ],
+    "bonus": 1
+   },
+   "skill": 91,
+   "difficulty": "extreme",
+   "target": 18,
+   "level": "hard",
+   "success": false,
+   "luckCost": 10
+  },
+  "rolls": [
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    2
+   ]
+  ]
+ },
+ {
+  "fn": "check",
+  "in": {
+   "skill": 93,
+   "difficulty": "regular",
+   "bonus": 2
+  },
+  "out": {
+   "roll": {
+    "value": 17,
+    "units": 7,
+    "tens": [
+     5,
+     8,
+     1
+    ],
+    "bonus": 2
+   },
+   "skill": 93,
+   "difficulty": "regular",
+   "target": 93,
+   "level": "extreme",
+   "success": true,
+   "luckCost": null
+  },
+  "rolls": [
+   [
+    10,
+    7
+   ],
+   [
+    10,
+    5
+   ],
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    1
+   ]
+  ]
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 30,
+    "level": "fumble"
+   },
+   "b": {
+    "skill": 80,
+    "level": "fumble"
+   }
+  },
+  "out": "tie"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 80,
+    "level": "fumble"
+   },
+   "b": {
+    "skill": 30,
+    "level": "fumble"
+   }
+  },
+  "out": "tie"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 50,
+    "level": "fumble"
+   },
+   "b": {
+    "skill": 50,
+    "level": "fumble"
+   }
+  },
+  "out": "tie"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "fumble",
+   "defend": "fumble",
+   "mode": "dodge"
+  },
+  "out": "none"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "fumble",
+   "defend": "fumble",
+   "mode": "fightback"
+  },
+  "out": "none"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 30,
+    "level": "fumble"
+   },
+   "b": {
+    "skill": 80,
+    "level": "fail"
+   }
+  },
+  "out": "tie"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 80,
+    "level": "fumble"
+   },
+   "b": {
+    "skill": 30,
+    "level": "fail"
+   }
+  },
+  "out": "tie"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 50,
+    "level": "fumble"
+   },
+   "b": {
+    "skill": 50,
+    "level": "fail"
+   }
+  },
+  "out": "tie"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "fumble",
+   "defend": "fail",
+   "mode": "dodge"
+  },
+  "out": "none"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "fumble",
+   "defend": "fail",
+   "mode": "fightback"
+  },
+  "out": "none"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 30,
+    "level": "fumble"
+   },
+   "b": {
+    "skill": 80,
+    "level": "regular"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 80,
+    "level": "fumble"
+   },
+   "b": {
+    "skill": 30,
+    "level": "regular"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 50,
+    "level": "fumble"
+   },
+   "b": {
+    "skill": 50,
+    "level": "regular"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "fumble",
+   "defend": "regular",
+   "mode": "dodge"
+  },
+  "out": "defender"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "fumble",
+   "defend": "regular",
+   "mode": "fightback"
+  },
+  "out": "defender"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 30,
+    "level": "fumble"
+   },
+   "b": {
+    "skill": 80,
+    "level": "hard"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 80,
+    "level": "fumble"
+   },
+   "b": {
+    "skill": 30,
+    "level": "hard"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 50,
+    "level": "fumble"
+   },
+   "b": {
+    "skill": 50,
+    "level": "hard"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "fumble",
+   "defend": "hard",
+   "mode": "dodge"
+  },
+  "out": "defender"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "fumble",
+   "defend": "hard",
+   "mode": "fightback"
+  },
+  "out": "defender"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 30,
+    "level": "fumble"
+   },
+   "b": {
+    "skill": 80,
+    "level": "extreme"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 80,
+    "level": "fumble"
+   },
+   "b": {
+    "skill": 30,
+    "level": "extreme"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 50,
+    "level": "fumble"
+   },
+   "b": {
+    "skill": 50,
+    "level": "extreme"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "fumble",
+   "defend": "extreme",
+   "mode": "dodge"
+  },
+  "out": "defender"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "fumble",
+   "defend": "extreme",
+   "mode": "fightback"
+  },
+  "out": "defender"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 30,
+    "level": "fumble"
+   },
+   "b": {
+    "skill": 80,
+    "level": "critical"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 80,
+    "level": "fumble"
+   },
+   "b": {
+    "skill": 30,
+    "level": "critical"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 50,
+    "level": "fumble"
+   },
+   "b": {
+    "skill": 50,
+    "level": "critical"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "fumble",
+   "defend": "critical",
+   "mode": "dodge"
+  },
+  "out": "defender"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "fumble",
+   "defend": "critical",
+   "mode": "fightback"
+  },
+  "out": "defender"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 30,
+    "level": "fail"
+   },
+   "b": {
+    "skill": 80,
+    "level": "fumble"
+   }
+  },
+  "out": "tie"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 80,
+    "level": "fail"
+   },
+   "b": {
+    "skill": 30,
+    "level": "fumble"
+   }
+  },
+  "out": "tie"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 50,
+    "level": "fail"
+   },
+   "b": {
+    "skill": 50,
+    "level": "fumble"
+   }
+  },
+  "out": "tie"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "fail",
+   "defend": "fumble",
+   "mode": "dodge"
+  },
+  "out": "none"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "fail",
+   "defend": "fumble",
+   "mode": "fightback"
+  },
+  "out": "none"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 30,
+    "level": "fail"
+   },
+   "b": {
+    "skill": 80,
+    "level": "fail"
+   }
+  },
+  "out": "tie"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 80,
+    "level": "fail"
+   },
+   "b": {
+    "skill": 30,
+    "level": "fail"
+   }
+  },
+  "out": "tie"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 50,
+    "level": "fail"
+   },
+   "b": {
+    "skill": 50,
+    "level": "fail"
+   }
+  },
+  "out": "tie"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "fail",
+   "defend": "fail",
+   "mode": "dodge"
+  },
+  "out": "none"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "fail",
+   "defend": "fail",
+   "mode": "fightback"
+  },
+  "out": "none"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 30,
+    "level": "fail"
+   },
+   "b": {
+    "skill": 80,
+    "level": "regular"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 80,
+    "level": "fail"
+   },
+   "b": {
+    "skill": 30,
+    "level": "regular"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 50,
+    "level": "fail"
+   },
+   "b": {
+    "skill": 50,
+    "level": "regular"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "fail",
+   "defend": "regular",
+   "mode": "dodge"
+  },
+  "out": "defender"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "fail",
+   "defend": "regular",
+   "mode": "fightback"
+  },
+  "out": "defender"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 30,
+    "level": "fail"
+   },
+   "b": {
+    "skill": 80,
+    "level": "hard"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 80,
+    "level": "fail"
+   },
+   "b": {
+    "skill": 30,
+    "level": "hard"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 50,
+    "level": "fail"
+   },
+   "b": {
+    "skill": 50,
+    "level": "hard"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "fail",
+   "defend": "hard",
+   "mode": "dodge"
+  },
+  "out": "defender"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "fail",
+   "defend": "hard",
+   "mode": "fightback"
+  },
+  "out": "defender"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 30,
+    "level": "fail"
+   },
+   "b": {
+    "skill": 80,
+    "level": "extreme"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 80,
+    "level": "fail"
+   },
+   "b": {
+    "skill": 30,
+    "level": "extreme"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 50,
+    "level": "fail"
+   },
+   "b": {
+    "skill": 50,
+    "level": "extreme"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "fail",
+   "defend": "extreme",
+   "mode": "dodge"
+  },
+  "out": "defender"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "fail",
+   "defend": "extreme",
+   "mode": "fightback"
+  },
+  "out": "defender"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 30,
+    "level": "fail"
+   },
+   "b": {
+    "skill": 80,
+    "level": "critical"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 80,
+    "level": "fail"
+   },
+   "b": {
+    "skill": 30,
+    "level": "critical"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 50,
+    "level": "fail"
+   },
+   "b": {
+    "skill": 50,
+    "level": "critical"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "fail",
+   "defend": "critical",
+   "mode": "dodge"
+  },
+  "out": "defender"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "fail",
+   "defend": "critical",
+   "mode": "fightback"
+  },
+  "out": "defender"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 30,
+    "level": "regular"
+   },
+   "b": {
+    "skill": 80,
+    "level": "fumble"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 80,
+    "level": "regular"
+   },
+   "b": {
+    "skill": 30,
+    "level": "fumble"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 50,
+    "level": "regular"
+   },
+   "b": {
+    "skill": 50,
+    "level": "fumble"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "regular",
+   "defend": "fumble",
+   "mode": "dodge"
+  },
+  "out": "attacker"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "regular",
+   "defend": "fumble",
+   "mode": "fightback"
+  },
+  "out": "attacker"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 30,
+    "level": "regular"
+   },
+   "b": {
+    "skill": 80,
+    "level": "fail"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 80,
+    "level": "regular"
+   },
+   "b": {
+    "skill": 30,
+    "level": "fail"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 50,
+    "level": "regular"
+   },
+   "b": {
+    "skill": 50,
+    "level": "fail"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "regular",
+   "defend": "fail",
+   "mode": "dodge"
+  },
+  "out": "attacker"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "regular",
+   "defend": "fail",
+   "mode": "fightback"
+  },
+  "out": "attacker"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 30,
+    "level": "regular"
+   },
+   "b": {
+    "skill": 80,
+    "level": "regular"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 80,
+    "level": "regular"
+   },
+   "b": {
+    "skill": 30,
+    "level": "regular"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 50,
+    "level": "regular"
+   },
+   "b": {
+    "skill": 50,
+    "level": "regular"
+   }
+  },
+  "out": "tie"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "regular",
+   "defend": "regular",
+   "mode": "dodge"
+  },
+  "out": "defender"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "regular",
+   "defend": "regular",
+   "mode": "fightback"
+  },
+  "out": "attacker"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 30,
+    "level": "regular"
+   },
+   "b": {
+    "skill": 80,
+    "level": "hard"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 80,
+    "level": "regular"
+   },
+   "b": {
+    "skill": 30,
+    "level": "hard"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 50,
+    "level": "regular"
+   },
+   "b": {
+    "skill": 50,
+    "level": "hard"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "regular",
+   "defend": "hard",
+   "mode": "dodge"
+  },
+  "out": "defender"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "regular",
+   "defend": "hard",
+   "mode": "fightback"
+  },
+  "out": "defender"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 30,
+    "level": "regular"
+   },
+   "b": {
+    "skill": 80,
+    "level": "extreme"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 80,
+    "level": "regular"
+   },
+   "b": {
+    "skill": 30,
+    "level": "extreme"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 50,
+    "level": "regular"
+   },
+   "b": {
+    "skill": 50,
+    "level": "extreme"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "regular",
+   "defend": "extreme",
+   "mode": "dodge"
+  },
+  "out": "defender"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "regular",
+   "defend": "extreme",
+   "mode": "fightback"
+  },
+  "out": "defender"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 30,
+    "level": "regular"
+   },
+   "b": {
+    "skill": 80,
+    "level": "critical"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 80,
+    "level": "regular"
+   },
+   "b": {
+    "skill": 30,
+    "level": "critical"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 50,
+    "level": "regular"
+   },
+   "b": {
+    "skill": 50,
+    "level": "critical"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "regular",
+   "defend": "critical",
+   "mode": "dodge"
+  },
+  "out": "defender"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "regular",
+   "defend": "critical",
+   "mode": "fightback"
+  },
+  "out": "defender"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 30,
+    "level": "hard"
+   },
+   "b": {
+    "skill": 80,
+    "level": "fumble"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 80,
+    "level": "hard"
+   },
+   "b": {
+    "skill": 30,
+    "level": "fumble"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 50,
+    "level": "hard"
+   },
+   "b": {
+    "skill": 50,
+    "level": "fumble"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "hard",
+   "defend": "fumble",
+   "mode": "dodge"
+  },
+  "out": "attacker"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "hard",
+   "defend": "fumble",
+   "mode": "fightback"
+  },
+  "out": "attacker"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 30,
+    "level": "hard"
+   },
+   "b": {
+    "skill": 80,
+    "level": "fail"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 80,
+    "level": "hard"
+   },
+   "b": {
+    "skill": 30,
+    "level": "fail"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 50,
+    "level": "hard"
+   },
+   "b": {
+    "skill": 50,
+    "level": "fail"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "hard",
+   "defend": "fail",
+   "mode": "dodge"
+  },
+  "out": "attacker"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "hard",
+   "defend": "fail",
+   "mode": "fightback"
+  },
+  "out": "attacker"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 30,
+    "level": "hard"
+   },
+   "b": {
+    "skill": 80,
+    "level": "regular"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 80,
+    "level": "hard"
+   },
+   "b": {
+    "skill": 30,
+    "level": "regular"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 50,
+    "level": "hard"
+   },
+   "b": {
+    "skill": 50,
+    "level": "regular"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "hard",
+   "defend": "regular",
+   "mode": "dodge"
+  },
+  "out": "attacker"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "hard",
+   "defend": "regular",
+   "mode": "fightback"
+  },
+  "out": "attacker"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 30,
+    "level": "hard"
+   },
+   "b": {
+    "skill": 80,
+    "level": "hard"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 80,
+    "level": "hard"
+   },
+   "b": {
+    "skill": 30,
+    "level": "hard"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 50,
+    "level": "hard"
+   },
+   "b": {
+    "skill": 50,
+    "level": "hard"
+   }
+  },
+  "out": "tie"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "hard",
+   "defend": "hard",
+   "mode": "dodge"
+  },
+  "out": "defender"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "hard",
+   "defend": "hard",
+   "mode": "fightback"
+  },
+  "out": "attacker"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 30,
+    "level": "hard"
+   },
+   "b": {
+    "skill": 80,
+    "level": "extreme"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 80,
+    "level": "hard"
+   },
+   "b": {
+    "skill": 30,
+    "level": "extreme"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 50,
+    "level": "hard"
+   },
+   "b": {
+    "skill": 50,
+    "level": "extreme"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "hard",
+   "defend": "extreme",
+   "mode": "dodge"
+  },
+  "out": "defender"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "hard",
+   "defend": "extreme",
+   "mode": "fightback"
+  },
+  "out": "defender"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 30,
+    "level": "hard"
+   },
+   "b": {
+    "skill": 80,
+    "level": "critical"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 80,
+    "level": "hard"
+   },
+   "b": {
+    "skill": 30,
+    "level": "critical"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 50,
+    "level": "hard"
+   },
+   "b": {
+    "skill": 50,
+    "level": "critical"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "hard",
+   "defend": "critical",
+   "mode": "dodge"
+  },
+  "out": "defender"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "hard",
+   "defend": "critical",
+   "mode": "fightback"
+  },
+  "out": "defender"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 30,
+    "level": "extreme"
+   },
+   "b": {
+    "skill": 80,
+    "level": "fumble"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 80,
+    "level": "extreme"
+   },
+   "b": {
+    "skill": 30,
+    "level": "fumble"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 50,
+    "level": "extreme"
+   },
+   "b": {
+    "skill": 50,
+    "level": "fumble"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "extreme",
+   "defend": "fumble",
+   "mode": "dodge"
+  },
+  "out": "attacker"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "extreme",
+   "defend": "fumble",
+   "mode": "fightback"
+  },
+  "out": "attacker"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 30,
+    "level": "extreme"
+   },
+   "b": {
+    "skill": 80,
+    "level": "fail"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 80,
+    "level": "extreme"
+   },
+   "b": {
+    "skill": 30,
+    "level": "fail"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 50,
+    "level": "extreme"
+   },
+   "b": {
+    "skill": 50,
+    "level": "fail"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "extreme",
+   "defend": "fail",
+   "mode": "dodge"
+  },
+  "out": "attacker"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "extreme",
+   "defend": "fail",
+   "mode": "fightback"
+  },
+  "out": "attacker"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 30,
+    "level": "extreme"
+   },
+   "b": {
+    "skill": 80,
+    "level": "regular"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 80,
+    "level": "extreme"
+   },
+   "b": {
+    "skill": 30,
+    "level": "regular"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 50,
+    "level": "extreme"
+   },
+   "b": {
+    "skill": 50,
+    "level": "regular"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "extreme",
+   "defend": "regular",
+   "mode": "dodge"
+  },
+  "out": "attacker"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "extreme",
+   "defend": "regular",
+   "mode": "fightback"
+  },
+  "out": "attacker"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 30,
+    "level": "extreme"
+   },
+   "b": {
+    "skill": 80,
+    "level": "hard"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 80,
+    "level": "extreme"
+   },
+   "b": {
+    "skill": 30,
+    "level": "hard"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 50,
+    "level": "extreme"
+   },
+   "b": {
+    "skill": 50,
+    "level": "hard"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "extreme",
+   "defend": "hard",
+   "mode": "dodge"
+  },
+  "out": "attacker"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "extreme",
+   "defend": "hard",
+   "mode": "fightback"
+  },
+  "out": "attacker"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 30,
+    "level": "extreme"
+   },
+   "b": {
+    "skill": 80,
+    "level": "extreme"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 80,
+    "level": "extreme"
+   },
+   "b": {
+    "skill": 30,
+    "level": "extreme"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 50,
+    "level": "extreme"
+   },
+   "b": {
+    "skill": 50,
+    "level": "extreme"
+   }
+  },
+  "out": "tie"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "extreme",
+   "defend": "extreme",
+   "mode": "dodge"
+  },
+  "out": "defender"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "extreme",
+   "defend": "extreme",
+   "mode": "fightback"
+  },
+  "out": "attacker"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 30,
+    "level": "extreme"
+   },
+   "b": {
+    "skill": 80,
+    "level": "critical"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 80,
+    "level": "extreme"
+   },
+   "b": {
+    "skill": 30,
+    "level": "critical"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 50,
+    "level": "extreme"
+   },
+   "b": {
+    "skill": 50,
+    "level": "critical"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "extreme",
+   "defend": "critical",
+   "mode": "dodge"
+  },
+  "out": "defender"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "extreme",
+   "defend": "critical",
+   "mode": "fightback"
+  },
+  "out": "defender"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 30,
+    "level": "critical"
+   },
+   "b": {
+    "skill": 80,
+    "level": "fumble"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 80,
+    "level": "critical"
+   },
+   "b": {
+    "skill": 30,
+    "level": "fumble"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 50,
+    "level": "critical"
+   },
+   "b": {
+    "skill": 50,
+    "level": "fumble"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "critical",
+   "defend": "fumble",
+   "mode": "dodge"
+  },
+  "out": "attacker"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "critical",
+   "defend": "fumble",
+   "mode": "fightback"
+  },
+  "out": "attacker"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 30,
+    "level": "critical"
+   },
+   "b": {
+    "skill": 80,
+    "level": "fail"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 80,
+    "level": "critical"
+   },
+   "b": {
+    "skill": 30,
+    "level": "fail"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 50,
+    "level": "critical"
+   },
+   "b": {
+    "skill": 50,
+    "level": "fail"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "critical",
+   "defend": "fail",
+   "mode": "dodge"
+  },
+  "out": "attacker"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "critical",
+   "defend": "fail",
+   "mode": "fightback"
+  },
+  "out": "attacker"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 30,
+    "level": "critical"
+   },
+   "b": {
+    "skill": 80,
+    "level": "regular"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 80,
+    "level": "critical"
+   },
+   "b": {
+    "skill": 30,
+    "level": "regular"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 50,
+    "level": "critical"
+   },
+   "b": {
+    "skill": 50,
+    "level": "regular"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "critical",
+   "defend": "regular",
+   "mode": "dodge"
+  },
+  "out": "attacker"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "critical",
+   "defend": "regular",
+   "mode": "fightback"
+  },
+  "out": "attacker"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 30,
+    "level": "critical"
+   },
+   "b": {
+    "skill": 80,
+    "level": "hard"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 80,
+    "level": "critical"
+   },
+   "b": {
+    "skill": 30,
+    "level": "hard"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 50,
+    "level": "critical"
+   },
+   "b": {
+    "skill": 50,
+    "level": "hard"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "critical",
+   "defend": "hard",
+   "mode": "dodge"
+  },
+  "out": "attacker"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "critical",
+   "defend": "hard",
+   "mode": "fightback"
+  },
+  "out": "attacker"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 30,
+    "level": "critical"
+   },
+   "b": {
+    "skill": 80,
+    "level": "extreme"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 80,
+    "level": "critical"
+   },
+   "b": {
+    "skill": 30,
+    "level": "extreme"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 50,
+    "level": "critical"
+   },
+   "b": {
+    "skill": 50,
+    "level": "extreme"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "critical",
+   "defend": "extreme",
+   "mode": "dodge"
+  },
+  "out": "attacker"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "critical",
+   "defend": "extreme",
+   "mode": "fightback"
+  },
+  "out": "attacker"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 30,
+    "level": "critical"
+   },
+   "b": {
+    "skill": 80,
+    "level": "critical"
+   }
+  },
+  "out": "b"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 80,
+    "level": "critical"
+   },
+   "b": {
+    "skill": 30,
+    "level": "critical"
+   }
+  },
+  "out": "a"
+ },
+ {
+  "fn": "opposed",
+  "in": {
+   "a": {
+    "skill": 50,
+    "level": "critical"
+   },
+   "b": {
+    "skill": 50,
+    "level": "critical"
+   }
+  },
+  "out": "tie"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "critical",
+   "defend": "critical",
+   "mode": "dodge"
+  },
+  "out": "defender"
+ },
+ {
+  "fn": "resolveMelee",
+  "in": {
+   "attack": "critical",
+   "defend": "critical",
+   "mode": "fightback"
+  },
+  "out": "attacker"
+ },
+ {
+  "fn": "damageBonus",
+  "in": {
+   "str": 1,
+   "siz": 1
+  },
+  "out": {
+   "db": "-2",
+   "build": -2
+  }
+ },
+ {
+  "fn": "damageBonus",
+  "in": {
+   "str": 63,
+   "siz": 1
+  },
+  "out": {
+   "db": "-2",
+   "build": -2
+  }
+ },
+ {
+  "fn": "damageBonus",
+  "in": {
+   "str": 64,
+   "siz": 1
+  },
+  "out": {
+   "db": "-1",
+   "build": -1
+  }
+ },
+ {
+  "fn": "damageBonus",
+  "in": {
+   "str": 83,
+   "siz": 1
+  },
+  "out": {
+   "db": "-1",
+   "build": -1
+  }
+ },
+ {
+  "fn": "damageBonus",
+  "in": {
+   "str": 84,
+   "siz": 1
+  },
+  "out": {
+   "db": "0",
+   "build": 0
+  }
+ },
+ {
+  "fn": "damageBonus",
+  "in": {
+   "str": 123,
+   "siz": 1
+  },
+  "out": {
+   "db": "0",
+   "build": 0
+  }
+ },
+ {
+  "fn": "damageBonus",
+  "in": {
+   "str": 124,
+   "siz": 1
+  },
+  "out": {
+   "db": "1D4",
+   "build": 1
+  }
+ },
+ {
+  "fn": "damageBonus",
+  "in": {
+   "str": 163,
+   "siz": 1
+  },
+  "out": {
+   "db": "1D4",
+   "build": 1
+  }
+ },
+ {
+  "fn": "damageBonus",
+  "in": {
+   "str": 164,
+   "siz": 1
+  },
+  "out": {
+   "db": "1D6",
+   "build": 2
+  }
+ },
+ {
+  "fn": "damageBonus",
+  "in": {
+   "str": 203,
+   "siz": 1
+  },
+  "out": {
+   "db": "1D6",
+   "build": 2
+  }
+ },
+ {
+  "fn": "damageBonus",
+  "in": {
+   "str": 204,
+   "siz": 1
+  },
+  "out": {
+   "db": "2D6",
+   "build": 3
+  }
+ },
+ {
+  "fn": "damageBonus",
+  "in": {
+   "str": 283,
+   "siz": 1
+  },
+  "out": {
+   "db": "2D6",
+   "build": 3
+  }
+ },
+ {
+  "fn": "damageBonus",
+  "in": {
+   "str": 284,
+   "siz": 1
+  },
+  "out": {
+   "db": "3D6",
+   "build": 4
+  }
+ },
+ {
+  "fn": "damageBonus",
+  "in": {
+   "str": 363,
+   "siz": 1
+  },
+  "out": {
+   "db": "3D6",
+   "build": 4
+  }
+ },
+ {
+  "fn": "damageBonus",
+  "in": {
+   "str": 364,
+   "siz": 1
+  },
+  "out": {
+   "db": "4D6",
+   "build": 5
+  }
+ },
+ {
+  "fn": "damageBonus",
+  "in": {
+   "str": 599,
+   "siz": 1
+  },
+  "out": {
+   "db": "6D6",
+   "build": 7
+  }
+ },
+ {
+  "fn": "derive",
+  "in": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 15
+  },
+  "out": {
+   "hpMax": 12,
+   "mpMax": 12,
+   "sanStart": 60,
+   "mov": 7,
+   "db": "0",
+   "build": 0
+  }
+ },
+ {
+  "fn": "derive",
+  "in": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 39
+  },
+  "out": {
+   "hpMax": 12,
+   "mpMax": 12,
+   "sanStart": 60,
+   "mov": 7,
+   "db": "0",
+   "build": 0
+  }
+ },
+ {
+  "fn": "derive",
+  "in": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 40
+  },
+  "out": {
+   "hpMax": 12,
+   "mpMax": 12,
+   "sanStart": 60,
+   "mov": 6,
+   "db": "0",
+   "build": 0
+  }
+ },
+ {
+  "fn": "derive",
+  "in": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 55
+  },
+  "out": {
+   "hpMax": 12,
+   "mpMax": 12,
+   "sanStart": 60,
+   "mov": 5,
+   "db": "0",
+   "build": 0
+  }
+ },
+ {
+  "fn": "derive",
+  "in": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 69
+  },
+  "out": {
+   "hpMax": 12,
+   "mpMax": 12,
+   "sanStart": 60,
+   "mov": 4,
+   "db": "0",
+   "build": 0
+  }
+ },
+ {
+  "fn": "derive",
+  "in": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 80
+  },
+  "out": {
+   "hpMax": 12,
+   "mpMax": 12,
+   "sanStart": 60,
+   "mov": 2,
+   "db": "0",
+   "build": 0
+  }
+ },
+ {
+  "fn": "derive",
+  "in": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 89
+  },
+  "out": {
+   "hpMax": 12,
+   "mpMax": 12,
+   "sanStart": 60,
+   "mov": 2,
+   "db": "0",
+   "build": 0
+  }
+ },
+ {
+  "fn": "derive",
+  "in": {
+   "attrs": {
+    "STR": 70,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 70,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 15
+  },
+  "out": {
+   "hpMax": 12,
+   "mpMax": 12,
+   "sanStart": 60,
+   "mov": 9,
+   "db": "1D4",
+   "build": 1
+  }
+ },
+ {
+  "fn": "derive",
+  "in": {
+   "attrs": {
+    "STR": 70,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 70,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 39
+  },
+  "out": {
+   "hpMax": 12,
+   "mpMax": 12,
+   "sanStart": 60,
+   "mov": 9,
+   "db": "1D4",
+   "build": 1
+  }
+ },
+ {
+  "fn": "derive",
+  "in": {
+   "attrs": {
+    "STR": 70,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 70,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 40
+  },
+  "out": {
+   "hpMax": 12,
+   "mpMax": 12,
+   "sanStart": 60,
+   "mov": 8,
+   "db": "1D4",
+   "build": 1
+  }
+ },
+ {
+  "fn": "derive",
+  "in": {
+   "attrs": {
+    "STR": 70,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 70,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 55
+  },
+  "out": {
+   "hpMax": 12,
+   "mpMax": 12,
+   "sanStart": 60,
+   "mov": 7,
+   "db": "1D4",
+   "build": 1
+  }
+ },
+ {
+  "fn": "derive",
+  "in": {
+   "attrs": {
+    "STR": 70,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 70,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 69
+  },
+  "out": {
+   "hpMax": 12,
+   "mpMax": 12,
+   "sanStart": 60,
+   "mov": 6,
+   "db": "1D4",
+   "build": 1
+  }
+ },
+ {
+  "fn": "derive",
+  "in": {
+   "attrs": {
+    "STR": 70,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 70,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 80
+  },
+  "out": {
+   "hpMax": 12,
+   "mpMax": 12,
+   "sanStart": 60,
+   "mov": 4,
+   "db": "1D4",
+   "build": 1
+  }
+ },
+ {
+  "fn": "derive",
+  "in": {
+   "attrs": {
+    "STR": 70,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 70,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 89
+  },
+  "out": {
+   "hpMax": 12,
+   "mpMax": 12,
+   "sanStart": 60,
+   "mov": 4,
+   "db": "1D4",
+   "build": 1
+  }
+ },
+ {
+  "fn": "derive",
+  "in": {
+   "attrs": {
+    "STR": 65,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 15
+  },
+  "out": {
+   "hpMax": 12,
+   "mpMax": 12,
+   "sanStart": 60,
+   "mov": 8,
+   "db": "1D4",
+   "build": 1
+  }
+ },
+ {
+  "fn": "derive",
+  "in": {
+   "attrs": {
+    "STR": 65,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 39
+  },
+  "out": {
+   "hpMax": 12,
+   "mpMax": 12,
+   "sanStart": 60,
+   "mov": 8,
+   "db": "1D4",
+   "build": 1
+  }
+ },
+ {
+  "fn": "derive",
+  "in": {
+   "attrs": {
+    "STR": 65,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 40
+  },
+  "out": {
+   "hpMax": 12,
+   "mpMax": 12,
+   "sanStart": 60,
+   "mov": 7,
+   "db": "1D4",
+   "build": 1
+  }
+ },
+ {
+  "fn": "derive",
+  "in": {
+   "attrs": {
+    "STR": 65,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 55
+  },
+  "out": {
+   "hpMax": 12,
+   "mpMax": 12,
+   "sanStart": 60,
+   "mov": 6,
+   "db": "1D4",
+   "build": 1
+  }
+ },
+ {
+  "fn": "derive",
+  "in": {
+   "attrs": {
+    "STR": 65,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 69
+  },
+  "out": {
+   "hpMax": 12,
+   "mpMax": 12,
+   "sanStart": 60,
+   "mov": 5,
+   "db": "1D4",
+   "build": 1
+  }
+ },
+ {
+  "fn": "derive",
+  "in": {
+   "attrs": {
+    "STR": 65,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 80
+  },
+  "out": {
+   "hpMax": 12,
+   "mpMax": 12,
+   "sanStart": 60,
+   "mov": 3,
+   "db": "1D4",
+   "build": 1
+  }
+ },
+ {
+  "fn": "derive",
+  "in": {
+   "attrs": {
+    "STR": 65,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 89
+  },
+  "out": {
+   "hpMax": 12,
+   "mpMax": 12,
+   "sanStart": 60,
+   "mov": 3,
+   "db": "1D4",
+   "build": 1
+  }
+ },
+ {
+  "fn": "derive",
+  "in": {
+   "attrs": {
+    "STR": 90,
+    "CON": 60,
+    "SIZ": 90,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 15
+  },
+  "out": {
+   "hpMax": 15,
+   "mpMax": 12,
+   "sanStart": 60,
+   "mov": 8,
+   "db": "1D6",
+   "build": 2
+  }
+ },
+ {
+  "fn": "derive",
+  "in": {
+   "attrs": {
+    "STR": 90,
+    "CON": 60,
+    "SIZ": 90,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 39
+  },
+  "out": {
+   "hpMax": 15,
+   "mpMax": 12,
+   "sanStart": 60,
+   "mov": 8,
+   "db": "1D6",
+   "build": 2
+  }
+ },
+ {
+  "fn": "derive",
+  "in": {
+   "attrs": {
+    "STR": 90,
+    "CON": 60,
+    "SIZ": 90,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 40
+  },
+  "out": {
+   "hpMax": 15,
+   "mpMax": 12,
+   "sanStart": 60,
+   "mov": 7,
+   "db": "1D6",
+   "build": 2
+  }
+ },
+ {
+  "fn": "derive",
+  "in": {
+   "attrs": {
+    "STR": 90,
+    "CON": 60,
+    "SIZ": 90,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 55
+  },
+  "out": {
+   "hpMax": 15,
+   "mpMax": 12,
+   "sanStart": 60,
+   "mov": 6,
+   "db": "1D6",
+   "build": 2
+  }
+ },
+ {
+  "fn": "derive",
+  "in": {
+   "attrs": {
+    "STR": 90,
+    "CON": 60,
+    "SIZ": 90,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 69
+  },
+  "out": {
+   "hpMax": 15,
+   "mpMax": 12,
+   "sanStart": 60,
+   "mov": 5,
+   "db": "1D6",
+   "build": 2
+  }
+ },
+ {
+  "fn": "derive",
+  "in": {
+   "attrs": {
+    "STR": 90,
+    "CON": 60,
+    "SIZ": 90,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 80
+  },
+  "out": {
+   "hpMax": 15,
+   "mpMax": 12,
+   "sanStart": 60,
+   "mov": 3,
+   "db": "1D6",
+   "build": 2
+  }
+ },
+ {
+  "fn": "derive",
+  "in": {
+   "attrs": {
+    "STR": 90,
+    "CON": 60,
+    "SIZ": 90,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 89
+  },
+  "out": {
+   "hpMax": 15,
+   "mpMax": 12,
+   "sanStart": 60,
+   "mov": 3,
+   "db": "1D6",
+   "build": 2
+  }
+ },
+ {
+  "fn": "ageRule",
+  "in": 14,
+  "error": "调查员年龄须在 15–89 岁之间"
+ },
+ {
+  "fn": "ageRule",
+  "in": 15,
+  "out": {
+   "eduChecks": 0,
+   "eduPenalty": 5,
+   "appPenalty": 0,
+   "deduct": 5,
+   "deductFrom": [
+    "STR",
+    "SIZ"
+   ],
+   "luckTwice": true
+  }
+ },
+ {
+  "fn": "ageRule",
+  "in": 19,
+  "out": {
+   "eduChecks": 0,
+   "eduPenalty": 5,
+   "appPenalty": 0,
+   "deduct": 5,
+   "deductFrom": [
+    "STR",
+    "SIZ"
+   ],
+   "luckTwice": true
+  }
+ },
+ {
+  "fn": "ageRule",
+  "in": 20,
+  "out": {
+   "eduChecks": 1,
+   "eduPenalty": 0,
+   "appPenalty": 0,
+   "deduct": 0,
+   "deductFrom": [],
+   "luckTwice": false
+  }
+ },
+ {
+  "fn": "ageRule",
+  "in": 39,
+  "out": {
+   "eduChecks": 1,
+   "eduPenalty": 0,
+   "appPenalty": 0,
+   "deduct": 0,
+   "deductFrom": [],
+   "luckTwice": false
+  }
+ },
+ {
+  "fn": "ageRule",
+  "in": 40,
+  "out": {
+   "eduChecks": 2,
+   "eduPenalty": 0,
+   "appPenalty": 5,
+   "deduct": 5,
+   "deductFrom": [
+    "STR",
+    "CON",
+    "DEX"
+   ],
+   "luckTwice": false
+  }
+ },
+ {
+  "fn": "ageRule",
+  "in": 50,
+  "out": {
+   "eduChecks": 3,
+   "eduPenalty": 0,
+   "appPenalty": 10,
+   "deduct": 10,
+   "deductFrom": [
+    "STR",
+    "CON",
+    "DEX"
+   ],
+   "luckTwice": false
+  }
+ },
+ {
+  "fn": "ageRule",
+  "in": 60,
+  "out": {
+   "eduChecks": 4,
+   "eduPenalty": 0,
+   "appPenalty": 15,
+   "deduct": 20,
+   "deductFrom": [
+    "STR",
+    "CON",
+    "DEX"
+   ],
+   "luckTwice": false
+  }
+ },
+ {
+  "fn": "ageRule",
+  "in": 70,
+  "out": {
+   "eduChecks": 4,
+   "eduPenalty": 0,
+   "appPenalty": 20,
+   "deduct": 40,
+   "deductFrom": [
+    "STR",
+    "CON",
+    "DEX"
+   ],
+   "luckTwice": false
+  }
+ },
+ {
+  "fn": "ageRule",
+  "in": 80,
+  "out": {
+   "eduChecks": 4,
+   "eduPenalty": 0,
+   "appPenalty": 25,
+   "deduct": 80,
+   "deductFrom": [
+    "STR",
+    "CON",
+    "DEX"
+   ],
+   "luckTwice": false
+  }
+ },
+ {
+  "fn": "ageRule",
+  "in": 89,
+  "out": {
+   "eduChecks": 4,
+   "eduPenalty": 0,
+   "appPenalty": 25,
+   "deduct": 80,
+   "deductFrom": [
+    "STR",
+    "CON",
+    "DEX"
+   ],
+   "luckTwice": false
+  }
+ },
+ {
+  "fn": "ageRule",
+  "in": 90,
+  "error": "调查员年龄须在 15–89 岁之间"
+ },
+ {
+  "fn": "applyAge",
+  "in": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 17,
+   "split": {
+    "SIZ": 5
+   }
+  },
+  "out": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 60,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 65
+   },
+   "eduRolls": []
+  }
+ },
+ {
+  "fn": "applyAge",
+  "in": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 17,
+   "split": {
+    "SIZ": 5
+   }
+  },
+  "out": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 60,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 65
+   },
+   "eduRolls": []
+  }
+ },
+ {
+  "fn": "applyAge",
+  "in": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 17,
+   "split": {
+    "SIZ": 5
+   }
+  },
+  "out": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 60,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 65
+   },
+   "eduRolls": []
+  }
+ },
+ {
+  "fn": "applyAge",
+  "in": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 17,
+   "split": {
+    "CON": 5
+   }
+  },
+  "error": "该年龄段不能从体质扣点"
+ },
+ {
+  "fn": "applyAge",
+  "in": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 17,
+   "split": {
+    "CON": 5
+   }
+  },
+  "error": "该年龄段不能从体质扣点"
+ },
+ {
+  "fn": "applyAge",
+  "in": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 17,
+   "split": {
+    "CON": 5
+   }
+  },
+  "error": "该年龄段不能从体质扣点"
+ },
+ {
+  "fn": "applyAge",
+  "in": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 30,
+   "split": {}
+  },
+  "out": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 78
+   },
+   "eduRolls": [
+    {
+     "roll": 94,
+     "gain": 8
+    }
+   ]
+  },
+  "rolls": [
+   [
+    100,
+    94
+   ],
+   [
+    10,
+    8
+   ]
+  ]
+ },
+ {
+  "fn": "applyAge",
+  "in": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 30,
+   "split": {}
+  },
+  "out": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "eduRolls": [
+    {
+     "roll": 35,
+     "gain": 0
+    }
+   ]
+  },
+  "rolls": [
+   [
+    100,
+    35
+   ]
+  ]
+ },
+ {
+  "fn": "applyAge",
+  "in": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 30,
+   "split": {}
+  },
+  "out": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 71
+   },
+   "eduRolls": [
+    {
+     "roll": 80,
+     "gain": 1
+    }
+   ]
+  },
+  "rolls": [
+   [
+    100,
+    80
+   ],
+   [
+    10,
+    1
+   ]
+  ]
+ },
+ {
+  "fn": "applyAge",
+  "in": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 45,
+   "split": {
+    "STR": 3
+   }
+  },
+  "error": "该年龄段共需扣减 5 点，当前分配了 3 点"
+ },
+ {
+  "fn": "applyAge",
+  "in": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 45,
+   "split": {
+    "STR": 3
+   }
+  },
+  "error": "该年龄段共需扣减 5 点，当前分配了 3 点"
+ },
+ {
+  "fn": "applyAge",
+  "in": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 45,
+   "split": {
+    "STR": 3
+   }
+  },
+  "error": "该年龄段共需扣减 5 点，当前分配了 3 点"
+ },
+ {
+  "fn": "applyAge",
+  "in": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 45,
+   "split": {
+    "STR": 5
+   }
+  },
+  "out": {
+   "attrs": {
+    "STR": 45,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 40,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "eduRolls": [
+    {
+     "roll": 18,
+     "gain": 0
+    },
+    {
+     "roll": 65,
+     "gain": 0
+    }
+   ]
+  },
+  "rolls": [
+   [
+    100,
+    18
+   ],
+   [
+    100,
+    65
+   ]
+  ]
+ },
+ {
+  "fn": "applyAge",
+  "in": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 45,
+   "split": {
+    "STR": 5
+   }
+  },
+  "out": {
+   "attrs": {
+    "STR": 45,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 40,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 81
+   },
+   "eduRolls": [
+    {
+     "roll": 75,
+     "gain": 5
+    },
+    {
+     "roll": 95,
+     "gain": 6
+    }
+   ]
+  },
+  "rolls": [
+   [
+    100,
+    75
+   ],
+   [
+    10,
+    5
+   ],
+   [
+    100,
+    95
+   ],
+   [
+    10,
+    6
+   ]
+  ]
+ },
+ {
+  "fn": "applyAge",
+  "in": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 45,
+   "split": {
+    "STR": 5
+   }
+  },
+  "out": {
+   "attrs": {
+    "STR": 45,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 40,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 72
+   },
+   "eduRolls": [
+    {
+     "roll": 83,
+     "gain": 2
+    },
+    {
+     "roll": 41,
+     "gain": 0
+    }
+   ]
+  },
+  "rolls": [
+   [
+    100,
+    83
+   ],
+   [
+    10,
+    2
+   ],
+   [
+    100,
+    41
+   ]
+  ]
+ },
+ {
+  "fn": "applyAge",
+  "in": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 45,
+   "split": {
+    "SIZ": 5
+   }
+  },
+  "error": "该年龄段不能从体型扣点"
+ },
+ {
+  "fn": "applyAge",
+  "in": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 45,
+   "split": {
+    "SIZ": 5
+   }
+  },
+  "error": "该年龄段不能从体型扣点"
+ },
+ {
+  "fn": "applyAge",
+  "in": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 45,
+   "split": {
+    "SIZ": 5
+   }
+  },
+  "error": "该年龄段不能从体型扣点"
+ },
+ {
+  "fn": "applyAge",
+  "in": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 65,
+   "split": {
+    "STR": 10,
+    "DEX": 10
+   }
+  },
+  "out": {
+   "attrs": {
+    "STR": 40,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 45,
+    "APP": 30,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "eduRolls": [
+    {
+     "roll": 17,
+     "gain": 0
+    },
+    {
+     "roll": 42,
+     "gain": 0
+    },
+    {
+     "roll": 26,
+     "gain": 0
+    },
+    {
+     "roll": 69,
+     "gain": 0
+    }
+   ]
+  },
+  "rolls": [
+   [
+    100,
+    17
+   ],
+   [
+    100,
+    42
+   ],
+   [
+    100,
+    26
+   ],
+   [
+    100,
+    69
+   ]
+  ]
+ },
+ {
+  "fn": "applyAge",
+  "in": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 65,
+   "split": {
+    "STR": 10,
+    "DEX": 10
+   }
+  },
+  "out": {
+   "attrs": {
+    "STR": 40,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 45,
+    "APP": 30,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "eduRolls": [
+    {
+     "roll": 65,
+     "gain": 0
+    },
+    {
+     "roll": 65,
+     "gain": 0
+    },
+    {
+     "roll": 1,
+     "gain": 0
+    },
+    {
+     "roll": 61,
+     "gain": 0
+    }
+   ]
+  },
+  "rolls": [
+   [
+    100,
+    65
+   ],
+   [
+    100,
+    65
+   ],
+   [
+    100,
+    1
+   ],
+   [
+    100,
+    61
+   ]
+  ]
+ },
+ {
+  "fn": "applyAge",
+  "in": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 65,
+   "split": {
+    "STR": 10,
+    "DEX": 10
+   }
+  },
+  "out": {
+   "attrs": {
+    "STR": 40,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 45,
+    "APP": 30,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 79
+   },
+   "eduRolls": [
+    {
+     "roll": 81,
+     "gain": 4
+    },
+    {
+     "roll": 26,
+     "gain": 0
+    },
+    {
+     "roll": 31,
+     "gain": 0
+    },
+    {
+     "roll": 76,
+     "gain": 5
+    }
+   ]
+  },
+  "rolls": [
+   [
+    100,
+    81
+   ],
+   [
+    10,
+    4
+   ],
+   [
+    100,
+    26
+   ],
+   [
+    100,
+    31
+   ],
+   [
+    100,
+    76
+   ],
+   [
+    10,
+    5
+   ]
+  ]
+ },
+ {
+  "fn": "applyAge",
+  "in": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 75,
+   "split": {
+    "STR": 49
+   }
+  },
+  "error": "该年龄段共需扣减 40 点，当前分配了 49 点"
+ },
+ {
+  "fn": "applyAge",
+  "in": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 75,
+   "split": {
+    "STR": 49
+   }
+  },
+  "error": "该年龄段共需扣减 40 点，当前分配了 49 点"
+ },
+ {
+  "fn": "applyAge",
+  "in": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 75,
+   "split": {
+    "STR": 49
+   }
+  },
+  "error": "该年龄段共需扣减 40 点，当前分配了 49 点"
+ },
+ {
+  "fn": "applyAge",
+  "in": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 85,
+   "split": {
+    "STR": 30,
+    "CON": 30,
+    "DEX": 20
+   }
+  },
+  "out": {
+   "attrs": {
+    "STR": 20,
+    "CON": 30,
+    "SIZ": 65,
+    "DEX": 35,
+    "APP": 20,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 89
+   },
+   "eduRolls": [
+    {
+     "roll": 78,
+     "gain": 9
+    },
+    {
+     "roll": 24,
+     "gain": 0
+    },
+    {
+     "roll": 53,
+     "gain": 0
+    },
+    {
+     "roll": 91,
+     "gain": 10
+    }
+   ]
+  },
+  "rolls": [
+   [
+    100,
+    78
+   ],
+   [
+    10,
+    9
+   ],
+   [
+    100,
+    24
+   ],
+   [
+    100,
+    53
+   ],
+   [
+    100,
+    91
+   ],
+   [
+    10,
+    10
+   ]
+  ]
+ },
+ {
+  "fn": "applyAge",
+  "in": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 85,
+   "split": {
+    "STR": 30,
+    "CON": 30,
+    "DEX": 20
+   }
+  },
+  "out": {
+   "attrs": {
+    "STR": 20,
+    "CON": 30,
+    "SIZ": 65,
+    "DEX": 35,
+    "APP": 20,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "eduRolls": [
+    {
+     "roll": 19,
+     "gain": 0
+    },
+    {
+     "roll": 47,
+     "gain": 0
+    },
+    {
+     "roll": 22,
+     "gain": 0
+    },
+    {
+     "roll": 33,
+     "gain": 0
+    }
+   ]
+  },
+  "rolls": [
+   [
+    100,
+    19
+   ],
+   [
+    100,
+    47
+   ],
+   [
+    100,
+    22
+   ],
+   [
+    100,
+    33
+   ]
+  ]
+ },
+ {
+  "fn": "applyAge",
+  "in": {
+   "attrs": {
+    "STR": 50,
+    "CON": 60,
+    "SIZ": 65,
+    "DEX": 55,
+    "APP": 45,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 70
+   },
+   "age": 85,
+   "split": {
+    "STR": 30,
+    "CON": 30,
+    "DEX": 20
+   }
+  },
+  "out": {
+   "attrs": {
+    "STR": 20,
+    "CON": 30,
+    "SIZ": 65,
+    "DEX": 35,
+    "APP": 20,
+    "INT": 70,
+    "POW": 60,
+    "EDU": 79
+   },
+   "eduRolls": [
+    {
+     "roll": 76,
+     "gain": 9
+    },
+    {
+     "roll": 47,
+     "gain": 0
+    },
+    {
+     "roll": 75,
+     "gain": 0
+    },
+    {
+     "roll": 33,
+     "gain": 0
+    }
+   ]
+  },
+  "rolls": [
+   [
+    100,
+    76
+   ],
+   [
+    10,
+    9
+   ],
+   [
+    100,
+    47
+   ],
+   [
+    100,
+    75
+   ],
+   [
+    100,
+    33
+   ]
+  ]
+ },
+ {
+  "fn": "parseSanLoss",
+  "in": "0/1D3",
+  "out": {
+   "success": "0",
+   "fail": "1D3"
+  }
+ },
+ {
+  "fn": "parseSanLoss",
+  "in": "1/1D6+1",
+  "out": {
+   "success": "1",
+   "fail": "1D6+1"
+  }
+ },
+ {
+  "fn": "parseSanLoss",
+  "in": "1D3／1D20",
+  "out": {
+   "success": "1D3",
+   "fail": "1D20"
+  }
+ },
+ {
+  "fn": "parseSanLoss",
+  "in": "1D6",
+  "error": "理智损失格式应为“成功/失败”，例如 1/1D6，收到：1D6"
+ },
+ {
+  "fn": "parseSanLoss",
+  "in": "1/abc",
+  "error": "无法识别的骰子表达式：abc"
+ },
+ {
+  "fn": "parseSanLoss",
+  "in": " 1 / 1D4 ",
+  "out": {
+   "success": "1",
+   "fail": "1D4"
+  }
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 60,
+   "dayStartSan": 60,
+   "lostToday": 0,
+   "loss": "0/1D3"
+  },
+  "out": {
+   "roll": {
+    "value": 46,
+    "units": 6,
+    "tens": [
+     4
+    ],
+    "bonus": 0
+   },
+   "success": true,
+   "fumble": false,
+   "loss": 0,
+   "lossRoll": {
+    "expr": "0",
+    "total": 0,
+    "groups": []
+   },
+   "before": 60,
+   "after": 60,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    6
+   ],
+   [
+    10,
+    4
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 60,
+   "dayStartSan": 60,
+   "lostToday": 0,
+   "loss": "0/1D3"
+  },
+  "out": {
+   "roll": {
+    "value": 72,
+    "units": 2,
+    "tens": [
+     7
+    ],
+    "bonus": 0
+   },
+   "success": false,
+   "fumble": false,
+   "loss": 3,
+   "lossRoll": {
+    "expr": "1D3",
+    "total": 3,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 3,
+      "rolls": [
+       3
+      ]
+     }
+    ]
+   },
+   "before": 60,
+   "after": 57,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    2
+   ],
+   [
+    10,
+    7
+   ],
+   [
+    3,
+    3
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 60,
+   "dayStartSan": 60,
+   "lostToday": 0,
+   "loss": "0/1D3"
+  },
+  "out": {
+   "roll": {
+    "value": 61,
+    "units": 1,
+    "tens": [
+     6
+    ],
+    "bonus": 0
+   },
+   "success": false,
+   "fumble": false,
+   "loss": 1,
+   "lossRoll": {
+    "expr": "1D3",
+    "total": 1,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 3,
+      "rolls": [
+       1
+      ]
+     }
+    ]
+   },
+   "before": 60,
+   "after": 59,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    1
+   ],
+   [
+    10,
+    6
+   ],
+   [
+    3,
+    1
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 60,
+   "dayStartSan": 60,
+   "lostToday": 0,
+   "loss": "0/1D3"
+  },
+  "out": {
+   "roll": {
+    "value": 61,
+    "units": 1,
+    "tens": [
+     6
+    ],
+    "bonus": 0
+   },
+   "success": false,
+   "fumble": false,
+   "loss": 2,
+   "lossRoll": {
+    "expr": "1D3",
+    "total": 2,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 3,
+      "rolls": [
+       2
+      ]
+     }
+    ]
+   },
+   "before": 60,
+   "after": 58,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    1
+   ],
+   [
+    10,
+    6
+   ],
+   [
+    3,
+    2
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 60,
+   "dayStartSan": 60,
+   "lostToday": 0,
+   "loss": "1/1D6+1"
+  },
+  "out": {
+   "roll": {
+    "value": 11,
+    "units": 1,
+    "tens": [
+     1
+    ],
+    "bonus": 0
+   },
+   "success": true,
+   "fumble": false,
+   "loss": 1,
+   "lossRoll": {
+    "expr": "1",
+    "total": 1,
+    "groups": []
+   },
+   "before": 60,
+   "after": 59,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    1
+   ],
+   [
+    10,
+    1
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 60,
+   "dayStartSan": 60,
+   "lostToday": 0,
+   "loss": "1/1D6+1"
+  },
+  "out": {
+   "roll": {
+    "value": 39,
+    "units": 9,
+    "tens": [
+     3
+    ],
+    "bonus": 0
+   },
+   "success": true,
+   "fumble": false,
+   "loss": 1,
+   "lossRoll": {
+    "expr": "1",
+    "total": 1,
+    "groups": []
+   },
+   "before": 60,
+   "after": 59,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    9
+   ],
+   [
+    10,
+    3
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 60,
+   "dayStartSan": 60,
+   "lostToday": 0,
+   "loss": "1/1D6+1"
+  },
+  "out": {
+   "roll": {
+    "value": 22,
+    "units": 2,
+    "tens": [
+     2
+    ],
+    "bonus": 0
+   },
+   "success": true,
+   "fumble": false,
+   "loss": 1,
+   "lossRoll": {
+    "expr": "1",
+    "total": 1,
+    "groups": []
+   },
+   "before": 60,
+   "after": 59,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    2
+   ],
+   [
+    10,
+    2
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 60,
+   "dayStartSan": 60,
+   "lostToday": 0,
+   "loss": "1/1D6+1"
+  },
+  "out": {
+   "roll": {
+    "value": 94,
+    "units": 4,
+    "tens": [
+     9
+    ],
+    "bonus": 0
+   },
+   "success": false,
+   "fumble": false,
+   "loss": 5,
+   "lossRoll": {
+    "expr": "1D6+1",
+    "total": 5,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 6,
+      "rolls": [
+       4
+      ]
+     }
+    ]
+   },
+   "before": 60,
+   "after": 55,
+   "needsIntCheck": true,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    4
+   ],
+   [
+    10,
+    9
+   ],
+   [
+    6,
+    4
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 60,
+   "dayStartSan": 60,
+   "lostToday": 0,
+   "loss": "1D6/1D20"
+  },
+  "out": {
+   "roll": {
+    "value": 26,
+    "units": 6,
+    "tens": [
+     2
+    ],
+    "bonus": 0
+   },
+   "success": true,
+   "fumble": false,
+   "loss": 4,
+   "lossRoll": {
+    "expr": "1D6",
+    "total": 4,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 6,
+      "rolls": [
+       4
+      ]
+     }
+    ]
+   },
+   "before": 60,
+   "after": 56,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    6
+   ],
+   [
+    10,
+    2
+   ],
+   [
+    6,
+    4
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 60,
+   "dayStartSan": 60,
+   "lostToday": 0,
+   "loss": "1D6/1D20"
+  },
+  "out": {
+   "roll": {
+    "value": 97,
+    "units": 7,
+    "tens": [
+     9
+    ],
+    "bonus": 0
+   },
+   "success": false,
+   "fumble": false,
+   "loss": 3,
+   "lossRoll": {
+    "expr": "1D20",
+    "total": 3,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 20,
+      "rolls": [
+       3
+      ]
+     }
+    ]
+   },
+   "before": 60,
+   "after": 57,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    7
+   ],
+   [
+    10,
+    9
+   ],
+   [
+    20,
+    3
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 60,
+   "dayStartSan": 60,
+   "lostToday": 0,
+   "loss": "1D6/1D20"
+  },
+  "out": {
+   "roll": {
+    "value": 50,
+    "units": 0,
+    "tens": [
+     5
+    ],
+    "bonus": 0
+   },
+   "success": true,
+   "fumble": false,
+   "loss": 4,
+   "lossRoll": {
+    "expr": "1D6",
+    "total": 4,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 6,
+      "rolls": [
+       4
+      ]
+     }
+    ]
+   },
+   "before": 60,
+   "after": 56,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    10
+   ],
+   [
+    10,
+    5
+   ],
+   [
+    6,
+    4
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 60,
+   "dayStartSan": 60,
+   "lostToday": 0,
+   "loss": "1D6/1D20"
+  },
+  "out": {
+   "roll": {
+    "value": 8,
+    "units": 8,
+    "tens": [
+     0
+    ],
+    "bonus": 0
+   },
+   "success": true,
+   "fumble": false,
+   "loss": 4,
+   "lossRoll": {
+    "expr": "1D6",
+    "total": 4,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 6,
+      "rolls": [
+       4
+      ]
+     }
+    ]
+   },
+   "before": 60,
+   "after": 56,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    10
+   ],
+   [
+    6,
+    4
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 60,
+   "dayStartSan": 60,
+   "lostToday": 0,
+   "loss": "5/1D100"
+  },
+  "out": {
+   "roll": {
+    "value": 48,
+    "units": 8,
+    "tens": [
+     4
+    ],
+    "bonus": 0
+   },
+   "success": true,
+   "fumble": false,
+   "loss": 5,
+   "lossRoll": {
+    "expr": "5",
+    "total": 5,
+    "groups": []
+   },
+   "before": 60,
+   "after": 55,
+   "needsIntCheck": true,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    4
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 60,
+   "dayStartSan": 60,
+   "lostToday": 0,
+   "loss": "5/1D100"
+  },
+  "out": {
+   "roll": {
+    "value": 38,
+    "units": 8,
+    "tens": [
+     3
+    ],
+    "bonus": 0
+   },
+   "success": true,
+   "fumble": false,
+   "loss": 5,
+   "lossRoll": {
+    "expr": "5",
+    "total": 5,
+    "groups": []
+   },
+   "before": 60,
+   "after": 55,
+   "needsIntCheck": true,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    3
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 60,
+   "dayStartSan": 60,
+   "lostToday": 0,
+   "loss": "5/1D100"
+  },
+  "out": {
+   "roll": {
+    "value": 56,
+    "units": 6,
+    "tens": [
+     5
+    ],
+    "bonus": 0
+   },
+   "success": true,
+   "fumble": false,
+   "loss": 5,
+   "lossRoll": {
+    "expr": "5",
+    "total": 5,
+    "groups": []
+   },
+   "before": 60,
+   "after": 55,
+   "needsIntCheck": true,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    6
+   ],
+   [
+    10,
+    5
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 60,
+   "dayStartSan": 60,
+   "lostToday": 0,
+   "loss": "5/1D100"
+  },
+  "out": {
+   "roll": {
+    "value": 36,
+    "units": 6,
+    "tens": [
+     3
+    ],
+    "bonus": 0
+   },
+   "success": true,
+   "fumble": false,
+   "loss": 5,
+   "lossRoll": {
+    "expr": "5",
+    "total": 5,
+    "groups": []
+   },
+   "before": 60,
+   "after": 55,
+   "needsIntCheck": true,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    6
+   ],
+   [
+    10,
+    3
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 50,
+   "dayStartSan": 60,
+   "lostToday": 10,
+   "loss": "0/1D3"
+  },
+  "out": {
+   "roll": {
+    "value": 39,
+    "units": 9,
+    "tens": [
+     3
+    ],
+    "bonus": 0
+   },
+   "success": true,
+   "fumble": false,
+   "loss": 0,
+   "lossRoll": {
+    "expr": "0",
+    "total": 0,
+    "groups": []
+   },
+   "before": 50,
+   "after": 50,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    9
+   ],
+   [
+    10,
+    3
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 50,
+   "dayStartSan": 60,
+   "lostToday": 10,
+   "loss": "0/1D3"
+  },
+  "out": {
+   "roll": {
+    "value": 74,
+    "units": 4,
+    "tens": [
+     7
+    ],
+    "bonus": 0
+   },
+   "success": false,
+   "fumble": false,
+   "loss": 1,
+   "lossRoll": {
+    "expr": "1D3",
+    "total": 1,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 3,
+      "rolls": [
+       1
+      ]
+     }
+    ]
+   },
+   "before": 50,
+   "after": 49,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    4
+   ],
+   [
+    10,
+    7
+   ],
+   [
+    3,
+    1
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 50,
+   "dayStartSan": 60,
+   "lostToday": 10,
+   "loss": "0/1D3"
+  },
+  "out": {
+   "roll": {
+    "value": 28,
+    "units": 8,
+    "tens": [
+     2
+    ],
+    "bonus": 0
+   },
+   "success": true,
+   "fumble": false,
+   "loss": 0,
+   "lossRoll": {
+    "expr": "0",
+    "total": 0,
+    "groups": []
+   },
+   "before": 50,
+   "after": 50,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    2
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 50,
+   "dayStartSan": 60,
+   "lostToday": 10,
+   "loss": "0/1D3"
+  },
+  "out": {
+   "roll": {
+    "value": 82,
+    "units": 2,
+    "tens": [
+     8
+    ],
+    "bonus": 0
+   },
+   "success": false,
+   "fumble": false,
+   "loss": 1,
+   "lossRoll": {
+    "expr": "1D3",
+    "total": 1,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 3,
+      "rolls": [
+       1
+      ]
+     }
+    ]
+   },
+   "before": 50,
+   "after": 49,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    2
+   ],
+   [
+    10,
+    8
+   ],
+   [
+    3,
+    1
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 50,
+   "dayStartSan": 60,
+   "lostToday": 10,
+   "loss": "1/1D6+1"
+  },
+  "out": {
+   "roll": {
+    "value": 38,
+    "units": 8,
+    "tens": [
+     3
+    ],
+    "bonus": 0
+   },
+   "success": true,
+   "fumble": false,
+   "loss": 1,
+   "lossRoll": {
+    "expr": "1",
+    "total": 1,
+    "groups": []
+   },
+   "before": 50,
+   "after": 49,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    3
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 50,
+   "dayStartSan": 60,
+   "lostToday": 10,
+   "loss": "1/1D6+1"
+  },
+  "out": {
+   "roll": {
+    "value": 70,
+    "units": 0,
+    "tens": [
+     7
+    ],
+    "bonus": 0
+   },
+   "success": false,
+   "fumble": false,
+   "loss": 5,
+   "lossRoll": {
+    "expr": "1D6+1",
+    "total": 5,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 6,
+      "rolls": [
+       4
+      ]
+     }
+    ]
+   },
+   "before": 50,
+   "after": 45,
+   "needsIntCheck": true,
+   "indefinite": true,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    10
+   ],
+   [
+    10,
+    7
+   ],
+   [
+    6,
+    4
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 50,
+   "dayStartSan": 60,
+   "lostToday": 10,
+   "loss": "1/1D6+1"
+  },
+  "out": {
+   "roll": {
+    "value": 21,
+    "units": 1,
+    "tens": [
+     2
+    ],
+    "bonus": 0
+   },
+   "success": true,
+   "fumble": false,
+   "loss": 1,
+   "lossRoll": {
+    "expr": "1",
+    "total": 1,
+    "groups": []
+   },
+   "before": 50,
+   "after": 49,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    1
+   ],
+   [
+    10,
+    2
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 50,
+   "dayStartSan": 60,
+   "lostToday": 10,
+   "loss": "1/1D6+1"
+  },
+  "out": {
+   "roll": {
+    "value": 39,
+    "units": 9,
+    "tens": [
+     3
+    ],
+    "bonus": 0
+   },
+   "success": true,
+   "fumble": false,
+   "loss": 1,
+   "lossRoll": {
+    "expr": "1",
+    "total": 1,
+    "groups": []
+   },
+   "before": 50,
+   "after": 49,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    9
+   ],
+   [
+    10,
+    3
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 50,
+   "dayStartSan": 60,
+   "lostToday": 10,
+   "loss": "1D6/1D20"
+  },
+  "out": {
+   "roll": {
+    "value": 22,
+    "units": 2,
+    "tens": [
+     2
+    ],
+    "bonus": 0
+   },
+   "success": true,
+   "fumble": false,
+   "loss": 5,
+   "lossRoll": {
+    "expr": "1D6",
+    "total": 5,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 6,
+      "rolls": [
+       5
+      ]
+     }
+    ]
+   },
+   "before": 50,
+   "after": 45,
+   "needsIntCheck": true,
+   "indefinite": true,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    2
+   ],
+   [
+    10,
+    2
+   ],
+   [
+    6,
+    5
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 50,
+   "dayStartSan": 60,
+   "lostToday": 10,
+   "loss": "1D6/1D20"
+  },
+  "out": {
+   "roll": {
+    "value": 88,
+    "units": 8,
+    "tens": [
+     8
+    ],
+    "bonus": 0
+   },
+   "success": false,
+   "fumble": false,
+   "loss": 1,
+   "lossRoll": {
+    "expr": "1D20",
+    "total": 1,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 20,
+      "rolls": [
+       1
+      ]
+     }
+    ]
+   },
+   "before": 50,
+   "after": 49,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    8
+   ],
+   [
+    20,
+    1
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 50,
+   "dayStartSan": 60,
+   "lostToday": 10,
+   "loss": "1D6/1D20"
+  },
+  "out": {
+   "roll": {
+    "value": 18,
+    "units": 8,
+    "tens": [
+     1
+    ],
+    "bonus": 0
+   },
+   "success": true,
+   "fumble": false,
+   "loss": 1,
+   "lossRoll": {
+    "expr": "1D6",
+    "total": 1,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 6,
+      "rolls": [
+       1
+      ]
+     }
+    ]
+   },
+   "before": 50,
+   "after": 49,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    1
+   ],
+   [
+    6,
+    1
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 50,
+   "dayStartSan": 60,
+   "lostToday": 10,
+   "loss": "1D6/1D20"
+  },
+  "out": {
+   "roll": {
+    "value": 25,
+    "units": 5,
+    "tens": [
+     2
+    ],
+    "bonus": 0
+   },
+   "success": true,
+   "fumble": false,
+   "loss": 5,
+   "lossRoll": {
+    "expr": "1D6",
+    "total": 5,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 6,
+      "rolls": [
+       5
+      ]
+     }
+    ]
+   },
+   "before": 50,
+   "after": 45,
+   "needsIntCheck": true,
+   "indefinite": true,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    5
+   ],
+   [
+    10,
+    2
+   ],
+   [
+    6,
+    5
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 50,
+   "dayStartSan": 60,
+   "lostToday": 10,
+   "loss": "5/1D100"
+  },
+  "out": {
+   "roll": {
+    "value": 15,
+    "units": 5,
+    "tens": [
+     1
+    ],
+    "bonus": 0
+   },
+   "success": true,
+   "fumble": false,
+   "loss": 5,
+   "lossRoll": {
+    "expr": "5",
+    "total": 5,
+    "groups": []
+   },
+   "before": 50,
+   "after": 45,
+   "needsIntCheck": true,
+   "indefinite": true,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    5
+   ],
+   [
+    10,
+    1
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 50,
+   "dayStartSan": 60,
+   "lostToday": 10,
+   "loss": "5/1D100"
+  },
+  "out": {
+   "roll": {
+    "value": 30,
+    "units": 0,
+    "tens": [
+     3
+    ],
+    "bonus": 0
+   },
+   "success": true,
+   "fumble": false,
+   "loss": 5,
+   "lossRoll": {
+    "expr": "5",
+    "total": 5,
+    "groups": []
+   },
+   "before": 50,
+   "after": 45,
+   "needsIntCheck": true,
+   "indefinite": true,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    10
+   ],
+   [
+    10,
+    3
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 50,
+   "dayStartSan": 60,
+   "lostToday": 10,
+   "loss": "5/1D100"
+  },
+  "out": {
+   "roll": {
+    "value": 33,
+    "units": 3,
+    "tens": [
+     3
+    ],
+    "bonus": 0
+   },
+   "success": true,
+   "fumble": false,
+   "loss": 5,
+   "lossRoll": {
+    "expr": "5",
+    "total": 5,
+    "groups": []
+   },
+   "before": 50,
+   "after": 45,
+   "needsIntCheck": true,
+   "indefinite": true,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    3
+   ],
+   [
+    10,
+    3
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 50,
+   "dayStartSan": 60,
+   "lostToday": 10,
+   "loss": "5/1D100"
+  },
+  "out": {
+   "roll": {
+    "value": 23,
+    "units": 3,
+    "tens": [
+     2
+    ],
+    "bonus": 0
+   },
+   "success": true,
+   "fumble": false,
+   "loss": 5,
+   "lossRoll": {
+    "expr": "5",
+    "total": 5,
+    "groups": []
+   },
+   "before": 50,
+   "after": 45,
+   "needsIntCheck": true,
+   "indefinite": true,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    3
+   ],
+   [
+    10,
+    2
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 3,
+   "dayStartSan": 20,
+   "lostToday": 0,
+   "loss": "0/1D3"
+  },
+  "out": {
+   "roll": {
+    "value": 31,
+    "units": 1,
+    "tens": [
+     3
+    ],
+    "bonus": 0
+   },
+   "success": false,
+   "fumble": false,
+   "loss": 3,
+   "lossRoll": {
+    "expr": "1D3",
+    "total": 3,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 3,
+      "rolls": [
+       3
+      ]
+     }
+    ]
+   },
+   "before": 3,
+   "after": 0,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": true
+  },
+  "rolls": [
+   [
+    10,
+    1
+   ],
+   [
+    10,
+    3
+   ],
+   [
+    3,
+    3
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 3,
+   "dayStartSan": 20,
+   "lostToday": 0,
+   "loss": "0/1D3"
+  },
+  "out": {
+   "roll": {
+    "value": 31,
+    "units": 1,
+    "tens": [
+     3
+    ],
+    "bonus": 0
+   },
+   "success": false,
+   "fumble": false,
+   "loss": 3,
+   "lossRoll": {
+    "expr": "1D3",
+    "total": 3,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 3,
+      "rolls": [
+       3
+      ]
+     }
+    ]
+   },
+   "before": 3,
+   "after": 0,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": true
+  },
+  "rolls": [
+   [
+    10,
+    1
+   ],
+   [
+    10,
+    3
+   ],
+   [
+    3,
+    3
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 3,
+   "dayStartSan": 20,
+   "lostToday": 0,
+   "loss": "0/1D3"
+  },
+  "out": {
+   "roll": {
+    "value": 87,
+    "units": 7,
+    "tens": [
+     8
+    ],
+    "bonus": 0
+   },
+   "success": false,
+   "fumble": false,
+   "loss": 2,
+   "lossRoll": {
+    "expr": "1D3",
+    "total": 2,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 3,
+      "rolls": [
+       2
+      ]
+     }
+    ]
+   },
+   "before": 3,
+   "after": 1,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    7
+   ],
+   [
+    10,
+    8
+   ],
+   [
+    3,
+    2
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 3,
+   "dayStartSan": 20,
+   "lostToday": 0,
+   "loss": "0/1D3"
+  },
+  "out": {
+   "roll": {
+    "value": 16,
+    "units": 6,
+    "tens": [
+     1
+    ],
+    "bonus": 0
+   },
+   "success": false,
+   "fumble": false,
+   "loss": 2,
+   "lossRoll": {
+    "expr": "1D3",
+    "total": 2,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 3,
+      "rolls": [
+       2
+      ]
+     }
+    ]
+   },
+   "before": 3,
+   "after": 1,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    6
+   ],
+   [
+    10,
+    1
+   ],
+   [
+    3,
+    2
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 3,
+   "dayStartSan": 20,
+   "lostToday": 0,
+   "loss": "1/1D6+1"
+  },
+  "out": {
+   "roll": {
+    "value": 32,
+    "units": 2,
+    "tens": [
+     3
+    ],
+    "bonus": 0
+   },
+   "success": false,
+   "fumble": false,
+   "loss": 3,
+   "lossRoll": {
+    "expr": "1D6+1",
+    "total": 3,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 6,
+      "rolls": [
+       2
+      ]
+     }
+    ]
+   },
+   "before": 3,
+   "after": 0,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": true
+  },
+  "rolls": [
+   [
+    10,
+    2
+   ],
+   [
+    10,
+    3
+   ],
+   [
+    6,
+    2
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 3,
+   "dayStartSan": 20,
+   "lostToday": 0,
+   "loss": "1/1D6+1"
+  },
+  "out": {
+   "roll": {
+    "value": 83,
+    "units": 3,
+    "tens": [
+     8
+    ],
+    "bonus": 0
+   },
+   "success": false,
+   "fumble": false,
+   "loss": 2,
+   "lossRoll": {
+    "expr": "1D6+1",
+    "total": 2,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 6,
+      "rolls": [
+       1
+      ]
+     }
+    ]
+   },
+   "before": 3,
+   "after": 1,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    3
+   ],
+   [
+    10,
+    8
+   ],
+   [
+    6,
+    1
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 3,
+   "dayStartSan": 20,
+   "lostToday": 0,
+   "loss": "1/1D6+1"
+  },
+  "out": {
+   "roll": {
+    "value": 44,
+    "units": 4,
+    "tens": [
+     4
+    ],
+    "bonus": 0
+   },
+   "success": false,
+   "fumble": false,
+   "loss": 2,
+   "lossRoll": {
+    "expr": "1D6+1",
+    "total": 2,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 6,
+      "rolls": [
+       1
+      ]
+     }
+    ]
+   },
+   "before": 3,
+   "after": 1,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    4
+   ],
+   [
+    10,
+    4
+   ],
+   [
+    6,
+    1
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 3,
+   "dayStartSan": 20,
+   "lostToday": 0,
+   "loss": "1/1D6+1"
+  },
+  "out": {
+   "roll": {
+    "value": 98,
+    "units": 8,
+    "tens": [
+     9
+    ],
+    "bonus": 0
+   },
+   "success": false,
+   "fumble": true,
+   "loss": 3,
+   "lossRoll": null,
+   "before": 3,
+   "after": 0,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": true
+  },
+  "rolls": [
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    9
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 3,
+   "dayStartSan": 20,
+   "lostToday": 0,
+   "loss": "1D6/1D20"
+  },
+  "out": {
+   "roll": {
+    "value": 52,
+    "units": 2,
+    "tens": [
+     5
+    ],
+    "bonus": 0
+   },
+   "success": false,
+   "fumble": false,
+   "loss": 3,
+   "lossRoll": {
+    "expr": "1D20",
+    "total": 6,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 20,
+      "rolls": [
+       6
+      ]
+     }
+    ]
+   },
+   "before": 3,
+   "after": 0,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": true
+  },
+  "rolls": [
+   [
+    10,
+    2
+   ],
+   [
+    10,
+    5
+   ],
+   [
+    20,
+    6
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 3,
+   "dayStartSan": 20,
+   "lostToday": 0,
+   "loss": "1D6/1D20"
+  },
+  "out": {
+   "roll": {
+    "value": 15,
+    "units": 5,
+    "tens": [
+     1
+    ],
+    "bonus": 0
+   },
+   "success": false,
+   "fumble": false,
+   "loss": 3,
+   "lossRoll": {
+    "expr": "1D20",
+    "total": 17,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 20,
+      "rolls": [
+       17
+      ]
+     }
+    ]
+   },
+   "before": 3,
+   "after": 0,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": true
+  },
+  "rolls": [
+   [
+    10,
+    5
+   ],
+   [
+    10,
+    1
+   ],
+   [
+    20,
+    17
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 3,
+   "dayStartSan": 20,
+   "lostToday": 0,
+   "loss": "1D6/1D20"
+  },
+  "out": {
+   "roll": {
+    "value": 91,
+    "units": 1,
+    "tens": [
+     9
+    ],
+    "bonus": 0
+   },
+   "success": false,
+   "fumble": false,
+   "loss": 2,
+   "lossRoll": {
+    "expr": "1D20",
+    "total": 2,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 20,
+      "rolls": [
+       2
+      ]
+     }
+    ]
+   },
+   "before": 3,
+   "after": 1,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    1
+   ],
+   [
+    10,
+    9
+   ],
+   [
+    20,
+    2
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 3,
+   "dayStartSan": 20,
+   "lostToday": 0,
+   "loss": "1D6/1D20"
+  },
+  "out": {
+   "roll": {
+    "value": 92,
+    "units": 2,
+    "tens": [
+     9
+    ],
+    "bonus": 0
+   },
+   "success": false,
+   "fumble": false,
+   "loss": 3,
+   "lossRoll": {
+    "expr": "1D20",
+    "total": 13,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 20,
+      "rolls": [
+       13
+      ]
+     }
+    ]
+   },
+   "before": 3,
+   "after": 0,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": true
+  },
+  "rolls": [
+   [
+    10,
+    2
+   ],
+   [
+    10,
+    9
+   ],
+   [
+    20,
+    13
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 3,
+   "dayStartSan": 20,
+   "lostToday": 0,
+   "loss": "5/1D100"
+  },
+  "out": {
+   "roll": {
+    "value": 25,
+    "units": 5,
+    "tens": [
+     2
+    ],
+    "bonus": 0
+   },
+   "success": false,
+   "fumble": false,
+   "loss": 3,
+   "lossRoll": {
+    "expr": "1D100",
+    "total": 36,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 100,
+      "rolls": [
+       36
+      ]
+     }
+    ]
+   },
+   "before": 3,
+   "after": 0,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": true
+  },
+  "rolls": [
+   [
+    10,
+    5
+   ],
+   [
+    10,
+    2
+   ],
+   [
+    100,
+    36
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 3,
+   "dayStartSan": 20,
+   "lostToday": 0,
+   "loss": "5/1D100"
+  },
+  "out": {
+   "roll": {
+    "value": 15,
+    "units": 5,
+    "tens": [
+     1
+    ],
+    "bonus": 0
+   },
+   "success": false,
+   "fumble": false,
+   "loss": 3,
+   "lossRoll": {
+    "expr": "1D100",
+    "total": 37,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 100,
+      "rolls": [
+       37
+      ]
+     }
+    ]
+   },
+   "before": 3,
+   "after": 0,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": true
+  },
+  "rolls": [
+   [
+    10,
+    5
+   ],
+   [
+    10,
+    1
+   ],
+   [
+    100,
+    37
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 3,
+   "dayStartSan": 20,
+   "lostToday": 0,
+   "loss": "5/1D100"
+  },
+  "out": {
+   "roll": {
+    "value": 52,
+    "units": 2,
+    "tens": [
+     5
+    ],
+    "bonus": 0
+   },
+   "success": false,
+   "fumble": false,
+   "loss": 3,
+   "lossRoll": {
+    "expr": "1D100",
+    "total": 67,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 100,
+      "rolls": [
+       67
+      ]
+     }
+    ]
+   },
+   "before": 3,
+   "after": 0,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": true
+  },
+  "rolls": [
+   [
+    10,
+    2
+   ],
+   [
+    10,
+    5
+   ],
+   [
+    100,
+    67
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 3,
+   "dayStartSan": 20,
+   "lostToday": 0,
+   "loss": "5/1D100"
+  },
+  "out": {
+   "roll": {
+    "value": 27,
+    "units": 7,
+    "tens": [
+     2
+    ],
+    "bonus": 0
+   },
+   "success": false,
+   "fumble": false,
+   "loss": 3,
+   "lossRoll": {
+    "expr": "1D100",
+    "total": 73,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 100,
+      "rolls": [
+       73
+      ]
+     }
+    ]
+   },
+   "before": 3,
+   "after": 0,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": true
+  },
+  "rolls": [
+   [
+    10,
+    7
+   ],
+   [
+    10,
+    2
+   ],
+   [
+    100,
+    73
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 30,
+   "dayStartSan": 30,
+   "lostToday": 0,
+   "bonus": -1,
+   "loss": "0/1D3"
+  },
+  "out": {
+   "roll": {
+    "value": 74,
+    "units": 4,
+    "tens": [
+     4,
+     7
+    ],
+    "bonus": -1
+   },
+   "success": false,
+   "fumble": false,
+   "loss": 1,
+   "lossRoll": {
+    "expr": "1D3",
+    "total": 1,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 3,
+      "rolls": [
+       1
+      ]
+     }
+    ]
+   },
+   "before": 30,
+   "after": 29,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    4
+   ],
+   [
+    10,
+    4
+   ],
+   [
+    10,
+    7
+   ],
+   [
+    3,
+    1
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 30,
+   "dayStartSan": 30,
+   "lostToday": 0,
+   "bonus": -1,
+   "loss": "0/1D3"
+  },
+  "out": {
+   "roll": {
+    "value": 72,
+    "units": 2,
+    "tens": [
+     7,
+     7
+    ],
+    "bonus": -1
+   },
+   "success": false,
+   "fumble": false,
+   "loss": 3,
+   "lossRoll": {
+    "expr": "1D3",
+    "total": 3,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 3,
+      "rolls": [
+       3
+      ]
+     }
+    ]
+   },
+   "before": 30,
+   "after": 27,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    2
+   ],
+   [
+    10,
+    7
+   ],
+   [
+    10,
+    7
+   ],
+   [
+    3,
+    3
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 30,
+   "dayStartSan": 30,
+   "lostToday": 0,
+   "bonus": -1,
+   "loss": "0/1D3"
+  },
+  "out": {
+   "roll": {
+    "value": 54,
+    "units": 4,
+    "tens": [
+     3,
+     5
+    ],
+    "bonus": -1
+   },
+   "success": false,
+   "fumble": false,
+   "loss": 3,
+   "lossRoll": {
+    "expr": "1D3",
+    "total": 3,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 3,
+      "rolls": [
+       3
+      ]
+     }
+    ]
+   },
+   "before": 30,
+   "after": 27,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    4
+   ],
+   [
+    10,
+    3
+   ],
+   [
+    10,
+    5
+   ],
+   [
+    3,
+    3
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 30,
+   "dayStartSan": 30,
+   "lostToday": 0,
+   "bonus": -1,
+   "loss": "0/1D3"
+  },
+  "out": {
+   "roll": {
+    "value": 83,
+    "units": 3,
+    "tens": [
+     8,
+     8
+    ],
+    "bonus": -1
+   },
+   "success": false,
+   "fumble": false,
+   "loss": 2,
+   "lossRoll": {
+    "expr": "1D3",
+    "total": 2,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 3,
+      "rolls": [
+       2
+      ]
+     }
+    ]
+   },
+   "before": 30,
+   "after": 28,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    3
+   ],
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    8
+   ],
+   [
+    3,
+    2
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 30,
+   "dayStartSan": 30,
+   "lostToday": 0,
+   "bonus": -1,
+   "loss": "1/1D6+1"
+  },
+  "out": {
+   "roll": {
+    "value": 65,
+    "units": 5,
+    "tens": [
+     6,
+     5
+    ],
+    "bonus": -1
+   },
+   "success": false,
+   "fumble": false,
+   "loss": 2,
+   "lossRoll": {
+    "expr": "1D6+1",
+    "total": 2,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 6,
+      "rolls": [
+       1
+      ]
+     }
+    ]
+   },
+   "before": 30,
+   "after": 28,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    5
+   ],
+   [
+    10,
+    6
+   ],
+   [
+    10,
+    5
+   ],
+   [
+    6,
+    1
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 30,
+   "dayStartSan": 30,
+   "lostToday": 0,
+   "bonus": -1,
+   "loss": "1/1D6+1"
+  },
+  "out": {
+   "roll": {
+    "value": 92,
+    "units": 2,
+    "tens": [
+     9,
+     3
+    ],
+    "bonus": -1
+   },
+   "success": false,
+   "fumble": false,
+   "loss": 3,
+   "lossRoll": {
+    "expr": "1D6+1",
+    "total": 3,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 6,
+      "rolls": [
+       2
+      ]
+     }
+    ]
+   },
+   "before": 30,
+   "after": 27,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    2
+   ],
+   [
+    10,
+    9
+   ],
+   [
+    10,
+    3
+   ],
+   [
+    6,
+    2
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 30,
+   "dayStartSan": 30,
+   "lostToday": 0,
+   "bonus": -1,
+   "loss": "1/1D6+1"
+  },
+  "out": {
+   "roll": {
+    "value": 61,
+    "units": 1,
+    "tens": [
+     6,
+     4
+    ],
+    "bonus": -1
+   },
+   "success": false,
+   "fumble": false,
+   "loss": 2,
+   "lossRoll": {
+    "expr": "1D6+1",
+    "total": 2,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 6,
+      "rolls": [
+       1
+      ]
+     }
+    ]
+   },
+   "before": 30,
+   "after": 28,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    1
+   ],
+   [
+    10,
+    6
+   ],
+   [
+    10,
+    4
+   ],
+   [
+    6,
+    1
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 30,
+   "dayStartSan": 30,
+   "lostToday": 0,
+   "bonus": -1,
+   "loss": "1/1D6+1"
+  },
+  "out": {
+   "roll": {
+    "value": 79,
+    "units": 9,
+    "tens": [
+     7,
+     5
+    ],
+    "bonus": -1
+   },
+   "success": false,
+   "fumble": false,
+   "loss": 4,
+   "lossRoll": {
+    "expr": "1D6+1",
+    "total": 4,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 6,
+      "rolls": [
+       3
+      ]
+     }
+    ]
+   },
+   "before": 30,
+   "after": 26,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    9
+   ],
+   [
+    10,
+    7
+   ],
+   [
+    10,
+    5
+   ],
+   [
+    6,
+    3
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 30,
+   "dayStartSan": 30,
+   "lostToday": 0,
+   "bonus": -1,
+   "loss": "1D6/1D20"
+  },
+  "out": {
+   "roll": {
+    "value": 61,
+    "units": 1,
+    "tens": [
+     0,
+     6
+    ],
+    "bonus": -1
+   },
+   "success": false,
+   "fumble": false,
+   "loss": 9,
+   "lossRoll": {
+    "expr": "1D20",
+    "total": 9,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 20,
+      "rolls": [
+       9
+      ]
+     }
+    ]
+   },
+   "before": 30,
+   "after": 21,
+   "needsIntCheck": true,
+   "indefinite": true,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    1
+   ],
+   [
+    10,
+    10
+   ],
+   [
+    10,
+    6
+   ],
+   [
+    20,
+    9
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 30,
+   "dayStartSan": 30,
+   "lostToday": 0,
+   "bonus": -1,
+   "loss": "1D6/1D20"
+  },
+  "out": {
+   "roll": {
+    "value": 34,
+    "units": 4,
+    "tens": [
+     3,
+     0
+    ],
+    "bonus": -1
+   },
+   "success": false,
+   "fumble": false,
+   "loss": 19,
+   "lossRoll": {
+    "expr": "1D20",
+    "total": 19,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 20,
+      "rolls": [
+       19
+      ]
+     }
+    ]
+   },
+   "before": 30,
+   "after": 11,
+   "needsIntCheck": true,
+   "indefinite": true,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    4
+   ],
+   [
+    10,
+    3
+   ],
+   [
+    10,
+    10
+   ],
+   [
+    20,
+    19
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 30,
+   "dayStartSan": 30,
+   "lostToday": 0,
+   "bonus": -1,
+   "loss": "1D6/1D20"
+  },
+  "out": {
+   "roll": {
+    "value": 98,
+    "units": 8,
+    "tens": [
+     9,
+     0
+    ],
+    "bonus": -1
+   },
+   "success": false,
+   "fumble": true,
+   "loss": 20,
+   "lossRoll": null,
+   "before": 30,
+   "after": 10,
+   "needsIntCheck": true,
+   "indefinite": true,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    9
+   ],
+   [
+    10,
+    10
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 30,
+   "dayStartSan": 30,
+   "lostToday": 0,
+   "bonus": -1,
+   "loss": "1D6/1D20"
+  },
+  "out": {
+   "roll": {
+    "value": 68,
+    "units": 8,
+    "tens": [
+     6,
+     1
+    ],
+    "bonus": -1
+   },
+   "success": false,
+   "fumble": false,
+   "loss": 18,
+   "lossRoll": {
+    "expr": "1D20",
+    "total": 18,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 20,
+      "rolls": [
+       18
+      ]
+     }
+    ]
+   },
+   "before": 30,
+   "after": 12,
+   "needsIntCheck": true,
+   "indefinite": true,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    6
+   ],
+   [
+    10,
+    1
+   ],
+   [
+    20,
+    18
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 30,
+   "dayStartSan": 30,
+   "lostToday": 0,
+   "bonus": -1,
+   "loss": "5/1D100"
+  },
+  "out": {
+   "roll": {
+    "value": 95,
+    "units": 5,
+    "tens": [
+     6,
+     9
+    ],
+    "bonus": -1
+   },
+   "success": false,
+   "fumble": false,
+   "loss": 30,
+   "lossRoll": {
+    "expr": "1D100",
+    "total": 94,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 100,
+      "rolls": [
+       94
+      ]
+     }
+    ]
+   },
+   "before": 30,
+   "after": 0,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": true
+  },
+  "rolls": [
+   [
+    10,
+    5
+   ],
+   [
+    10,
+    6
+   ],
+   [
+    10,
+    9
+   ],
+   [
+    100,
+    94
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 30,
+   "dayStartSan": 30,
+   "lostToday": 0,
+   "bonus": -1,
+   "loss": "5/1D100"
+  },
+  "out": {
+   "roll": {
+    "value": 81,
+    "units": 1,
+    "tens": [
+     4,
+     8
+    ],
+    "bonus": -1
+   },
+   "success": false,
+   "fumble": false,
+   "loss": 13,
+   "lossRoll": {
+    "expr": "1D100",
+    "total": 13,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 100,
+      "rolls": [
+       13
+      ]
+     }
+    ]
+   },
+   "before": 30,
+   "after": 17,
+   "needsIntCheck": true,
+   "indefinite": true,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    1
+   ],
+   [
+    10,
+    4
+   ],
+   [
+    10,
+    8
+   ],
+   [
+    100,
+    13
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 30,
+   "dayStartSan": 30,
+   "lostToday": 0,
+   "bonus": -1,
+   "loss": "5/1D100"
+  },
+  "out": {
+   "roll": {
+    "value": 76,
+    "units": 6,
+    "tens": [
+     7,
+     7
+    ],
+    "bonus": -1
+   },
+   "success": false,
+   "fumble": false,
+   "loss": 30,
+   "lossRoll": {
+    "expr": "1D100",
+    "total": 38,
+    "groups": [
+     {
+      "count": 1,
+      "sides": 100,
+      "rolls": [
+       38
+      ]
+     }
+    ]
+   },
+   "before": 30,
+   "after": 0,
+   "needsIntCheck": false,
+   "indefinite": false,
+   "permanent": true
+  },
+  "rolls": [
+   [
+    10,
+    6
+   ],
+   [
+    10,
+    7
+   ],
+   [
+    10,
+    7
+   ],
+   [
+    100,
+    38
+   ]
+  ]
+ },
+ {
+  "fn": "sanCheck",
+  "in": {
+   "san": 30,
+   "dayStartSan": 30,
+   "lostToday": 0,
+   "bonus": -1,
+   "loss": "5/1D100"
+  },
+  "out": {
+   "roll": {
+    "value": 13,
+    "units": 3,
+    "tens": [
+     1,
+     1
+    ],
+    "bonus": -1
+   },
+   "success": true,
+   "fumble": false,
+   "loss": 5,
+   "lossRoll": {
+    "expr": "5",
+    "total": 5,
+    "groups": []
+   },
+   "before": 30,
+   "after": 25,
+   "needsIntCheck": true,
+   "indefinite": false,
+   "permanent": false
+  },
+  "rolls": [
+   [
+    10,
+    3
+   ],
+   [
+    10,
+    1
+   ],
+   [
+    10,
+    1
+   ]
+  ]
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 11,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 0,
+   "armor": 0
+  },
+  "out": {
+   "damage": 0,
+   "hp": 11,
+   "hpMax": 11,
+   "majorWound": false,
+   "life": "ok",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 11,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 0,
+   "armor": 3
+  },
+  "out": {
+   "damage": 0,
+   "hp": 11,
+   "hpMax": 11,
+   "majorWound": false,
+   "life": "ok",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 11,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 2,
+   "armor": 0
+  },
+  "out": {
+   "damage": 2,
+   "hp": 9,
+   "hpMax": 11,
+   "majorWound": false,
+   "life": "ok",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 11,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 2,
+   "armor": 3
+  },
+  "out": {
+   "damage": 0,
+   "hp": 11,
+   "hpMax": 11,
+   "majorWound": false,
+   "life": "ok",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 11,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 5,
+   "armor": 0
+  },
+  "out": {
+   "damage": 5,
+   "hp": 6,
+   "hpMax": 11,
+   "majorWound": false,
+   "life": "ok",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 11,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 5,
+   "armor": 3
+  },
+  "out": {
+   "damage": 2,
+   "hp": 9,
+   "hpMax": 11,
+   "majorWound": false,
+   "life": "ok",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 11,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 6,
+   "armor": 0
+  },
+  "out": {
+   "damage": 6,
+   "hp": 5,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "ok",
+   "newMajorWound": true,
+   "needsConCheck": true
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 11,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 6,
+   "armor": 3
+  },
+  "out": {
+   "damage": 3,
+   "hp": 8,
+   "hpMax": 11,
+   "majorWound": false,
+   "life": "ok",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 11,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 11,
+   "armor": 0
+  },
+  "out": {
+   "damage": 11,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dying",
+   "newMajorWound": true,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 11,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 11,
+   "armor": 3
+  },
+  "out": {
+   "damage": 8,
+   "hp": 3,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "ok",
+   "newMajorWound": true,
+   "needsConCheck": true
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 11,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 12,
+   "armor": 0
+  },
+  "out": {
+   "damage": 12,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dead",
+   "newMajorWound": true,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 11,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 12,
+   "armor": 3
+  },
+  "out": {
+   "damage": 9,
+   "hp": 2,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "ok",
+   "newMajorWound": true,
+   "needsConCheck": true
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 11,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 0,
+   "armor": 0
+  },
+  "out": {
+   "damage": 0,
+   "hp": 11,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "ok",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 11,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 0,
+   "armor": 3
+  },
+  "out": {
+   "damage": 0,
+   "hp": 11,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "ok",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 11,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 2,
+   "armor": 0
+  },
+  "out": {
+   "damage": 2,
+   "hp": 9,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "ok",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 11,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 2,
+   "armor": 3
+  },
+  "out": {
+   "damage": 0,
+   "hp": 11,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "ok",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 11,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 5,
+   "armor": 0
+  },
+  "out": {
+   "damage": 5,
+   "hp": 6,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "ok",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 11,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 5,
+   "armor": 3
+  },
+  "out": {
+   "damage": 2,
+   "hp": 9,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "ok",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 11,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 6,
+   "armor": 0
+  },
+  "out": {
+   "damage": 6,
+   "hp": 5,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "ok",
+   "newMajorWound": true,
+   "needsConCheck": true
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 11,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 6,
+   "armor": 3
+  },
+  "out": {
+   "damage": 3,
+   "hp": 8,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "ok",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 11,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 11,
+   "armor": 0
+  },
+  "out": {
+   "damage": 11,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dying",
+   "newMajorWound": true,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 11,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 11,
+   "armor": 3
+  },
+  "out": {
+   "damage": 8,
+   "hp": 3,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "ok",
+   "newMajorWound": true,
+   "needsConCheck": true
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 11,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 12,
+   "armor": 0
+  },
+  "out": {
+   "damage": 12,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dead",
+   "newMajorWound": true,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 11,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 12,
+   "armor": 3
+  },
+  "out": {
+   "damage": 9,
+   "hp": 2,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "ok",
+   "newMajorWound": true,
+   "needsConCheck": true
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 6,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 0,
+   "armor": 0
+  },
+  "out": {
+   "damage": 0,
+   "hp": 6,
+   "hpMax": 11,
+   "majorWound": false,
+   "life": "ok",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 6,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 0,
+   "armor": 3
+  },
+  "out": {
+   "damage": 0,
+   "hp": 6,
+   "hpMax": 11,
+   "majorWound": false,
+   "life": "ok",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 6,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 2,
+   "armor": 0
+  },
+  "out": {
+   "damage": 2,
+   "hp": 4,
+   "hpMax": 11,
+   "majorWound": false,
+   "life": "ok",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 6,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 2,
+   "armor": 3
+  },
+  "out": {
+   "damage": 0,
+   "hp": 6,
+   "hpMax": 11,
+   "majorWound": false,
+   "life": "ok",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 6,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 5,
+   "armor": 0
+  },
+  "out": {
+   "damage": 5,
+   "hp": 1,
+   "hpMax": 11,
+   "majorWound": false,
+   "life": "ok",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 6,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 5,
+   "armor": 3
+  },
+  "out": {
+   "damage": 2,
+   "hp": 4,
+   "hpMax": 11,
+   "majorWound": false,
+   "life": "ok",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 6,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 6,
+   "armor": 0
+  },
+  "out": {
+   "damage": 6,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dying",
+   "newMajorWound": true,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 6,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 6,
+   "armor": 3
+  },
+  "out": {
+   "damage": 3,
+   "hp": 3,
+   "hpMax": 11,
+   "majorWound": false,
+   "life": "ok",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 6,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 11,
+   "armor": 0
+  },
+  "out": {
+   "damage": 11,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dying",
+   "newMajorWound": true,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 6,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 11,
+   "armor": 3
+  },
+  "out": {
+   "damage": 8,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dying",
+   "newMajorWound": true,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 6,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 12,
+   "armor": 0
+  },
+  "out": {
+   "damage": 12,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dead",
+   "newMajorWound": true,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 6,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 12,
+   "armor": 3
+  },
+  "out": {
+   "damage": 9,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dying",
+   "newMajorWound": true,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 6,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 0,
+   "armor": 0
+  },
+  "out": {
+   "damage": 0,
+   "hp": 6,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "ok",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 6,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 0,
+   "armor": 3
+  },
+  "out": {
+   "damage": 0,
+   "hp": 6,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "ok",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 6,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 2,
+   "armor": 0
+  },
+  "out": {
+   "damage": 2,
+   "hp": 4,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "ok",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 6,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 2,
+   "armor": 3
+  },
+  "out": {
+   "damage": 0,
+   "hp": 6,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "ok",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 6,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 5,
+   "armor": 0
+  },
+  "out": {
+   "damage": 5,
+   "hp": 1,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "ok",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 6,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 5,
+   "armor": 3
+  },
+  "out": {
+   "damage": 2,
+   "hp": 4,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "ok",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 6,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 6,
+   "armor": 0
+  },
+  "out": {
+   "damage": 6,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dying",
+   "newMajorWound": true,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 6,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 6,
+   "armor": 3
+  },
+  "out": {
+   "damage": 3,
+   "hp": 3,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "ok",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 6,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 11,
+   "armor": 0
+  },
+  "out": {
+   "damage": 11,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dying",
+   "newMajorWound": true,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 6,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 11,
+   "armor": 3
+  },
+  "out": {
+   "damage": 8,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dying",
+   "newMajorWound": true,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 6,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 12,
+   "armor": 0
+  },
+  "out": {
+   "damage": 12,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dead",
+   "newMajorWound": true,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 6,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 12,
+   "armor": 3
+  },
+  "out": {
+   "damage": 9,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dying",
+   "newMajorWound": true,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 3,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 0,
+   "armor": 0
+  },
+  "out": {
+   "damage": 0,
+   "hp": 3,
+   "hpMax": 11,
+   "majorWound": false,
+   "life": "ok",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 3,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 0,
+   "armor": 3
+  },
+  "out": {
+   "damage": 0,
+   "hp": 3,
+   "hpMax": 11,
+   "majorWound": false,
+   "life": "ok",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 3,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 2,
+   "armor": 0
+  },
+  "out": {
+   "damage": 2,
+   "hp": 1,
+   "hpMax": 11,
+   "majorWound": false,
+   "life": "ok",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 3,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 2,
+   "armor": 3
+  },
+  "out": {
+   "damage": 0,
+   "hp": 3,
+   "hpMax": 11,
+   "majorWound": false,
+   "life": "ok",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 3,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 5,
+   "armor": 0
+  },
+  "out": {
+   "damage": 5,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": false,
+   "life": "unconscious",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 3,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 5,
+   "armor": 3
+  },
+  "out": {
+   "damage": 2,
+   "hp": 1,
+   "hpMax": 11,
+   "majorWound": false,
+   "life": "ok",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 3,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 6,
+   "armor": 0
+  },
+  "out": {
+   "damage": 6,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dying",
+   "newMajorWound": true,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 3,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 6,
+   "armor": 3
+  },
+  "out": {
+   "damage": 3,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": false,
+   "life": "unconscious",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 3,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 11,
+   "armor": 0
+  },
+  "out": {
+   "damage": 11,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dying",
+   "newMajorWound": true,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 3,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 11,
+   "armor": 3
+  },
+  "out": {
+   "damage": 8,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dying",
+   "newMajorWound": true,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 3,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 12,
+   "armor": 0
+  },
+  "out": {
+   "damage": 12,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dead",
+   "newMajorWound": true,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 3,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 12,
+   "armor": 3
+  },
+  "out": {
+   "damage": 9,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dying",
+   "newMajorWound": true,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 3,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 0,
+   "armor": 0
+  },
+  "out": {
+   "damage": 0,
+   "hp": 3,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "ok",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 3,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 0,
+   "armor": 3
+  },
+  "out": {
+   "damage": 0,
+   "hp": 3,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "ok",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 3,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 2,
+   "armor": 0
+  },
+  "out": {
+   "damage": 2,
+   "hp": 1,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "ok",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 3,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 2,
+   "armor": 3
+  },
+  "out": {
+   "damage": 0,
+   "hp": 3,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "ok",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 3,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 5,
+   "armor": 0
+  },
+  "out": {
+   "damage": 5,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dying",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 3,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 5,
+   "armor": 3
+  },
+  "out": {
+   "damage": 2,
+   "hp": 1,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "ok",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 3,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 6,
+   "armor": 0
+  },
+  "out": {
+   "damage": 6,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dying",
+   "newMajorWound": true,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 3,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 6,
+   "armor": 3
+  },
+  "out": {
+   "damage": 3,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dying",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 3,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 11,
+   "armor": 0
+  },
+  "out": {
+   "damage": 11,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dying",
+   "newMajorWound": true,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 3,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 11,
+   "armor": 3
+  },
+  "out": {
+   "damage": 8,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dying",
+   "newMajorWound": true,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 3,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 12,
+   "armor": 0
+  },
+  "out": {
+   "damage": 12,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dead",
+   "newMajorWound": true,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 3,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 12,
+   "armor": 3
+  },
+  "out": {
+   "damage": 9,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dying",
+   "newMajorWound": true,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 0,
+   "armor": 0
+  },
+  "out": {
+   "damage": 0,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": false,
+   "life": "unconscious",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 0,
+   "armor": 3
+  },
+  "out": {
+   "damage": 0,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": false,
+   "life": "unconscious",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 2,
+   "armor": 0
+  },
+  "out": {
+   "damage": 2,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": false,
+   "life": "unconscious",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 2,
+   "armor": 3
+  },
+  "out": {
+   "damage": 0,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": false,
+   "life": "unconscious",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 5,
+   "armor": 0
+  },
+  "out": {
+   "damage": 5,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": false,
+   "life": "unconscious",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 5,
+   "armor": 3
+  },
+  "out": {
+   "damage": 2,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": false,
+   "life": "unconscious",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 6,
+   "armor": 0
+  },
+  "out": {
+   "damage": 6,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dying",
+   "newMajorWound": true,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 6,
+   "armor": 3
+  },
+  "out": {
+   "damage": 3,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": false,
+   "life": "unconscious",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 11,
+   "armor": 0
+  },
+  "out": {
+   "damage": 11,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dying",
+   "newMajorWound": true,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 11,
+   "armor": 3
+  },
+  "out": {
+   "damage": 8,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dying",
+   "newMajorWound": true,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 12,
+   "armor": 0
+  },
+  "out": {
+   "damage": 12,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dead",
+   "newMajorWound": true,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": false,
+   "damage": 12,
+   "armor": 3
+  },
+  "out": {
+   "damage": 9,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dying",
+   "newMajorWound": true,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 0,
+   "armor": 0
+  },
+  "out": {
+   "damage": 0,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dying",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 0,
+   "armor": 3
+  },
+  "out": {
+   "damage": 0,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dying",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 2,
+   "armor": 0
+  },
+  "out": {
+   "damage": 2,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dying",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 2,
+   "armor": 3
+  },
+  "out": {
+   "damage": 0,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dying",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 5,
+   "armor": 0
+  },
+  "out": {
+   "damage": 5,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dying",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 5,
+   "armor": 3
+  },
+  "out": {
+   "damage": 2,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dying",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 6,
+   "armor": 0
+  },
+  "out": {
+   "damage": 6,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dying",
+   "newMajorWound": true,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 6,
+   "armor": 3
+  },
+  "out": {
+   "damage": 3,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dying",
+   "newMajorWound": false,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 11,
+   "armor": 0
+  },
+  "out": {
+   "damage": 11,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dying",
+   "newMajorWound": true,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 11,
+   "armor": 3
+  },
+  "out": {
+   "damage": 8,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dying",
+   "newMajorWound": true,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 12,
+   "armor": 0
+  },
+  "out": {
+   "damage": 12,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dead",
+   "newMajorWound": true,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "applyDamage",
+  "in": {
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "damage": 12,
+   "armor": 3
+  },
+  "out": {
+   "damage": 9,
+   "hp": 0,
+   "hpMax": 11,
+   "majorWound": true,
+   "life": "dying",
+   "newMajorWound": true,
+   "needsConCheck": false
+  }
+ },
+ {
+  "fn": "improveSkill",
+  "in": 5,
+  "out": {
+   "roll": 38,
+   "gain": 3,
+   "value": 8,
+   "sanGain": 0
+  },
+  "rolls": [
+   [
+    100,
+    38
+   ],
+   [
+    10,
+    3
+   ]
+  ]
+ },
+ {
+  "fn": "improveSkill",
+  "in": 5,
+  "out": {
+   "roll": 27,
+   "gain": 8,
+   "value": 13,
+   "sanGain": 0
+  },
+  "rolls": [
+   [
+    100,
+    27
+   ],
+   [
+    10,
+    8
+   ]
+  ]
+ },
+ {
+  "fn": "improveSkill",
+  "in": 5,
+  "out": {
+   "roll": 44,
+   "gain": 5,
+   "value": 10,
+   "sanGain": 0
+  },
+  "rolls": [
+   [
+    100,
+    44
+   ],
+   [
+    10,
+    5
+   ]
+  ]
+ },
+ {
+  "fn": "improveSkill",
+  "in": 5,
+  "out": {
+   "roll": 91,
+   "gain": 5,
+   "value": 10,
+   "sanGain": 0
+  },
+  "rolls": [
+   [
+    100,
+    91
+   ],
+   [
+    10,
+    5
+   ]
+  ]
+ },
+ {
+  "fn": "improveSkill",
+  "in": 5,
+  "out": {
+   "roll": 38,
+   "gain": 8,
+   "value": 13,
+   "sanGain": 0
+  },
+  "rolls": [
+   [
+    100,
+    38
+   ],
+   [
+    10,
+    8
+   ]
+  ]
+ },
+ {
+  "fn": "improveSkill",
+  "in": 60,
+  "out": {
+   "roll": 95,
+   "gain": 9,
+   "value": 69,
+   "sanGain": 0
+  },
+  "rolls": [
+   [
+    100,
+    95
+   ],
+   [
+    10,
+    9
+   ]
+  ]
+ },
+ {
+  "fn": "improveSkill",
+  "in": 60,
+  "out": {
+   "roll": 10,
+   "gain": 0,
+   "value": 60,
+   "sanGain": 0
+  },
+  "rolls": [
+   [
+    100,
+    10
+   ]
+  ]
+ },
+ {
+  "fn": "improveSkill",
+  "in": 60,
+  "out": {
+   "roll": 21,
+   "gain": 0,
+   "value": 60,
+   "sanGain": 0
+  },
+  "rolls": [
+   [
+    100,
+    21
+   ]
+  ]
+ },
+ {
+  "fn": "improveSkill",
+  "in": 60,
+  "out": {
+   "roll": 99,
+   "gain": 10,
+   "value": 70,
+   "sanGain": 0
+  },
+  "rolls": [
+   [
+    100,
+    99
+   ],
+   [
+    10,
+    10
+   ]
+  ]
+ },
+ {
+  "fn": "improveSkill",
+  "in": 60,
+  "out": {
+   "roll": 36,
+   "gain": 0,
+   "value": 60,
+   "sanGain": 0
+  },
+  "rolls": [
+   [
+    100,
+    36
+   ]
+  ]
+ },
+ {
+  "fn": "improveSkill",
+  "in": 85,
+  "out": {
+   "roll": 45,
+   "gain": 0,
+   "value": 85,
+   "sanGain": 0
+  },
+  "rolls": [
+   [
+    100,
+    45
+   ]
+  ]
+ },
+ {
+  "fn": "improveSkill",
+  "in": 85,
+  "out": {
+   "roll": 14,
+   "gain": 0,
+   "value": 85,
+   "sanGain": 0
+  },
+  "rolls": [
+   [
+    100,
+    14
+   ]
+  ]
+ },
+ {
+  "fn": "improveSkill",
+  "in": 85,
+  "out": {
+   "roll": 88,
+   "gain": 6,
+   "value": 91,
+   "sanGain": 8
+  },
+  "rolls": [
+   [
+    100,
+    88
+   ],
+   [
+    10,
+    6
+   ],
+   [
+    6,
+    6
+   ],
+   [
+    6,
+    2
+   ]
+  ]
+ },
+ {
+  "fn": "improveSkill",
+  "in": 85,
+  "out": {
+   "roll": 88,
+   "gain": 6,
+   "value": 91,
+   "sanGain": 8
+  },
+  "rolls": [
+   [
+    100,
+    88
+   ],
+   [
+    10,
+    6
+   ],
+   [
+    6,
+    2
+   ],
+   [
+    6,
+    6
+   ]
+  ]
+ },
+ {
+  "fn": "improveSkill",
+  "in": 85,
+  "out": {
+   "roll": 83,
+   "gain": 0,
+   "value": 85,
+   "sanGain": 0
+  },
+  "rolls": [
+   [
+    100,
+    83
+   ]
+  ]
+ },
+ {
+  "fn": "improveSkill",
+  "in": 89,
+  "out": {
+   "roll": 57,
+   "gain": 0,
+   "value": 89,
+   "sanGain": 0
+  },
+  "rolls": [
+   [
+    100,
+    57
+   ]
+  ]
+ },
+ {
+  "fn": "improveSkill",
+  "in": 89,
+  "out": {
+   "roll": 14,
+   "gain": 0,
+   "value": 89,
+   "sanGain": 0
+  },
+  "rolls": [
+   [
+    100,
+    14
+   ]
+  ]
+ },
+ {
+  "fn": "improveSkill",
+  "in": 89,
+  "out": {
+   "roll": 85,
+   "gain": 0,
+   "value": 89,
+   "sanGain": 0
+  },
+  "rolls": [
+   [
+    100,
+    85
+   ]
+  ]
+ },
+ {
+  "fn": "improveSkill",
+  "in": 89,
+  "out": {
+   "roll": 52,
+   "gain": 0,
+   "value": 89,
+   "sanGain": 0
+  },
+  "rolls": [
+   [
+    100,
+    52
+   ]
+  ]
+ },
+ {
+  "fn": "improveSkill",
+  "in": 89,
+  "out": {
+   "roll": 32,
+   "gain": 0,
+   "value": 89,
+   "sanGain": 0
+  },
+  "rolls": [
+   [
+    100,
+    32
+   ]
+  ]
+ },
+ {
+  "fn": "improveSkill",
+  "in": 95,
+  "out": {
+   "roll": 17,
+   "gain": 0,
+   "value": 95,
+   "sanGain": 0
+  },
+  "rolls": [
+   [
+    100,
+    17
+   ]
+  ]
+ },
+ {
+  "fn": "improveSkill",
+  "in": 95,
+  "out": {
+   "roll": 91,
+   "gain": 0,
+   "value": 95,
+   "sanGain": 0
+  },
+  "rolls": [
+   [
+    100,
+    91
+   ]
+  ]
+ },
+ {
+  "fn": "improveSkill",
+  "in": 95,
+  "out": {
+   "roll": 50,
+   "gain": 0,
+   "value": 95,
+   "sanGain": 0
+  },
+  "rolls": [
+   [
+    100,
+    50
+   ]
+  ]
+ },
+ {
+  "fn": "improveSkill",
+  "in": 95,
+  "out": {
+   "roll": 21,
+   "gain": 0,
+   "value": 95,
+   "sanGain": 0
+  },
+  "rolls": [
+   [
+    100,
+    21
+   ]
+  ]
+ },
+ {
+  "fn": "improveSkill",
+  "in": 95,
+  "out": {
+   "roll": 28,
+   "gain": 0,
+   "value": 95,
+   "sanGain": 0
+  },
+  "rolls": [
+   [
+    100,
+    28
+   ]
+  ]
+ },
+ {
+  "fn": "improveSkill",
+  "in": 99,
+  "out": {
+   "roll": 11,
+   "gain": 0,
+   "value": 99,
+   "sanGain": 0
+  },
+  "rolls": [
+   [
+    100,
+    11
+   ]
+  ]
+ },
+ {
+  "fn": "improveSkill",
+  "in": 99,
+  "out": {
+   "roll": 98,
+   "gain": 9,
+   "value": 108,
+   "sanGain": 0
+  },
+  "rolls": [
+   [
+    100,
+    98
+   ],
+   [
+    10,
+    9
+   ]
+  ]
+ },
+ {
+  "fn": "improveSkill",
+  "in": 99,
+  "out": {
+   "roll": 57,
+   "gain": 0,
+   "value": 99,
+   "sanGain": 0
+  },
+  "rolls": [
+   [
+    100,
+    57
+   ]
+  ]
+ },
+ {
+  "fn": "improveSkill",
+  "in": 99,
+  "out": {
+   "roll": 8,
+   "gain": 0,
+   "value": 99,
+   "sanGain": 0
+  },
+  "rolls": [
+   [
+    100,
+    8
+   ]
+  ]
+ },
+ {
+  "fn": "improveSkill",
+  "in": 99,
+  "out": {
+   "roll": 52,
+   "gain": 0,
+   "value": 99,
+   "sanGain": 0
+  },
+  "rolls": [
+   [
+    100,
+    52
+   ]
+  ]
+ },
+ {
+  "fn": "improveSkill",
+  "in": 101,
+  "out": {
+   "roll": 62,
+   "gain": 0,
+   "value": 101,
+   "sanGain": 0
+  },
+  "rolls": [
+   [
+    100,
+    62
+   ]
+  ]
+ },
+ {
+  "fn": "improveSkill",
+  "in": 101,
+  "out": {
+   "roll": 8,
+   "gain": 0,
+   "value": 101,
+   "sanGain": 0
+  },
+  "rolls": [
+   [
+    100,
+    8
+   ]
+  ]
+ },
+ {
+  "fn": "improveSkill",
+  "in": 101,
+  "out": {
+   "roll": 16,
+   "gain": 0,
+   "value": 101,
+   "sanGain": 0
+  },
+  "rolls": [
+   [
+    100,
+    16
+   ]
+  ]
+ },
+ {
+  "fn": "improveSkill",
+  "in": 101,
+  "out": {
+   "roll": 26,
+   "gain": 0,
+   "value": 101,
+   "sanGain": 0
+  },
+  "rolls": [
+   [
+    100,
+    26
+   ]
+  ]
+ },
+ {
+  "fn": "improveSkill",
+  "in": 101,
+  "out": {
+   "roll": 72,
+   "gain": 0,
+   "value": 101,
+   "sanGain": 0
+  },
+  "rolls": [
+   [
+    100,
+    72
+   ]
+  ]
+ }
+]

@@ -1,0 +1,405 @@
+using System.Security.Cryptography;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using AiCoc.Core.Data;
+using AiCoc.Core.Engine;
+using AiCoc.Core.Llm;
+using AiCoc.Core.Net;
+
+namespace AiCoc.Core.Play;
+
+[JsonConverter(typeof(CamelEnum<ThemeName>))]
+public enum ThemeName { Archive, Mythos, Plain }
+
+[JsonConverter(typeof(CamelEnum<ThemeMode>))]
+public enum ThemeMode { Auto, Light, Dark }
+
+public sealed record Prefs
+{
+    public ThemeName Theme { get; init; }
+    public ThemeMode Mode { get; init; }
+    public double Scale { get; init; } = 1;
+    /// <summary>界面字体，空值跟随主题。各平台写法不同，找不到时用默认字体。</summary>
+    public string UiFont { get; init; } = "";
+    /// <summary>叙述、对白、线索与正文的字体，空值与界面相同</summary>
+    public string TextFont { get; init; } = "";
+    /// <summary>真人检定时由玩家自己点骰子</summary>
+    public bool ManualRoll { get; init; } = true;
+    /// <summary>AI 队友在玩家之后自动行动</summary>
+    public bool AutoMates { get; init; } = true;
+    /// <summary>键为 kp、player、summary</summary>
+    public Dictionary<string, string> Models { get; init; } = [];
+}
+
+/// <summary>界面共用的服务：存储、密钥、模型与偏好。</summary>
+public sealed class Services(Store store, ISecretStore secrets, LlmClient llm)
+{
+    public Store Store { get; } = store;
+    public ISecretStore Secrets { get; } = secrets;
+    public LlmClient Llm { get; } = llm;
+    public Prefs Prefs { get; private set; } = store.Setting<Prefs>("prefs") ?? new();
+    public event Action? PrefsChanged;
+
+    public void SetPrefs(Prefs p)
+    {
+        Prefs = p;
+        Store.SetSetting("prefs", p);
+        PrefsChanged?.Invoke();
+    }
+
+    public LlmProfile ProfileFor(Role role, Game? game = null)
+    {
+        var key = role.ToString().ToLowerInvariant();
+        var id = game?.Models.GetValueOrDefault(key) ?? Prefs.Models.GetValueOrDefault(key) ?? game?.Models.GetValueOrDefault("kp") ?? Prefs.Models.GetValueOrDefault("kp");
+        return (id is null ? null : Store.Profile(id)) ?? Store.Profiles().FirstOrDefault() ?? throw new CocException("还没有配置模型。请先到“设置”里添加一个 LLM 接口");
+    }
+
+    public Task<ChatResult> Chat(Role role, ChatRequest r, Action<string>? onText = null, CancellationToken ct = default, Game? game = null) => Llm.Chat(ProfileFor(role, game), r, onText, ct);
+}
+
+public sealed record View(IReadOnlyList<GameEvent> Log, GameState State);
+
+/// <summary>跑团界面只认这个类型，不区分自己是房主还是加入者。</summary>
+public abstract class Table : IDisposable
+{
+    private View? _view;
+
+    public event Action? Changed;
+    /// <summary>需要提示用户的消息</summary>
+    public event Action<string>? Notice;
+
+    public Draft? Draft { get; protected set; }
+    public abstract IReadOnlyList<GateInfo> Gates { get; }
+    public abstract string Title { get; }
+    /// <summary>本机控制的座位</summary>
+    public abstract IReadOnlyList<string> Mine { get; }
+    public abstract bool Busy { get; }
+    public virtual bool Offline => false;
+    public bool IsKp => Mine.Contains(Seat.KpId);
+    public abstract RuleSystem System { get; }
+    /// <summary>规则书给出的检定骰；没有时为空</summary>
+    public abstract CheckExtra? DefaultCheck { get; }
+
+    /// <summary>本机可见的日志与由它推出的状态</summary>
+    public View View => _view ??= MakeView();
+    protected abstract View MakeView();
+
+    protected void Bump()
+    {
+        _view = null;
+        Changed?.Invoke();
+    }
+    protected void Notify(string text) => Notice?.Invoke(text);
+
+    public abstract Task Say(string seatId, Channel channel, string text, bool secret);
+    public abstract Task Check(string seatId, string skill, CheckExtra? extra = null);
+    public abstract Task Roll(string expr);
+    public abstract Task Push(string checkId, string how);
+    public abstract Task Advance();
+    public abstract void Answer(string gateId, bool ok);
+    public abstract void Dispose();
+}
+
+/// <param name="Reply">true 为同意</param>
+public sealed record JoinRequest(string ClientId, string Name, string Address, Action<bool> Reply);
+
+public sealed class HostTable : Table, IGates
+{
+    private readonly Services _s;
+    private readonly List<(GateInfo Info, TaskCompletionSource<bool> Done)> _gates = [];
+    private readonly Dictionary<Role, Limits> _limits = [];
+    private readonly SynchronizationContext? _context = SynchronizationContext.Current;
+    private RoomServer? _server;
+    private bool _working;
+
+    public Game Game { get; }
+    public Session Session { get; }
+    public Library Library { get; }
+    public RoomHost? Room { get; private set; }
+    public RoomSave? RoomSave { get; private set; }
+    public int RoomPort => _server?.Port ?? 0;
+    public List<JoinRequest> Joins { get; } = [];
+
+    public HostTable(Services s, string gameId)
+    {
+        _s = s;
+        Game = s.Store.Game(gameId) ?? throw new CocException("找不到这个存档");
+        Library = new(Game.ModuleId is { } m ? s.Store.Book(m) : null, [.. Game.BookIds.Select(s.Store.Book).OfType<Book>()]);
+        Session = new(new()
+        {
+            System = Game.System, Seats = Game.Seats, Log = s.Store.Log(gameId), Library = Library, House = Game.House, Gates = this,
+            Append = (items, by) => Task.Run<IReadOnlyList<GameEvent>>(() => s.Store.Append(gameId, items, by)),
+            Chat = (role, r, onText, ct) => s.Chat(role, r, onText, ct, Game),
+            Limits = role => _limits.GetValueOrDefault(role) ?? new(32000, 4000),
+        });
+        Session.Changed += () =>
+        {
+            Room?.Sync();
+            Bump();
+        };
+        // 模型的流式回调在后台线程，转回界面线程
+        Session.DraftChanged += d =>
+        {
+            if (_context is null || _context == SynchronizationContext.Current) SetDraft(d);
+            else _context.Post(_ => SetDraft(d), null);
+        };
+    }
+
+    private void SetDraft(Draft? d)
+    {
+        // 排队期间这一轮可能已经结束
+        if (d is not null && !Session.Busy) return;
+        Draft = d;
+        Room?.DraftChanged(d);
+        Bump();
+    }
+
+    public override string Title => Game.Title;
+    public override RuleSystem System => Game.System;
+    public override CheckExtra? DefaultCheck => System == RuleSystem.Custom && Library.Check is { } c ? new(Dice: c.Dice, Low: c.Low) : null;
+    public override bool Busy => _working || Session.Busy;
+    public override IReadOnlyList<GateInfo> Gates => [.. _gates.Select(g => g.Info)];
+    public override IReadOnlyList<string> Mine => [.. Session.State.Seats.Where(s => s.Control == Control.Local).Select(s => s.Id)];
+
+    protected override View MakeView()
+    {
+        var log = Session.Log.ToArray();
+        var mine = Mine;
+        if (mine.Contains(Seat.KpId)) return new(log, Session.State);
+        // 多名本机玩家共用屏幕：合并各自可见的事件，私密内容由界面再遮一层
+        var seen = mine.DefaultIfEmpty("-").SelectMany(id => GameLog.Visible(log, id)).Select(e => e.Seq).ToHashSet();
+        GameEvent[] visible = [.. log.Where(e => seen.Contains(e.Seq))];
+        return new(visible, GameLog.Replay(Game.Seats, visible));
+    }
+
+    // ---------- 掷骰等待 ----------
+
+    private async Task<bool> Gate(Seat seat, GateInfo info, CancellationToken ct)
+    {
+        if (seat.Control == Control.Remote) return Room is { } room ? await room.Ask(info, ct) : info.Kind == GateKind.Roll;
+        if (!_s.Prefs.ManualRoll) return info.Kind == GateKind.Roll;
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _gates.Add((info, tcs));
+        Bump();
+        try
+        {
+            return await tcs.Task.WaitAsync(ct);
+        }
+        finally
+        {
+            _gates.RemoveAll(g => g.Info.Id == info.Id);
+            Bump();
+        }
+    }
+    Task IGates.ConfirmRoll(Seat seat, string what, CancellationToken ct) => Gate(seat, new(Guid.NewGuid().ToString(), seat.Id, GateKind.Roll, what), ct);
+    Task<bool> IGates.OfferLuck(Seat seat, CheckResult r, int cost, CancellationToken ct) =>
+        Gate(seat, new(Guid.NewGuid().ToString(), seat.Id, GateKind.Luck, $"掷出 {r.Roll.Value}，差 {cost} 点", cost), ct);
+    public override void Answer(string gateId, bool ok) => _gates.Find(g => g.Info.Id == gateId).Done?.TrySetResult(ok);
+
+    // ---------- 操作 ----------
+
+    private bool AiKp => Session.State.Seats.Find(s => s.Id == Seat.KpId)?.Control == Control.Ai;
+    /// <summary>只有一名真人玩家时，发言后自动推进；多人则由大家说完再点“KP 继续”。</summary>
+    private bool AutoRun => AiKp && !Busy && Actions.Investigators(Session.State).Count(s => s.Control != Control.Ai) == 1;
+
+    /// <summary>占用整桌直到完成，期间其他人不能推进。</summary>
+    private async Task Work(Func<Task> run)
+    {
+        if (Busy) throw new CocException("上一轮还在进行中");
+        _working = true;
+        Room?.BusyChanged(true);
+        Bump();
+        try
+        {
+            foreach (var role in Enum.GetValues<Role>())
+            {
+                var p = _s.ProfileFor(role, Game);
+                _limits[role] = new(p.ContextTokens, Math.Min(p.MaxTokens, p.ContextTokens / 3));
+            }
+            await run();
+        }
+        finally
+        {
+            _working = false;
+            Room?.BusyChanged(false);
+            Bump();
+        }
+    }
+
+    /// <summary>AI KP 推进：先让 AI 队友行动，再由 KP 回应。</summary>
+    private Task Run(bool ooc = false) => Work(async () =>
+    {
+        var events = Session.State.Events;
+        var lastKp = events.LastOrDefault(e => e is MessageEvent { By: Seat.KpId })?.Seq ?? 0;
+        var spoke = events.Where(e => e.Seq > lastKp && e is MessageEvent).Select(e => e.By).ToHashSet();
+        if (!ooc && lastKp > 0 && spoke.Count > 0 && _s.Prefs.AutoMates)
+            foreach (var m in Mates.Where(m => !spoke.Contains(m.Id))) await Session.PlayerTurn(m.Id);
+        if (await Session.KpTurn(ooc ? "请简短回答玩家刚才的场外问题，不要推进剧情，不要剧透。" : null)) Notify("这段叙述因为长度上限被截断，可以在设置里调大“最大输出”");
+    });
+
+    /// <summary>目前能行动的 AI 调查员</summary>
+    public List<Seat> Mates => [.. Actions.Investigators(Session.State).Where(x => x.Control == Control.Ai && Session.State.Status[x.Id] is { Life: LifeState.Ok, Sanity: not Sanity.Permanent })];
+
+    public override async Task Say(string seatId, Channel channel, string text, bool secret)
+    {
+        await Session.Say(seatId, channel, text, secret);
+        if (AutoRun) await Run(channel == Channel.Ooc);
+    }
+    public override Task Advance() => AiKp ? Run() : Work(async () =>
+    {
+        foreach (var m in Mates) await Session.PlayerTurn(m.Id);
+    });
+    public Task MateTurn(string seatId) => Work(() => Session.PlayerTurn(seatId));
+    public Task Ask(string question) => Work(() => Session.Ask(question));
+    public void Stop() => Session.Stop();
+
+    /// <summary>丢弃 KP 最近一轮，重新生成。</summary>
+    public async Task Regenerate()
+    {
+        if (Busy) throw new CocException("上一轮还在进行中");
+        var events = Session.State.Events;
+        var last = events.LastOrDefault(e => e.By != Seat.KpId)?.Seq ?? 0;
+        if (events.FirstOrDefault(e => e.Seq > last && e is not SeatEvent) is { } first) await Session.RetractFrom(first.Seq);
+        await Work(() => Session.KpTurn());
+    }
+    public override Task Check(string seatId, string skill, CheckExtra? extra = null)
+    {
+        if (System == RuleSystem.Coc7) return Session.Act("request_check", new JsonObject { ["investigator"] = seatId, ["skill"] = skill, ["reason"] = "主动检定" });
+        var args = new JsonObject { ["character"] = seatId, ["name"] = skill, ["reason"] = "主动检定" };
+        if (extra is { Advantage: not 0 }) args["advantage"] = extra.Advantage;
+        if (extra is { Luck: > 0 }) args["luck"] = extra.Luck;
+        if (extra is { Dice.Length: > 0 }) (args["dice"], args["compare"]) = (extra.Dice, extra.Low ? "at_most" : "at_least");
+        return Session.Act("request_check", args);
+    }
+    public override Task Roll(string expr) => Session.Act("roll_dice", new JsonObject { ["expr"] = expr, ["label"] = "自由掷骰" });
+    public override async Task Push(string checkId, string how)
+    {
+        await Session.Push(checkId, how);
+        if (AutoRun) await Run();
+    }
+
+    // ---------- 房间 ----------
+
+    public void OpenRoom(int port)
+    {
+        if (_server is not null) return;
+        var key = $"room:{Game.Id}";
+        var save = _s.Store.Setting<RoomSave>(key) ?? new RoomSave { Code = RandomNumberGenerator.GetInt32(1_000_000).ToString("D6") };
+        _server = new(port, (id, address) => Room?.Connect(id, address), (id, data) => _ = Room?.Message(id, data), id => Room?.Disconnect(id));
+        _s.Store.SetSetting(key, save);
+        RoomSave = save;
+        Room = new(new()
+        {
+            Save = save, SaveChanged = () => _s.Store.SetSetting(key, save),
+            Send = (id, data) => _server?.Send(id, data), Kick = id => _server?.Kick(id),
+            System = Game.System, Check = DefaultCheck, Title = () => Game.Title, BaseSeats = () => Game.Seats, Seats = () => Session.State.Seats, Log = () => Session.Log, Busy = () => Busy,
+            Approve = (id, name, address) =>
+            {
+                var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                Joins.Add(new(id, name, address, ok =>
+                {
+                    if (!tcs.TrySetResult(ok)) return;
+                    Joins.RemoveAll(j => j.ClientId == id);
+                    Bump();
+                }));
+                Bump();
+                return tcs.Task;
+            },
+            Assign = async (seatId, name, character) =>
+            {
+                var seats = Session.State.Seats;
+                if (character is not null && character.System != Game.System) throw new CocException($"这一局用的是{RpgSystem.Label(Game.System)}，请换一张对应的角色卡");
+                if (character is not null && seats.Any(s => s.Id != seatId && s.Character?.Name == character.Name)) throw new CocException($"已经有名叫“{character.Name}”的角色了，请换一张卡或改名");
+                var seat = seats.First(s => s.Id == seatId);
+                await Session.SetSeat(seat with { Name = name, Character = character ?? seat.Character });
+            },
+            Act = GuestAct,
+            Changed = () =>
+            {
+                foreach (var j in Joins.Where(j => Room?.IsConnected(j.ClientId) != true).ToList()) j.Reply(false);
+                Bump();
+            },
+        });
+        Bump();
+    }
+
+    private Task GuestAct(string seatId, GuestMsg msg)
+    {
+        switch (msg)
+        {
+            case SayMsg m: return Say(seatId, m.Channel, m.Text, m.Secret);
+            case CheckMsg m: return Check(seatId, m.Skill, m.Extra);
+            case RollMsg m: return Roll(m.Expr);
+            case AdvanceMsg: return AiKp ? Advance() : throw new CocException("由 KP 决定何时推进");
+            case PushMsg m:
+                return Session.State.Events.OfType<CheckEvent>().Any(e => e.CheckId == m.CheckId && e.SeatId == seatId && !e.Vis.IsKp)
+                    ? Push(m.CheckId, m.How) : throw new CocException("只能对自己的检定孤注一掷");
+            default: return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>添加一个留给局域网玩家的空位。</summary>
+    public Task AddRemoteSeat()
+    {
+        var n = Session.State.Seats.Select(s => int.TryParse(s.Id.AsSpan(1), out var i) ? i : 0).Max() + 1;
+        return Session.SetSeat(new() { Id = $"p{n}", Name = $"空位 {n}", Control = Control.Remote });
+    }
+
+    public async Task CloseRoom()
+    {
+        var server = _server;
+        (_server, Room, RoomSave) = (null, null, null);
+        foreach (var j in Joins.ToList()) j.Reply(false);
+        if (server is not null) await server.DisposeAsync();
+        Bump();
+    }
+
+    public override void Dispose()
+    {
+        Stop();
+        if (_server is not null) _ = CloseRoom();
+    }
+}
+
+public sealed class GuestTable : Table
+{
+    public RoomGuest Guest { get; }
+
+    public GuestTable(Services s, JoinInfo info)
+    {
+        Guest = new(info);
+        Guest.Changed += () =>
+        {
+            Draft = Guest.Draft;
+            Bump();
+        };
+        Guest.Failed += Notify;
+        Guest.TokenReceived += token => s.Store.SetSetting("lastRoom", info with { Token = token });
+    }
+
+    public override string Title => Guest.Title;
+    public override RuleSystem System => Guest.System;
+    public override CheckExtra? DefaultCheck => Guest.DefaultCheck;
+    public override IReadOnlyList<string> Mine => [Guest.SeatId];
+    public override bool Busy => Guest.Busy;
+    public override bool Offline => Guest.Status == GuestStatus.Offline;
+    public override IReadOnlyList<GateInfo> Gates => Guest.Gates;
+    protected override View MakeView()
+    {
+        var log = Guest.Log.ToArray();
+        return new(log, GameLog.Replay(Guest.Seats, log));
+    }
+
+    private Task Act(GuestMsg m)
+    {
+        Guest.Act(m);
+        return Task.CompletedTask;
+    }
+    public override Task Say(string seatId, Channel channel, string text, bool secret) => Act(new SayMsg(channel, text, secret));
+    public override Task Check(string seatId, string skill, CheckExtra? extra = null) => Act(new CheckMsg(skill, extra));
+    public override Task Roll(string expr) => Act(new RollMsg(expr));
+    public override Task Push(string checkId, string how) => Act(new PushMsg(checkId, how));
+    public override Task Advance() => Act(new AdvanceMsg());
+    public override void Answer(string gateId, bool ok) => Guest.Answer(gateId, ok);
+    public override void Dispose() => Guest.Dispose();
+}

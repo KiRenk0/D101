@@ -1,0 +1,280 @@
+using System.Diagnostics;
+using System.Globalization;
+using AiCoc.Core.Data;
+using AiCoc.Core.Llm;
+
+namespace AiCoc.App.Pages;
+
+public sealed class SettingsPage : PageView
+{
+    public override string Title => "设置";
+    public override string Section => "settings";
+
+    public override void Refresh() => Content = Ui.Col(16, Profiles(), Appearance(), FontPanel(), Habits(), BackupPanel(), Storage(), About());
+
+    // ---------- 接口 ----------
+
+    private Border Profiles()
+    {
+        var all = S.Store.Profiles();
+        var add = Ui.Btn("添加接口", () => Edit(new() { Id = Guid.NewGuid().ToString() }, true), Look.Primary, Icon.Add24);
+        var rows = all.Select(UIElement? (p) => Ui.Line(Ui.Col(0, Ui.Text(p.Name, 14, true), Ui.Muted(p.Model)),
+            Ui.Btn("编辑", () => Edit(p, false)),
+            Ui.Btn("删除", async () =>
+            {
+                if (!await Shell.Confirm($"删除接口“{p.Name}”？", "保存的密钥会一并删除。", "删除", true)) return;
+                S.Secrets.Delete(p.SecretId);
+                S.Store.DeleteProfile(p.Id);
+                Refresh();
+            })));
+        UIElement? roles = null;
+        if (all.Count > 1)
+            roles = Ui.Fields(new[] { ("kp", "KP 与助理使用", "第一个接口"), ("player", "AI 队友使用", "与 KP 相同"), ("summary", "前情摘要使用", "与 KP 相同") }
+                .Select(UIElement? (r) => Ui.Field(r.Item2, Ui.Select(all.Select(p => new Option(p.Id, p.Name)).Prepend(new("", r.Item3)), S.Prefs.Models.GetValueOrDefault(r.Item1, ""), v =>
+                {
+                    var models = new Dictionary<string, string>(S.Prefs.Models);
+                    if (v.Length > 0) models[r.Item1] = v;
+                    else models.Remove(r.Item1);
+                    S.SetPrefs(S.Prefs with { Models = models });
+                }))));
+        return Ui.Panel("LLM 接口", add, [all.Count == 0 ? Ui.Muted("还没有接口。添加后才能使用 AI 主持、AI 队友和 AI 车卡。") : null, .. rows, roles]);
+    }
+
+    private async Task Edit(LlmProfile initial, bool isNew)
+    {
+        var p = initial;
+        var key = "";
+        var saved = false;
+        var result = Ui.Text("");
+        var note = Ui.Note(result);
+        note.Visibility = Visibility.Collapsed;
+        void Say(string text)
+        {
+            result.Text = text;
+            note.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        var name = Ui.Input(p.Name, v => p = p with { Name = v }, "自己认得就行", 60);
+        var url = Ui.Input(p.BaseUrl, v => p = p with { BaseUrl = v }, "https://…/v1");
+        var kind = Ui.Select([new("Openai", "OpenAI 兼容"), new("Anthropic", "Anthropic"), new("Gemini", "Gemini")], p.Kind.ToString(), v => p = p with { Kind = Enum.Parse<ProviderKind>(v) });
+        var preset = Ui.Select(Preset.All.Select(x => new Option(x.Label, x.Label)).Prepend(new("", "自定义")), Preset.All.FirstOrDefault(x => x.BaseUrl == p.BaseUrl)?.Label ?? "", v =>
+        {
+            if (Array.Find(Preset.All, x => x.Label == v) is not { } x) return;
+            if (name.Text.Length == 0 || Preset.All.Any(y => y.Label == name.Text)) name.Text = x.Label;
+            url.Text = x.BaseUrl;
+            Ui.Pick(kind, x.Kind.ToString());
+        });
+        var secret = new Wpf.Ui.Controls.PasswordBox { PlaceholderText = p.HasKey ? "已保存，留空则不修改" : "粘贴密钥" };
+        secret.PasswordChanged += (_, _) => key = secret.Password;
+        var model = Ui.Input(p.Model, v => p = p with { Model = v }, "模型名").Name("模型");
+        var picker = new ComboBox { Visibility = Visibility.Collapsed }.Name("从列表选择模型");
+        picker.SelectionChanged += (_, _) =>
+        {
+            if (picker.SelectedItem is string m) model.Text = m;
+        };
+
+        // 思考开关与强度：各家支持的程度不同，选了不能原样生效的组合时就地说明
+        var limits = Ui.Muted("", 12);
+        ComboBox effort = null!;
+        effort = Ui.Select([new("Auto", "默认"), new("Low", "低"), new("Medium", "中"), new("High", "高"), new("Max", "最高")], p.Effort.ToString(), v =>
+        {
+            p = p with { Effort = Enum.Parse<Effort>(v) };
+            Limits();
+        });
+        var thinking = Ui.Select([new("Auto", "跟随模型"), new("On", "开启"), new("Off", "关闭")], p.Thinking.ToString(), v =>
+        {
+            p = p with { Thinking = Enum.Parse<ThinkingMode>(v) };
+            Limits();
+        });
+        void Limits()
+        {
+            effort.IsEnabled = p.Thinking != ThinkingMode.Off;
+            limits.Text = Thinking.Plan(p).Note ?? "";
+            limits.Visibility = limits.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+        model.TextChanged += (_, _) => Limits();
+        url.TextChanged += (_, _) => Limits();
+        kind.SelectionChanged += (_, _) => Limits();
+        Limits();
+
+        // 测试前要先把密钥存进加密存储，请求时由底层取用
+        LlmProfile Ready()
+        {
+            if (!Uri.TryCreate(p.BaseUrl.Trim(), UriKind.Absolute, out var u) || u.Scheme is not ("http" or "https")) throw new CocException("接口地址须以 http:// 或 https:// 开头");
+            p = p with { BaseUrl = p.BaseUrl.Trim(), Model = p.Model.Trim() };
+            if (key.Trim().Length > 0)
+            {
+                S.Secrets.Set(p.SecretId, key.Trim());
+                p = p with { HasKey = true };
+                secret.Password = "";
+                secret.PlaceholderText = "已保存，留空则不修改";
+                // 已有的接口立即记下，避免取消后密钥与标记不一致
+                if (!isNew) S.Store.Save(initial with { HasKey = true });
+            }
+            return p;
+        }
+
+        var fetch = Ui.Btn("获取列表", async () =>
+        {
+            var models = await S.Llm.ListModels(Ready());
+            picker.ItemsSource = models;
+            picker.Visibility = Visibility.Visible;
+            Say($"找到 {models.Count} 个模型，请在下方列表选择。");
+        }, busy: "获取中…");
+        var test = Ui.Btn("测试连接", async () =>
+        {
+            var ready = Ready();
+            if (ready.Model.Length == 0) throw new CocException("请先填写模型名");
+            Say("");
+            var r = await S.Llm.Test(ready);
+            Say(r.Tools ? "连接成功，模型会使用工具，可以主持游戏。"
+                : $"连接成功，但模型没有按要求使用工具。{(ready.ToolMode == ToolMode.Native ? "建议在高级选项里改成“文字指令”后再测一次。" : "它可能不适合当 KP，可以换一个更强的模型。")}");
+        }, icon: Icon.PlugConnected24, busy: "测试中…");
+
+        var advanced = Ui.Fold("高级选项", Ui.Fields(
+            Ui.Field("上下文长度（token）", Ui.Number(p.ContextTokens, v => p = p with { ContextTokens = v }, 4000, 2_000_000), "按模型实际支持的填，越大记得越多，费用也越高。"),
+            Ui.Field("最大输出（token）", Ui.Number(p.MaxTokens, v => p = p with { MaxTokens = v }, 500, 200_000), "思考型模型的思考也计入，不宜太小。"),
+            Ui.Field("温度", Ui.Input(p.Temperature?.ToString(CultureInfo.InvariantCulture) ?? "", v =>
+                p = p with { Temperature = double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out var t) && t is >= 0 and <= 2 ? t : null }), "留空用默认值。部分新模型不接受这个参数。"),
+            Ui.Field("工具调用方式", Ui.Select([new("Native", "接口原生"), new("Json", "文字指令")], p.ToolMode.ToString(), v => p = p with { ToolMode = Enum.Parse<ToolMode>(v) }), "测试提示模型不会用工具时，改成文字指令。")));
+
+        await Shell.Dialog(isNew ? "添加接口" : "编辑接口", Ui.Col(14,
+            Ui.Fields(Ui.Field("服务商", preset), Ui.Field("名称", name), Ui.Field("接口类型", kind),
+                Ui.Field("接口地址", url).Wide(), Ui.Field("API 密钥", secret, "用 Windows 账户加密，只保存在这台电脑上，不会随存档导出。本机模型可以留空。").Wide(),
+                Ui.Field("模型", Ui.Row(model.Grow(200), fetch)).Wide(), picker.Wide(),
+                Ui.Field("思考", thinking, "开启后推理更稳，但更慢，也更费 token。"), Ui.Field("思考强度", effort, "越高想得越久，关闭思考时不起作用。"), limits.Wide()),
+            advanced, note, Ui.Row(test)), "保存", () =>
+        {
+            var ready = Ready();
+            if (ready.Model.Length == 0) throw new CocException("请填写模型名");
+            S.Store.Save(ready with { Name = ready.Name.Trim() is { Length: > 0 } n ? n : ready.Model });
+            saved = true;
+            Shell.Toast("接口已保存");
+            return Task.CompletedTask;
+        }, 640, "取消");
+        // 新建后放弃时，不留下孤立的密钥
+        if (isNew && !saved) S.Secrets.Delete(p.SecretId);
+        Refresh();
+    }
+
+    // ---------- 外观与习惯 ----------
+
+    private Border Appearance()
+    {
+        void Set(Prefs p)
+        {
+            S.SetPrefs(p);
+            Refresh();
+        }
+        var p = S.Prefs;
+        return Ui.Panel("外观", null,
+            Ui.Field("主题", Ui.Segments([new("Archive", "1920s 调查档案"), new("Mythos", "暗黑克苏鲁"), new("Plain", "简洁")], p.Theme.ToString(), v => Set(p with { Theme = Enum.Parse<ThemeName>(v) })),
+                p.Theme switch { ThemeName.Archive => "旧纸、卷宗与印章。", ThemeName.Mythos => "深海墨绿，始终为深色。", _ => "标准 Windows 11 外观，跟随系统强调色。" }),
+            p.Theme == ThemeName.Mythos ? null : Ui.Field("明暗", Ui.Segments([new("Auto", "跟随系统"), new("Light", "浅色"), new("Dark", "深色")], p.Mode.ToString(), v => Set(p with { Mode = Enum.Parse<ThemeMode>(v) }))),
+            Ui.Field("界面大小", Ui.Segments([new("0.9", "小"), new("1", "标准"), new("1.15", "大"), new("1.3", "特大")], p.Scale.ToString(CultureInfo.InvariantCulture), v => Set(p with { Scale = double.Parse(v, CultureInfo.InvariantCulture) }))));
+    }
+
+    // ---------- 字体 ----------
+
+    private const string Sample = "雾漫过栈桥，远处的灯塔亮了一下。Aa 0123";
+
+    private Border FontPanel()
+    {
+        var p = S.Prefs;
+        Border Row(string name, string hint, string none, string now, Func<string, Prefs> with)
+        {
+            void Set(string font)
+            {
+                S.SetPrefs(with(font));
+                Refresh();
+            }
+            return Ui.Line(Ui.Col(0, Ui.Text(name, 14, true), Ui.Text(now.Length > 0 ? FontList.LabelOf(now) : none), Ui.Muted(hint, 12)),
+                Ui.Btn("选择", () => PickFont(name, now, none, Set)).Name($"选择{name}"), now.Length > 0 ? Ui.Btn("恢复默认", () => Set("")).Name($"{name}恢复默认") : null);
+        }
+        var sample = Ui.Rich($"{Sample}\n“谁在那里？”**没有人回答。**", 16);
+        return Ui.Panel("字体", null,
+            Row("界面字体", "按钮、标题、菜单和数值", "跟随主题", p.UiFont, v => S.Prefs with { UiFont = v }),
+            Row("内容字体", "叙述、对白、线索、背景故事，以及模组和规则书正文", "与界面字体相同", p.TextFont, v => S.Prefs with { TextFont = v }),
+            Ui.Note(Ui.Col(4, Ui.Muted("内容预览", 12), sample)),
+            Ui.Muted("列表里是这台电脑已安装的字体。想用其他字体，先在 Windows 里安装字体文件，再重新打开本软件。", 12));
+    }
+
+    /// <summary>可以搜索的字体列表，每一行用字体本身预览。</summary>
+    private static async Task PickFont(string title, string now, string none, Action<string> set)
+    {
+        var all = (await FontList.All).Prepend(new("", none, true)).ToList();
+        // 用代码写的模板，结构与 XAML 相同：上面是名称，下面是预览
+        FrameworkElementFactory Line(string path, double size, string color)
+        {
+            var t = new FrameworkElementFactory(typeof(TextBlock));
+            t.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding(path));
+            t.SetValue(TextBlock.FontSizeProperty, size);
+            t.SetResourceReference(TextBlock.ForegroundProperty, $"Coc.{color}");
+            return t;
+        }
+        var head = new FrameworkElementFactory(typeof(DockPanel));
+        head.AppendChild(Line(nameof(FontChoice.Label), 13, "Ink"));
+        var note = Line(nameof(FontChoice.Note), 12, "Muted");
+        note.SetValue(FrameworkElement.MarginProperty, new Thickness(12, 0, 0, 0));
+        head.AppendChild(note);
+        var preview = new FrameworkElementFactory(typeof(TextBlock));
+        preview.SetValue(TextBlock.TextProperty, Sample);
+        preview.SetValue(TextBlock.FontSizeProperty, 17.0);
+        preview.SetBinding(TextBlock.FontFamilyProperty, new System.Windows.Data.Binding(nameof(FontChoice.Family)));
+        preview.SetResourceReference(TextBlock.ForegroundProperty, "Coc.Ink");
+        var row = new FrameworkElementFactory(typeof(StackPanel));
+        row.SetValue(FrameworkElement.MarginProperty, new Thickness(4, 4, 4, 4));
+        row.AppendChild(head);
+        row.AppendChild(preview);
+
+        var list = new ListBox { ItemsSource = all, ItemTemplate = new DataTemplate { VisualTree = row }, Height = 380 }.Name(title);
+        list.SelectedItem = all.Find(f => f.Name == now);
+        list.Loaded += (_, _) => list.ScrollIntoView(list.SelectedItem);
+        var search = Ui.Input("", q =>
+        {
+            var keep = list.SelectedItem;
+            q = q.Trim();
+            var found = all.Where(f => f.Name.Contains(q, StringComparison.OrdinalIgnoreCase) || f.Label.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
+            list.ItemsSource = found;
+            // 名称完全一致的优先，否则选中第一项
+            bool Same(string s) => s.Equals(q, StringComparison.OrdinalIgnoreCase);
+            list.SelectedItem = found.Find(f => Same(f.Name) || Same(f.Label)) ?? (keep is FontChoice k && found.Contains(k) ? k : found.FirstOrDefault());
+            if (list.SelectedItem is not null) list.ScrollIntoView(list.SelectedItem);
+        }, $"在 {all.Count - 1} 种字体里查找").Name("查找字体");
+        await Shell.Dialog($"选择{title}", Ui.Col(10, search, list), "使用", () =>
+        {
+            if (list.SelectedItem is not FontChoice f) throw new CocException("请先选一种字体");
+            set(f.Name);
+            return Task.CompletedTask;
+        }, 600, "取消");
+    }
+
+    private Border Habits() => Ui.Panel("跑团习惯", null,
+        Ui.Toggle("检定时由我亲自掷骰", "关闭后自动掷出，失败时也不再询问是否花费幸运。", S.Prefs.ManualRoll, v => S.SetPrefs(S.Prefs with { ManualRoll = v })),
+        Ui.Toggle("AI 队友自动跟着行动", "AI 主持时，你发言后队友会先行动，再由 KP 推进。每名队友多一次模型请求。", S.Prefs.AutoMates, v => S.SetPrefs(S.Prefs with { AutoMates = v })));
+
+    // ---------- 备份 ----------
+
+    private Border BackupPanel() => Ui.Panel("备份", null,
+        Ui.Text("把角色卡、资料和全部存档打包成一个文件，可以在另一台电脑或手机上导入。API 密钥不会导出。"),
+        Ui.Row(
+            Ui.Btn("导出全部", async () =>
+            {
+                var data = await Task.Run(() => Backup.Export(S.Store));
+                if (Ui.SaveFile($"AI跑团桌备份-{DateTime.Now:yyyy-MM-dd}.zip", data)) Shell.Toast("备份已导出");
+            }, icon: Icon.ArrowExport24, busy: "正在打包…"),
+            Ui.Btn("导入备份", async () =>
+            {
+                if (Ui.PickFiles("选择备份文件", [".zip"]) is not [var file]) return;
+                var r = await Task.Run(() => Backup.Import(S.Store, File.ReadAllBytes(file)));
+                Shell.Toast($"导入完成：新增 {r.Added}，相同跳过 {r.Skipped}{(r.Copied > 0 ? $"，内容不同另存副本 {r.Copied}" : "")}");
+                Refresh();
+            }, icon: Icon.ArrowImport24, busy: "正在导入…")),
+        Ui.Muted("导入不会覆盖现有内容。"));
+
+    private static Border About() => Ui.Panel("规则与版权", null,
+        Ui.Muted(GameData.Text("about.txt").Trim()));
+
+    private static Border Storage() => Ui.Panel("数据位置", Ui.Btn("打开文件夹", () => Process.Start("explorer.exe", $"\"{Program.DataDir}\"").Dispose(), icon: Icon.FolderOpen24),
+        Ui.Muted(Program.DataDir));
+}

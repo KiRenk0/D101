@@ -1,0 +1,1683 @@
+[
+ {
+  "fn": "rollDice",
+  "in": "3D6*5",
+  "out": {
+   "expr": "3D6*5",
+   "total": 65,
+   "groups": [
+    {
+     "count": 3,
+     "sides": 6,
+     "rolls": [
+      6,
+      6,
+      1
+     ]
+    }
+   ]
+  },
+  "rolls": [
+   [
+    6,
+    6
+   ],
+   [
+    6,
+    6
+   ],
+   [
+    6,
+    1
+   ]
+  ]
+ },
+ {
+  "fn": "diceRange",
+  "in": "3D6*5",
+  "out": {
+   "min": 15,
+   "max": 90
+  }
+ },
+ {
+  "fn": "rollDice",
+  "in": "（2d6＋6）×5",
+  "out": {
+   "expr": "(2D6+6)*5",
+   "total": 70,
+   "groups": [
+    {
+     "count": 2,
+     "sides": 6,
+     "rolls": [
+      6,
+      2
+     ]
+    }
+   ]
+  },
+  "rolls": [
+   [
+    6,
+    6
+   ],
+   [
+    6,
+    2
+   ]
+  ]
+ },
+ {
+  "fn": "diceRange",
+  "in": "（2d6＋6）×5",
+  "out": {
+   "min": 40,
+   "max": 90
+  }
+ },
+ {
+  "fn": "rollDice",
+  "in": "1D8+1D4-1",
+  "out": {
+   "expr": "1D8+1D4-1",
+   "total": 9,
+   "groups": [
+    {
+     "count": 1,
+     "sides": 8,
+     "rolls": [
+      6
+     ]
+    },
+    {
+     "count": 1,
+     "sides": 4,
+     "rolls": [
+      4
+     ]
+    }
+   ]
+  },
+  "rolls": [
+   [
+    8,
+    6
+   ],
+   [
+    4,
+    4
+   ]
+  ]
+ },
+ {
+  "fn": "diceRange",
+  "in": "1D8+1D4-1",
+  "out": {
+   "min": 1,
+   "max": 11
+  }
+ },
+ {
+  "fn": "rollDice",
+  "in": "1D6+-2",
+  "out": {
+   "expr": "1D6+-2",
+   "total": 1,
+   "groups": [
+    {
+     "count": 1,
+     "sides": 6,
+     "rolls": [
+      3
+     ]
+    }
+   ]
+  },
+  "rolls": [
+   [
+    6,
+    3
+   ]
+  ]
+ },
+ {
+  "fn": "diceRange",
+  "in": "1D6+-2",
+  "out": {
+   "min": -1,
+   "max": 4
+  }
+ },
+ {
+  "fn": "rollDice",
+  "in": "d",
+  "out": {
+   "expr": "D",
+   "total": 41,
+   "groups": [
+    {
+     "count": 1,
+     "sides": 100,
+     "rolls": [
+      41
+     ]
+    }
+   ]
+  },
+  "rolls": [
+   [
+    100,
+    41
+   ]
+  ]
+ },
+ {
+  "fn": "diceRange",
+  "in": "d",
+  "out": {
+   "min": 1,
+   "max": 100
+  }
+ },
+ {
+  "fn": "rollDice",
+  "in": "2d10 + 3",
+  "out": {
+   "expr": "2D10+3",
+   "total": 14,
+   "groups": [
+    {
+     "count": 2,
+     "sides": 10,
+     "rolls": [
+      10,
+      1
+     ]
+    }
+   ]
+  },
+  "rolls": [
+   [
+    10,
+    10
+   ],
+   [
+    10,
+    1
+   ]
+  ]
+ },
+ {
+  "fn": "diceRange",
+  "in": "2d10 + 3",
+  "out": {
+   "min": 5,
+   "max": 23
+  }
+ },
+ {
+  "fn": "rollDice",
+  "in": "-(1D4)",
+  "out": {
+   "expr": "-(1D4)",
+   "total": -3,
+   "groups": [
+    {
+     "count": 1,
+     "sides": 4,
+     "rolls": [
+      3
+     ]
+    }
+   ]
+  },
+  "rolls": [
+   [
+    4,
+    3
+   ]
+  ]
+ },
+ {
+  "fn": "diceRange",
+  "in": "-(1D4)",
+  "out": {
+   "min": -4,
+   "max": -1
+  }
+ },
+ {
+  "fn": "rollDice",
+  "in": "2*3+4",
+  "out": {
+   "expr": "2*3+4",
+   "total": 10,
+   "groups": []
+  }
+ },
+ {
+  "fn": "diceRange",
+  "in": "2*3+4",
+  "out": {
+   "min": 10,
+   "max": 10
+  }
+ },
+ {
+  "fn": "rollDice",
+  "in": "1D3+(1D4)",
+  "out": {
+   "expr": "1D3+(1D4)",
+   "total": 7,
+   "groups": [
+    {
+     "count": 1,
+     "sides": 3,
+     "rolls": [
+      3
+     ]
+    },
+    {
+     "count": 1,
+     "sides": 4,
+     "rolls": [
+      4
+     ]
+    }
+   ]
+  },
+  "rolls": [
+   [
+    3,
+    3
+   ],
+   [
+    4,
+    4
+   ]
+  ]
+ },
+ {
+  "fn": "diceRange",
+  "in": "1D3+(1D4)",
+  "out": {
+   "min": 2,
+   "max": 7
+  }
+ },
+ {
+  "fn": "rollDice",
+  "in": "",
+  "error": "无法识别的骰子表达式："
+ },
+ {
+  "fn": "diceRange",
+  "in": "",
+  "error": "无法识别的骰子表达式："
+ },
+ {
+  "fn": "rollDice",
+  "in": "abc",
+  "error": "无法识别的骰子表达式：abc"
+ },
+ {
+  "fn": "diceRange",
+  "in": "abc",
+  "error": "无法识别的骰子表达式：abc"
+ },
+ {
+  "fn": "rollDice",
+  "in": "(1D6",
+  "error": "无法识别的骰子表达式：(1D6"
+ },
+ {
+  "fn": "diceRange",
+  "in": "(1D6",
+  "error": "无法识别的骰子表达式：(1D6"
+ },
+ {
+  "fn": "rollDice",
+  "in": "1D6)",
+  "error": "无法识别的骰子表达式：1D6)"
+ },
+ {
+  "fn": "diceRange",
+  "in": "1D6)",
+  "error": "无法识别的骰子表达式：1D6)"
+ },
+ {
+  "fn": "rollDice",
+  "in": "101D6",
+  "error": "无法识别的骰子表达式：101D6"
+ },
+ {
+  "fn": "diceRange",
+  "in": "101D6",
+  "error": "无法识别的骰子表达式：101D6"
+ },
+ {
+  "fn": "rollDice",
+  "in": "1D1001",
+  "error": "无法识别的骰子表达式：1D1001"
+ },
+ {
+  "fn": "diceRange",
+  "in": "1D1001",
+  "error": "无法识别的骰子表达式：1D1001"
+ },
+ {
+  "fn": "rollDice",
+  "in": "0D6",
+  "error": "无法识别的骰子表达式：0D6"
+ },
+ {
+  "fn": "diceRange",
+  "in": "0D6",
+  "error": "无法识别的骰子表达式：0D6"
+ },
+ {
+  "fn": "rollDice",
+  "in": "60D6+60D6",
+  "error": "无法识别的骰子表达式：60D6+60D6"
+ },
+ {
+  "fn": "diceRange",
+  "in": "60D6+60D6",
+  "error": "无法识别的骰子表达式：60D6+60D6"
+ },
+ {
+  "fn": "rollDice",
+  "in": "1D6/2",
+  "error": "无法识别的骰子表达式：1D6/2"
+ },
+ {
+  "fn": "diceRange",
+  "in": "1D6/2",
+  "error": "无法识别的骰子表达式：1D6/2"
+ },
+ {
+  "fn": "rollPercentile",
+  "in": -5,
+  "out": {
+   "value": 99,
+   "units": 9,
+   "tens": [
+    2,
+    5,
+    4,
+    9
+   ],
+   "bonus": -3
+  },
+  "rolls": [
+   [
+    10,
+    9
+   ],
+   [
+    10,
+    2
+   ],
+   [
+    10,
+    5
+   ],
+   [
+    10,
+    4
+   ],
+   [
+    10,
+    9
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": -5,
+  "out": {
+   "value": 93,
+   "units": 3,
+   "tens": [
+    7,
+    4,
+    8,
+    9
+   ],
+   "bonus": -3
+  },
+  "rolls": [
+   [
+    10,
+    3
+   ],
+   [
+    10,
+    7
+   ],
+   [
+    10,
+    4
+   ],
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    9
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": -5,
+  "out": {
+   "value": 74,
+   "units": 4,
+   "tens": [
+    4,
+    4,
+    5,
+    7
+   ],
+   "bonus": -3
+  },
+  "rolls": [
+   [
+    10,
+    4
+   ],
+   [
+    10,
+    4
+   ],
+   [
+    10,
+    4
+   ],
+   [
+    10,
+    5
+   ],
+   [
+    10,
+    7
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": -5,
+  "out": {
+   "value": 42,
+   "units": 2,
+   "tens": [
+    3,
+    1,
+    2,
+    4
+   ],
+   "bonus": -3
+  },
+  "rolls": [
+   [
+    10,
+    2
+   ],
+   [
+    10,
+    3
+   ],
+   [
+    10,
+    1
+   ],
+   [
+    10,
+    2
+   ],
+   [
+    10,
+    4
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": -5,
+  "out": {
+   "value": 98,
+   "units": 8,
+   "tens": [
+    3,
+    3,
+    9,
+    2
+   ],
+   "bonus": -3
+  },
+  "rolls": [
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    3
+   ],
+   [
+    10,
+    3
+   ],
+   [
+    10,
+    9
+   ],
+   [
+    10,
+    2
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": -5,
+  "out": {
+   "value": 46,
+   "units": 6,
+   "tens": [
+    4,
+    2,
+    2,
+    4
+   ],
+   "bonus": -3
+  },
+  "rolls": [
+   [
+    10,
+    6
+   ],
+   [
+    10,
+    4
+   ],
+   [
+    10,
+    2
+   ],
+   [
+    10,
+    2
+   ],
+   [
+    10,
+    4
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": -2,
+  "out": {
+   "value": 98,
+   "units": 8,
+   "tens": [
+    7,
+    1,
+    9
+   ],
+   "bonus": -2
+  },
+  "rolls": [
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    7
+   ],
+   [
+    10,
+    1
+   ],
+   [
+    10,
+    9
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": -2,
+  "out": {
+   "value": 92,
+   "units": 2,
+   "tens": [
+    1,
+    9,
+    9
+   ],
+   "bonus": -2
+  },
+  "rolls": [
+   [
+    10,
+    2
+   ],
+   [
+    10,
+    1
+   ],
+   [
+    10,
+    9
+   ],
+   [
+    10,
+    9
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": -2,
+  "out": {
+   "value": 56,
+   "units": 6,
+   "tens": [
+    3,
+    5,
+    3
+   ],
+   "bonus": -2
+  },
+  "rolls": [
+   [
+    10,
+    6
+   ],
+   [
+    10,
+    3
+   ],
+   [
+    10,
+    5
+   ],
+   [
+    10,
+    3
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": -2,
+  "out": {
+   "value": 82,
+   "units": 2,
+   "tens": [
+    8,
+    2,
+    8
+   ],
+   "bonus": -2
+  },
+  "rolls": [
+   [
+    10,
+    2
+   ],
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    2
+   ],
+   [
+    10,
+    8
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": -2,
+  "out": {
+   "value": 38,
+   "units": 8,
+   "tens": [
+    2,
+    0,
+    3
+   ],
+   "bonus": -2
+  },
+  "rolls": [
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    2
+   ],
+   [
+    10,
+    10
+   ],
+   [
+    10,
+    3
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": -2,
+  "out": {
+   "value": 88,
+   "units": 8,
+   "tens": [
+    3,
+    8,
+    2
+   ],
+   "bonus": -2
+  },
+  "rolls": [
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    3
+   ],
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    2
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": -1,
+  "out": {
+   "value": 70,
+   "units": 0,
+   "tens": [
+    7,
+    2
+   ],
+   "bonus": -1
+  },
+  "rolls": [
+   [
+    10,
+    10
+   ],
+   [
+    10,
+    7
+   ],
+   [
+    10,
+    2
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": -1,
+  "out": {
+   "value": 74,
+   "units": 4,
+   "tens": [
+    7,
+    3
+   ],
+   "bonus": -1
+  },
+  "rolls": [
+   [
+    10,
+    4
+   ],
+   [
+    10,
+    7
+   ],
+   [
+    10,
+    3
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": -1,
+  "out": {
+   "value": 77,
+   "units": 7,
+   "tens": [
+    3,
+    7
+   ],
+   "bonus": -1
+  },
+  "rolls": [
+   [
+    10,
+    7
+   ],
+   [
+    10,
+    3
+   ],
+   [
+    10,
+    7
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": -1,
+  "out": {
+   "value": 50,
+   "units": 0,
+   "tens": [
+    4,
+    5
+   ],
+   "bonus": -1
+  },
+  "rolls": [
+   [
+    10,
+    10
+   ],
+   [
+    10,
+    4
+   ],
+   [
+    10,
+    5
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": -1,
+  "out": {
+   "value": 94,
+   "units": 4,
+   "tens": [
+    9,
+    9
+   ],
+   "bonus": -1
+  },
+  "rolls": [
+   [
+    10,
+    4
+   ],
+   [
+    10,
+    9
+   ],
+   [
+    10,
+    9
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": -1,
+  "out": {
+   "value": 83,
+   "units": 3,
+   "tens": [
+    3,
+    8
+   ],
+   "bonus": -1
+  },
+  "rolls": [
+   [
+    10,
+    3
+   ],
+   [
+    10,
+    3
+   ],
+   [
+    10,
+    8
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": 0,
+  "out": {
+   "value": 87,
+   "units": 7,
+   "tens": [
+    8
+   ],
+   "bonus": 0
+  },
+  "rolls": [
+   [
+    10,
+    7
+   ],
+   [
+    10,
+    8
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": 0,
+  "out": {
+   "value": 92,
+   "units": 2,
+   "tens": [
+    9
+   ],
+   "bonus": 0
+  },
+  "rolls": [
+   [
+    10,
+    2
+   ],
+   [
+    10,
+    9
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": 0,
+  "out": {
+   "value": 41,
+   "units": 1,
+   "tens": [
+    4
+   ],
+   "bonus": 0
+  },
+  "rolls": [
+   [
+    10,
+    1
+   ],
+   [
+    10,
+    4
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": 0,
+  "out": {
+   "value": 92,
+   "units": 2,
+   "tens": [
+    9
+   ],
+   "bonus": 0
+  },
+  "rolls": [
+   [
+    10,
+    2
+   ],
+   [
+    10,
+    9
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": 0,
+  "out": {
+   "value": 40,
+   "units": 0,
+   "tens": [
+    4
+   ],
+   "bonus": 0
+  },
+  "rolls": [
+   [
+    10,
+    10
+   ],
+   [
+    10,
+    4
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": 0,
+  "out": {
+   "value": 65,
+   "units": 5,
+   "tens": [
+    6
+   ],
+   "bonus": 0
+  },
+  "rolls": [
+   [
+    10,
+    5
+   ],
+   [
+    10,
+    6
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": 1,
+  "out": {
+   "value": 13,
+   "units": 3,
+   "tens": [
+    4,
+    1
+   ],
+   "bonus": 1
+  },
+  "rolls": [
+   [
+    10,
+    3
+   ],
+   [
+    10,
+    4
+   ],
+   [
+    10,
+    1
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": 1,
+  "out": {
+   "value": 71,
+   "units": 1,
+   "tens": [
+    7,
+    8
+   ],
+   "bonus": 1
+  },
+  "rolls": [
+   [
+    10,
+    1
+   ],
+   [
+    10,
+    7
+   ],
+   [
+    10,
+    8
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": 1,
+  "out": {
+   "value": 25,
+   "units": 5,
+   "tens": [
+    2,
+    6
+   ],
+   "bonus": 1
+  },
+  "rolls": [
+   [
+    10,
+    5
+   ],
+   [
+    10,
+    2
+   ],
+   [
+    10,
+    6
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": 1,
+  "out": {
+   "value": 86,
+   "units": 6,
+   "tens": [
+    8,
+    8
+   ],
+   "bonus": 1
+  },
+  "rolls": [
+   [
+    10,
+    6
+   ],
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    8
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": 1,
+  "out": {
+   "value": 31,
+   "units": 1,
+   "tens": [
+    3,
+    3
+   ],
+   "bonus": 1
+  },
+  "rolls": [
+   [
+    10,
+    1
+   ],
+   [
+    10,
+    3
+   ],
+   [
+    10,
+    3
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": 1,
+  "out": {
+   "value": 28,
+   "units": 8,
+   "tens": [
+    8,
+    2
+   ],
+   "bonus": 1
+  },
+  "rolls": [
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    2
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": 2,
+  "out": {
+   "value": 87,
+   "units": 7,
+   "tens": [
+    9,
+    8,
+    9
+   ],
+   "bonus": 2
+  },
+  "rolls": [
+   [
+    10,
+    7
+   ],
+   [
+    10,
+    9
+   ],
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    9
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": 2,
+  "out": {
+   "value": 32,
+   "units": 2,
+   "tens": [
+    4,
+    3,
+    4
+   ],
+   "bonus": 2
+  },
+  "rolls": [
+   [
+    10,
+    2
+   ],
+   [
+    10,
+    4
+   ],
+   [
+    10,
+    3
+   ],
+   [
+    10,
+    4
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": 2,
+  "out": {
+   "value": 15,
+   "units": 5,
+   "tens": [
+    1,
+    4,
+    1
+   ],
+   "bonus": 2
+  },
+  "rolls": [
+   [
+    10,
+    5
+   ],
+   [
+    10,
+    1
+   ],
+   [
+    10,
+    4
+   ],
+   [
+    10,
+    1
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": 2,
+  "out": {
+   "value": 2,
+   "units": 2,
+   "tens": [
+    0,
+    8,
+    7
+   ],
+   "bonus": 2
+  },
+  "rolls": [
+   [
+    10,
+    2
+   ],
+   [
+    10,
+    10
+   ],
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    7
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": 2,
+  "out": {
+   "value": 16,
+   "units": 6,
+   "tens": [
+    1,
+    2,
+    7
+   ],
+   "bonus": 2
+  },
+  "rolls": [
+   [
+    10,
+    6
+   ],
+   [
+    10,
+    1
+   ],
+   [
+    10,
+    2
+   ],
+   [
+    10,
+    7
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": 2,
+  "out": {
+   "value": 13,
+   "units": 3,
+   "tens": [
+    1,
+    1,
+    2
+   ],
+   "bonus": 2
+  },
+  "rolls": [
+   [
+    10,
+    3
+   ],
+   [
+    10,
+    1
+   ],
+   [
+    10,
+    1
+   ],
+   [
+    10,
+    2
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": 5,
+  "out": {
+   "value": 9,
+   "units": 9,
+   "tens": [
+    0,
+    4,
+    4,
+    7
+   ],
+   "bonus": 3
+  },
+  "rolls": [
+   [
+    10,
+    9
+   ],
+   [
+    10,
+    10
+   ],
+   [
+    10,
+    4
+   ],
+   [
+    10,
+    4
+   ],
+   [
+    10,
+    7
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": 5,
+  "out": {
+   "value": 6,
+   "units": 6,
+   "tens": [
+    8,
+    4,
+    0,
+    2
+   ],
+   "bonus": 3
+  },
+  "rolls": [
+   [
+    10,
+    6
+   ],
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    4
+   ],
+   [
+    10,
+    10
+   ],
+   [
+    10,
+    2
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": 5,
+  "out": {
+   "value": 4,
+   "units": 4,
+   "tens": [
+    0,
+    2,
+    2,
+    8
+   ],
+   "bonus": 3
+  },
+  "rolls": [
+   [
+    10,
+    4
+   ],
+   [
+    10,
+    10
+   ],
+   [
+    10,
+    2
+   ],
+   [
+    10,
+    2
+   ],
+   [
+    10,
+    8
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": 5,
+  "out": {
+   "value": 27,
+   "units": 7,
+   "tens": [
+    9,
+    3,
+    2,
+    3
+   ],
+   "bonus": 3
+  },
+  "rolls": [
+   [
+    10,
+    7
+   ],
+   [
+    10,
+    9
+   ],
+   [
+    10,
+    3
+   ],
+   [
+    10,
+    2
+   ],
+   [
+    10,
+    3
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": 5,
+  "out": {
+   "value": 57,
+   "units": 7,
+   "tens": [
+    9,
+    5,
+    7,
+    6
+   ],
+   "bonus": 3
+  },
+  "rolls": [
+   [
+    10,
+    7
+   ],
+   [
+    10,
+    9
+   ],
+   [
+    10,
+    5
+   ],
+   [
+    10,
+    7
+   ],
+   [
+    10,
+    6
+   ]
+  ]
+ },
+ {
+  "fn": "rollPercentile",
+  "in": 5,
+  "out": {
+   "value": 2,
+   "units": 2,
+   "tens": [
+    0,
+    6,
+    8,
+    8
+   ],
+   "bonus": 3
+  },
+  "rolls": [
+   [
+    10,
+    2
+   ],
+   [
+    10,
+    10
+   ],
+   [
+    10,
+    6
+   ],
+   [
+    10,
+    8
+   ],
+   [
+    10,
+    8
+   ]
+  ]
+ }
+]

@@ -1,0 +1,12 @@
+release/
+.tools/
+samples/
+test-results/
+*.log
+android/.gradle/
+android/.kotlin/
+android/**/build/
+android/local.properties
+windows/**/bin/
+windows/**/obj/
+/build/

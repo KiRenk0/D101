@@ -1,0 +1,338 @@
+using System.Collections.Concurrent;
+using System.IO.Compression;
+using System.Text;
+using AiCoc.Core;
+using AiCoc.Core.Data;
+using AiCoc.Core.Engine;
+using AiCoc.Core.Import;
+using AiCoc.Core.Llm;
+using AiCoc.Core.Net;
+using AiCoc.Core.Play;
+using Xunit;
+
+namespace AiCoc.Tests;
+
+/// <summary>模拟界面线程：所有 await 之后的代码都回到同一个线程。</summary>
+internal sealed class Pump : SynchronizationContext
+{
+    private readonly BlockingCollection<(SendOrPostCallback, object?)> _queue = [];
+    public override void Post(SendOrPostCallback d, object? state) => _queue.Add((d, state));
+
+    public static Task Run(Func<Task> test)
+    {
+        var done = new TaskCompletionSource();
+        new Thread(() =>
+        {
+            var pump = new Pump();
+            SetSynchronizationContext(pump);
+            var task = test();
+            task.ContinueWith(_ => pump._queue.CompleteAdding(), TaskScheduler.Default);
+            foreach (var (d, s) in pump._queue.GetConsumingEnumerable())
+            {
+                try
+                {
+                    d(s);
+                }
+                catch (Exception e)
+                {
+                    done.TrySetException(e);
+                    return;
+                }
+            }
+            if (task.IsFaulted) done.TrySetException(task.Exception!.InnerExceptions);
+            else done.TrySetResult();
+        }) { IsBackground = true }.Start();
+        return done.Task.WaitAsync(TimeSpan.FromSeconds(40));
+    }
+
+    public static async Task Until(Func<bool> ok, string what)
+    {
+        for (var i = 0; i < 500; i++)
+        {
+            if (ok()) return;
+            await Task.Delay(10);
+        }
+        Assert.Fail($"等不到：{what}");
+    }
+}
+
+public class PlayTests : IDisposable
+{
+    private readonly string _dir = Directory.CreateTempSubdirectory("aicoc-test-").FullName;
+    private readonly List<Store> _stores = [];
+    private Store NewStore()
+    {
+        var s = new Store(Path.Combine(_dir, $"{_stores.Count}.db"));
+        _stores.Add(s);
+        return s;
+    }
+    public void Dispose()
+    {
+        foreach (var s in _stores) s.Dispose();
+        Directory.Delete(_dir, true);
+    }
+
+    private static MessageEvent Msg(string text) => new(Channel.Narration, "KP", text);
+    private static Game NewGame(string id, params Seat[] seats) => new() { Id = id, Title = $"局{id}", Seats = [.. seats], ModuleId = "sample-bell", CreatedAt = 1 };
+    private static string[] Texts(IEnumerable<GameEvent> log) => [.. log.OfType<MessageEvent>().Select(e => e.Text)];
+
+    // ---------- 存储与备份 ----------
+
+    [Fact]
+    public async Task ConcurrentAppendsNeverCollide()
+    {
+        var s = NewStore();
+        s.Save(NewGame("a"));
+        s.Save(NewGame("b"));
+        await Task.WhenAll(Enumerable.Range(0, 20).Select(i => Task.Run(() => s.Append(i % 4 == 0 ? "b" : "a", [Msg("x"), Msg("y")], "kp"))));
+        Assert.Equal(Enumerable.Range(1, 30), s.Log("a").Select(e => e.Seq));
+        Assert.Equal(Enumerable.Range(1, 10), s.Log("b").Select(e => e.Seq));
+        s.DeleteGame("a");
+        Assert.Empty(s.Log("a"));
+        Assert.Equal(10, s.Log("b").Count);
+    }
+
+    [Fact]
+    public void KeepsBooksInUseAndRollsBackFailures()
+    {
+        var s = NewStore();
+        s.InstallSamples();
+        s.InstallSamples();
+        Assert.Equal((2, 1), (s.Characters().Count, s.Books().Count));
+        s.Save(NewGame("a"));
+        Assert.Contains("局a", Assert.Throws<CocException>(() => s.DeleteBook("sample-bell")).Message);
+        Assert.Throws<InvalidOperationException>(() => s.Transaction<int>(() =>
+        {
+            s.DeleteGame("a");
+            throw new InvalidOperationException();
+        }));
+        Assert.NotNull(s.Game("a"));
+        s.DeleteGame("a");
+        s.DeleteBook("sample-bell");
+        Assert.Empty(s.Books());
+    }
+
+    private Store Filled()
+    {
+        var s = NewStore();
+        s.InstallSamples();
+        s.Save(NewGame("g", new Seat { Id = "kp", Name = "KP", Control = Control.Ai }, new Seat { Id = "p1", Name = "我", Character = s.Characters()[0] }));
+        s.Append("g", [Msg("起雾了"), new CheckEvent("c", "p1", "沈砚秋", "侦查", Rules.Check(60)) { Reason = "r" }], "kp");
+        s.Save(new LlmProfile { Id = "x", Name = "n", BaseUrl = "http://a", Model = "m", HasKey = true });
+        s.SetSetting("room:g", new RoomSave { Code = "1", Tokens = { ["SECRET_TOKEN"] = new("a", "p1") } });
+        return s;
+    }
+
+    [Fact]
+    public void BackupMovesEverythingExceptSecrets()
+    {
+        var file = Backup.Export(Filled());
+        using (var zip = new ZipArchive(new MemoryStream(file)))
+        using (var r = new StreamReader(zip.GetEntry("backup.json")!.Open()))
+            Assert.DoesNotContain("SECRET_TOKEN", r.ReadToEnd());
+        var s = NewStore();
+        Assert.Equal(new ImportReport(5, 0, 0), Backup.Import(s, file));
+        Assert.Equal(["起雾了"], Texts(s.Log("g")));
+        Assert.IsType<CheckEvent>(s.Log("g")[1]);
+        Assert.False(s.Profile("x")!.HasKey);
+        Assert.Equal(new ImportReport(0, 0, 5), Backup.Import(s, file));
+        // 两台设备在不同时间载入同一份示例，不应多出副本
+        s.Save(s.Book("sample-bell")! with { CreatedAt = 12345 });
+        Assert.Equal(new ImportReport(0, 0, 5), Backup.Import(s, file));
+    }
+
+    [Fact]
+    public void ImportNeverOverwrites()
+    {
+        var s = Filled();
+        var file = Backup.Export(s, "g");
+        s.Append("g", [Msg("新进度")], "kp");
+        s.Save(s.Book("sample-bell")! with { Text = "改过" });
+        Assert.Equal(new ImportReport(0, 2, 0), Backup.Import(s, file));
+        Assert.Equal(3, s.Log("g").Count);
+        var copy = s.Games().Single(g => g.Id != "g");
+        Assert.Equal(2, s.Log(copy.Id).Count);
+        // 副本指向原来版本的模组
+        Assert.Contains("陈阿四", s.Book(copy.ModuleId!)!.Text);
+        Assert.Equal("改过", s.Book("sample-bell")!.Text);
+        Assert.Contains("不是本软件", Assert.Throws<CocException>(() => Backup.Import(s, [1, 2, 3])).Message);
+    }
+
+    // ---------- 文件导入 ----------
+
+    private static byte[] Pdf(string content)
+    {
+        string[] objs = ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>", "<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 400]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>", $"<</Length {content.Length}>>stream\n{content}\nendstream", "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>"];
+        var sb = new StringBuilder("%PDF-1.4\n");
+        var at = objs.Select((x, i) =>
+        {
+            var p = sb.Length;
+            sb.Append($"{i + 1} 0 obj{x}endobj\n");
+            return p;
+        }).ToArray();
+        var xref = sb.Length;
+        sb.Append("xref\n0 6\n0000000000 65535 f \n").Append(string.Concat(at.Select(p => $"{p:D10} 00000 n \n"))).Append($"trailer<</Size 6/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF");
+        return Encoding.ASCII.GetBytes(sb.ToString());
+    }
+
+    [Fact]
+    public void ImportsByContent()
+    {
+        Assert.Contains("lighthouse went dark", Importer.Book("a.pdf", Pdf("BT /F1 12 Tf 20 300 Td (The lighthouse went dark in 1925.) Tj ET"), BookRole.Module).Text);
+        string Fail(string name, byte[] data) => Assert.Throws<CocException>(() => Importer.Book(name, data, BookRole.Story)).Message;
+        Assert.Contains("扫描图片", Fail("b.pdf", Pdf("")));
+        Assert.Contains("已损坏", Fail("c.pdf", [1, 2, 3]));
+        Assert.Contains("另存为 .docx", Fail("d.doc", [1]));
+        Assert.Contains("是空的", Fail("e.txt", []));
+        Assert.Contains("角色卡页面", Fail("f.json", Encoding.UTF8.GetBytes("""{"name":"甲","description":"x"}""")));
+        var lore = Importer.Book("w.json", Encoding.UTF8.GetBytes("""{"name":"岛","entries":{"0":{"key":["灯塔"],"content":"红光"}}}"""), BookRole.Story);
+        Assert.Equal((BookKind.Lorebook, "岛", 1), (lore.Kind, lore.Title, lore.Entries.Count));
+        var card = Importer.Card("卡.st", Encoding.UTF8.GetBytes(".st 力量50体质60体型65敏捷55外貌45智力70意志60教育75幸运40侦查60"));
+        Assert.Equal((false, 60), (card.NeedsAi, card.Draft.Skills["侦查"]));
+    }
+
+    [Fact]
+    public void RoomLinks()
+    {
+        Assert.Equal(new RoomLink("192.168.1.2", 38917, "4821"), RoomLink.Parse(new RoomLink("192.168.1.2", 38917, "4821").ToString()));
+        Assert.Null(RoomLink.Parse("https://a"));
+        Assert.Null(RoomLink.Parse("aicoc://join?host=a/b&port=1&code=1"));
+    }
+
+    // ---------- 跑团与联机 ----------
+
+    private Services NewServices(MockLlm mock, bool manual = true)
+    {
+        var s = NewStore();
+        s.InstallSamples();
+        s.Save(new LlmProfile { Id = "x", BaseUrl = "http://mock", Model = "m" });
+        var services = new Services(s, new MemorySecrets(), new(mock, new MemorySecrets()) { RetryDelay = TimeSpan.Zero });
+        services.SetPrefs(new() { ManualRoll = manual });
+        return services;
+    }
+    private static Character Sample(Services s, string name) => s.Store.Characters().Single(c => c.Name == name);
+    private static Seat Ai => new() { Id = Seat.KpId, Name = "KP", Control = Control.Ai };
+
+    [Fact]
+    public Task SoloFlow() => Pump.Run(async () =>
+    {
+        var kp = 0;
+        var mock = new MockLlm((r, _) =>
+        {
+            if (r.Json["messages"]![0]!["content"]!.ToString().Contains("跑团里扮演调查员")) return new("他侧身挡在门边。");
+            if ((string)r.Json["messages"]!.AsArray()[^1]!["role"]! == "tool") return new("脚印通向灯塔。");
+            return ++kp == 1 ? new("渡船靠岸。") : new("你凑近木板。", [("request_check", """{"investigator":"沈砚秋","skill":"侦查"}""")]);
+        });
+        var s = NewServices(mock);
+        s.Store.Save(NewGame("g", Ai, new() { Id = "p1", Name = "我", Character = Sample(s, "沈砚秋") }, new() { Id = "p2", Name = "AI", Control = Control.Ai, Character = Sample(s, "顾长风") }));
+        using var t = new HostTable(s, "g");
+        var drafts = 0;
+        t.Changed += () => drafts += t.Draft is null ? 0 : 1;
+        await t.Advance();
+        Assert.Equal(["渡船靠岸。"], Texts(t.View.Log));
+        var turn = t.Say("p1", Channel.Action, "我检查木板", false);
+        await Pump.Until(() => t.Gates.Count > 0, "掷骰确认");
+        Assert.True(t.Busy);
+        await Assert.ThrowsAsync<CocException>(t.Advance);
+        while (!turn.IsCompleted)
+        {
+            if (t.Gates.Count > 0) t.Answer(t.Gates[0].Id, t.Gates[0].Kind == GateKind.Roll);
+            await Task.Delay(5);
+        }
+        await turn;
+        // AI 队友先行动，再由 KP 回应
+        Assert.Equal(["渡船靠岸。", "我检查木板", "他侧身挡在门边。", "你凑近木板。", "脚印通向灯塔。"], Texts(t.View.Log));
+        Assert.True(drafts > 0);
+        Assert.Null(t.Draft);
+        Assert.DoesNotContain("陈阿四", mock.Requests.Single(r => r.Body.Contains("跑团里扮演调查员")).Body);
+
+        // 重新生成只作废 KP 最近一轮；这次改为自动掷骰
+        s.SetPrefs(s.Prefs with { ManualRoll = false, UiFont = "KaiTi", TextFont = "SimHei" });
+        Assert.Equal(("KaiTi", "SimHei"), (new Services(s.Store, s.Secrets, s.Llm).Prefs is var p ? (p.UiFont, p.TextFont) : default));
+        // 加入字体选择之前保存的设置照样能读
+        Assert.Equal(("", ""), Json.Read<Prefs>("""{"theme":"mythos","mode":"auto","scale":1.15,"manualRoll":false,"autoMates":true,"models":{}}""") is { Theme: ThemeName.Mythos } old ? (old.UiFont, old.TextFont) : default);
+        var before = t.View.Log.Count;
+        await t.Regenerate();
+        Assert.Equal(["渡船靠岸。", "我检查木板", "他侧身挡在门边。", "你凑近木板。", "脚印通向灯塔。"], Texts(t.View.State.Events));
+        Assert.True(t.View.Log.Count > before);
+        using var again = new HostTable(s, "g");
+        Assert.Equal(Texts(t.View.Log), Texts(again.View.Log));
+    });
+
+    [Fact]
+    public Task LanFlow() => Pump.Run(async () =>
+    {
+        var mock = new MockLlm((r, n) => (string)r.Json["messages"]!.AsArray()[^1]!["role"]! == "tool" ? new("响声停了。")
+            : new("木板断裂。", [
+                ("whisper", """{"to":["沈砚秋"],"text":"WHISPER_SHEN"}"""), ("npc_check", """{"npc":"SECRET_NPC","skill":"潜行","value":60}"""),
+                ("request_check", """{"investigator":"顾长风","skill":"敏捷"}"""), ("apply_damage", """{"investigator":"顾长风","damage":"2"}"""),
+            ]));
+        var s = NewServices(mock);
+        s.Store.Save(NewGame("g", Ai, new() { Id = "p1", Name = "我", Character = Sample(s, "沈砚秋") }, new() { Id = "p2", Name = "空位", Control = Control.Remote }));
+        using var host = new HostTable(s, "g");
+        host.OpenRoom(0);
+        JoinInfo Info(string code, string? token = null) => new("127.0.0.1", host.RoomPort, code, "小李", token);
+        var fast = TimeSpan.FromMilliseconds(20);
+
+        using (var wrong = new RoomGuest(Info(host.RoomSave!.Code == "000000" ? "1" : "000000"), fast))
+        {
+            await Pump.Until(() => wrong.Status == GuestStatus.Denied, "拒绝错误的房间码");
+            Assert.Equal("房间码不正确", wrong.Reason);
+        }
+
+        var g = new RoomGuest(Info(host.RoomSave.Code), fast);
+        var errors = new List<string>();
+        g.Failed += errors.Add;
+        await Pump.Until(() => host.Joins.Count > 0, "加入请求");
+        Assert.Equal(GuestStatus.Waiting, g.Status);
+        host.Joins[0].Reply(true);
+        await Pump.Until(() => g.Status == GuestStatus.Lobby, "选座");
+        g.Sit("p2", null);
+        await Pump.Until(() => errors.Count == 1, "缺少角色卡的提示");
+        g.Sit("p2", Sample(s, "沈砚秋") with { Id = "dup" });
+        await Pump.Until(() => errors.Count == 2, "重名提示");
+        Assert.Contains("已经有名叫", errors[1]);
+        g.Sit("p2", Sample(s, "顾长风"));
+        await Pump.Until(() => g.Status == GuestStatus.Playing, "入座");
+        Assert.Equal("顾长风", host.Session.State.Seats[2].DisplayName);
+
+        g.Act(new SayMsg(Channel.Action, "我扶着栏杆"));
+        await Pump.Until(() => Texts(host.View.Log).Contains("我扶着栏杆"), "发言同步");
+        g.Act(new AdvanceMsg());
+        await Pump.Until(() => g.Gates.Count > 0, "由加入者掷骰");
+        Assert.Empty(host.Gates);
+        await Pump.Until(() =>
+        {
+            if (g.Gates.Count > 0) g.Answer(g.Gates[0].Id, g.Gates[0].Kind == GateKind.Roll);
+            return Texts(g.Log).Contains("响声停了。");
+        }, "叙述同步");
+        var state = GameLog.Replay(g.Seats, g.Log.ToArray());
+        Assert.Equal(11, state.Status["p2"].Hp);
+        var wire = Json.Write(g.Log) + Json.Write(g.Seats);
+        Assert.DoesNotMatch("WHISPER_SHEN|SECRET_NPC|陈阿四|兄长留下的怀表", wire);
+        // 自己的卡是完整的
+        Assert.NotEmpty(state.Seats[2].Character!.Skills);
+        await Pump.Until(() => !host.Busy && !g.Busy, "结束");
+
+        // 断线后自动重连，只补缺少的事件
+        var port = host.RoomPort;
+        await host.CloseRoom();
+        await Pump.Until(() => g.Status == GuestStatus.Offline, "掉线");
+        await host.Session.Narrate("掉线期间");
+        host.OpenRoom(port);
+        await Pump.Until(() => g.Status == GuestStatus.Playing && Texts(g.Log).Contains("掉线期间"), "重连补齐");
+        Assert.Equal(g.Log.Select(e => e.Seq), GameLog.Visible(host.Session.Log, "p2").Select(e => e.Seq));
+
+        // 重启后凭证直接回到座位
+        var token = g.Token;
+        g.Dispose();
+        await Pump.Until(() => !host.Room!.Online("p2"), "离线");
+        using var back = new RoomGuest(Info(host.RoomSave!.Code, token), fast);
+        await Pump.Until(() => back.Status == GuestStatus.Playing, "免审批回到座位");
+        host.Room!.Release("p2");
+        await Pump.Until(() => back.Status == GuestStatus.Denied, "收回座位");
+        Assert.Contains("收回", back.Reason);
+        Assert.Single(host.Room.OpenSeats());
+        await host.CloseRoom();
+    });
+}

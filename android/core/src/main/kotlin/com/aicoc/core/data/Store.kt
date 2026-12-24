@@ -1,0 +1,188 @@
+package com.aicoc.core.data
+
+import com.aicoc.core.Character
+import com.aicoc.core.CocException
+import com.aicoc.core.GameEvent
+import com.aicoc.core.GameLog
+import com.aicoc.core.RuleSystem
+import com.aicoc.core.Seat
+import com.aicoc.core.engine.Book
+import com.aicoc.core.engine.RulePack
+import com.aicoc.core.engine.SampleSet
+import com.aicoc.core.json
+import com.aicoc.core.llm.LlmProfile
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.Serializable
+
+/** 查询结果的一行。 */
+interface Row {
+    fun string(i: Int): String
+    fun long(i: Int): Long
+}
+
+/** SQLite 的最小接口：手机上用系统数据库，测试时用 JDBC。参数只会是 String 或 Long。 */
+interface Sql : AutoCloseable {
+    /** 返回受影响的行数 */
+    fun exec(sql: String, vararg args: Any): Int
+    fun <T> query(sql: String, vararg args: Any, map: (Row) -> T): List<T>
+}
+
+@Serializable
+data class Game(
+    val id: String,
+    val title: String = "",
+    /** 开局时的座位；其后的变化在日志里 */
+    val seats: List<Seat> = emptyList(),
+    val moduleId: String? = null,
+    val bookIds: List<String> = emptyList(),
+    /** 键为 kp、player、summary；没有的用设置里的默认模型 */
+    val models: Map<String, String> = emptyMap(),
+    /** 额外的主持要求，如风格、尺度 */
+    val house: String = "",
+    val createdAt: Long = 0,
+    val updatedAt: Long = 0,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val system: RuleSystem = RuleSystem.Coc7,
+)
+
+data class Stamped<T>(val value: T, val updated: Long)
+
+/** 本地数据库。可在任意线程调用，但会读写磁盘，界面应放到后台执行。 */
+class Store(private val db: Sql) : AutoCloseable {
+    private companion object {
+        const val CHARACTER = "character"
+        const val BOOK = "book"
+        const val GAME = "game"
+        const val PROFILE = "profile"
+    }
+
+    private val lock = Any()
+    private var depth = 0
+    private val version = MutableStateFlow(0)
+
+    /** 角色卡、资料、存档或接口有增删改时变化，不含游戏内的事件追加。 */
+    val changes: StateFlow<Int> = version
+
+    init {
+        db.exec("CREATE TABLE IF NOT EXISTS docs (kind TEXT NOT NULL, id TEXT NOT NULL, updated INTEGER NOT NULL, json TEXT NOT NULL, UNIQUE (kind, id))")
+        db.exec("CREATE TABLE IF NOT EXISTS events (game TEXT NOT NULL, seq INTEGER NOT NULL, json TEXT NOT NULL, PRIMARY KEY (game, seq)) WITHOUT ROWID")
+        db.exec("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, json TEXT NOT NULL)")
+    }
+
+    override fun close() = synchronized(lock) { db.close() }
+
+    private fun exec(sql: String, vararg args: Any) = synchronized(lock) { db.exec(sql, *args) }
+
+    /** 全部成功或全部撤销。可以嵌套。 */
+    fun <T> transaction(run: () -> T): T = synchronized(lock) {
+        if (depth > 0) return run()
+        db.exec("BEGIN IMMEDIATE")
+        depth++
+        try {
+            run().also { db.exec("COMMIT") }
+        } catch (e: Throwable) {
+            db.exec("ROLLBACK")
+            throw e
+        } finally {
+            depth--
+        }
+    }
+
+    // ---------- 文档 ----------
+
+    // 旧版 Android 的 SQLite 没有 ON CONFLICT DO UPDATE；先更新再插入，也能保住原来的排列顺序
+    private fun put(kind: String, id: String, value: String, updated: Long) {
+        transaction {
+            if (db.exec("UPDATE docs SET updated = ?, json = ? WHERE kind = ? AND id = ?", updated, value, kind, id) == 0)
+                db.exec("INSERT INTO docs (kind, id, updated, json) VALUES (?, ?, ?, ?)", kind, id, updated, value)
+        }
+        version.update { it + 1 }
+    }
+
+    private inline fun <reified T> all(kind: String, order: String): List<Stamped<T>> = synchronized(lock) {
+        db.query("SELECT json, updated FROM docs WHERE kind = ? ORDER BY $order", kind) { it.string(0) to it.long(1) }
+    }.map { Stamped(json.decodeFromString<T>(it.first), it.second) }
+
+    private inline fun <reified T> one(kind: String, id: String): Stamped<T>? = synchronized(lock) {
+        db.query("SELECT json, updated FROM docs WHERE kind = ? AND id = ?", kind, id) { it.string(0) to it.long(1) }
+    }.firstOrNull()?.let { Stamped(json.decodeFromString<T>(it.first), it.second) }
+
+    private fun remove(kind: String, id: String) {
+        exec("DELETE FROM docs WHERE kind = ? AND id = ?", kind, id)
+        version.update { it + 1 }
+    }
+
+    private fun now() = System.currentTimeMillis()
+
+    fun characterRows(): List<Stamped<Character>> = all(CHARACTER, "updated DESC, rowid DESC")
+    fun characters(): List<Character> = characterRows().map { it.value }
+    fun character(id: String): Character? = one<Character>(CHARACTER, id)?.value
+    fun save(c: Character, updated: Long = now()) = put(CHARACTER, c.id, json.encodeToString(c.validated()), updated)
+    fun deleteCharacter(id: String) = remove(CHARACTER, id)
+
+    fun books(): List<Book> = all<Book>(BOOK, "rowid DESC").map { it.value }
+    fun book(id: String): Book? = one<Book>(BOOK, id)?.value
+    fun save(b: Book) = put(BOOK, b.id, json.encodeToString(b), now())
+
+    /** 正在被存档使用的模组和故事书不能删，否则那局会缺资料。 */
+    fun deleteBook(id: String) {
+        val used = games().filter { it.moduleId == id || id in it.bookIds }
+        if (used.isNotEmpty()) throw CocException("还有存档在使用它：${used.joinToString("、") { it.title }}")
+        remove(BOOK, id)
+    }
+
+    fun games(): List<Game> = all<Game>(GAME, "updated DESC, rowid DESC").map { it.value.copy(updatedAt = it.updated) }
+    fun game(id: String): Game? = one<Game>(GAME, id)?.let { it.value.copy(updatedAt = it.updated) }
+    fun save(g: Game, updated: Long = now()) = put(GAME, g.id, json.encodeToString(g), updated)
+    fun deleteGame(id: String) = transaction {
+        exec("DELETE FROM events WHERE game = ?", id)
+        remove(GAME, id)
+    }
+
+    fun profiles(): List<LlmProfile> = all<LlmProfile>(PROFILE, "rowid").map { it.value }
+    fun profile(id: String): LlmProfile? = one<LlmProfile>(PROFILE, id)?.value
+    fun save(p: LlmProfile) = put(PROFILE, p.id, json.encodeToString(p), now())
+    fun deleteProfile(id: String) = remove(PROFILE, id)
+
+    // ---------- 事件 ----------
+
+    fun log(gameId: String): List<GameEvent> = synchronized(lock) { db.query("SELECT json FROM events WHERE game = ? ORDER BY seq", gameId) { it.string(0) } }.map { json.decodeFromString(it) }
+
+    /** 追加事件。序号在事务内分配，同时追加也不会重号。 */
+    fun append(gameId: String, items: List<GameEvent>, by: String): List<GameEvent> = transaction {
+        var last = db.query("SELECT COALESCE(MAX(seq), 0) FROM events WHERE game = ?", gameId) { it.long(0).toInt() }.first()
+        val added = items.map { GameLog.stamp(last++, it, by) }
+        addRaw(gameId, added)
+        exec("UPDATE docs SET updated = ? WHERE kind = ? AND id = ?", now(), GAME, gameId)
+        added
+    }
+
+    internal fun addRaw(gameId: String, events: List<GameEvent>) {
+        for (e in events) exec("INSERT INTO events (game, seq, json) VALUES (?, ?, ?)", gameId, e.seq.toLong(), json.encodeToString<GameEvent>(e))
+    }
+
+    // ---------- 设置 ----------
+
+    fun rawSetting(key: String): String? = synchronized(lock) { db.query("SELECT json FROM settings WHERE key = ?", key) { it.string(0) } }.firstOrNull()
+    fun setRawSetting(key: String, value: String) {
+        exec("INSERT OR REPLACE INTO settings (key, json) VALUES (?, ?)", key, value)
+    }
+
+    inline fun <reified T> setting(key: String): T? = rawSetting(key)?.let { json.decodeFromString<T>(it) }
+    inline fun <reified T> setSetting(key: String, value: T) = setRawSetting(key, json.encodeToString(value))
+
+    /** 载入示例。已有的不重复添加，也不覆盖用户改过的内容。 */
+    /** 通用规则的示例是一本小规则书，其余为短模组和示例卡。 */
+    fun installSamples(system: RuleSystem = RuleSystem.Coc7) = transaction {
+        if (system == RuleSystem.Custom) {
+            val rules = RulePack.sample()
+            if (book(rules.id) == null) save(rules.copy(createdAt = now()))
+            return@transaction
+        }
+        val s = SampleSet.load(system)
+        for (c in s.characters) if (character(c.id) == null) save(c)
+        if (book(s.module.id) == null) save(s.module.copy(createdAt = now()))
+    }
+}

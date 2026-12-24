@@ -1,0 +1,258 @@
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using AiCoc.Core.Llm;
+
+namespace AiCoc.Core.Engine;
+
+public enum Role { Kp, Player, Summary }
+
+/// <param name="Private">只有 KP 能看到，如助理的回答</param>
+public sealed record Draft(string SeatId, string Text, bool Private = false);
+
+public sealed class SessionOptions
+{
+    public RuleSystem System { get; init; }
+    public required IReadOnlyList<Seat> Seats { get; init; }
+    public IReadOnlyList<GameEvent> Log { get; init; } = [];
+    public required Library Library { get; init; }
+    public string House { get; init; } = "";
+    /// <summary>写入存储，返回带序号的事件。第二个参数是发起者座位。</summary>
+    public required Func<IReadOnlyList<GameEvent>, string, Task<IReadOnlyList<GameEvent>>> Append { get; init; }
+    public required Func<Role, ChatRequest, Action<string>?, CancellationToken, Task<ChatResult>> Chat { get; init; }
+    public required Func<Role, Limits> Limits { get; init; }
+    public IGates? Gates { get; init; }
+    public Rng? Rng { get; init; }
+}
+
+/// <summary>一局游戏的回合流程。除 DraftChanged 外，都在调用者的线程上运行。</summary>
+public sealed class Session(SessionOptions o)
+{
+    private const int MaxSteps = 12;
+
+    private readonly List<GameEvent> _log = [.. o.Log];
+    private readonly Rng _rng = o.Rng ?? Dice.Crypto;
+    private readonly SemaphoreSlim _writing = new(1);
+    private GameState? _state;
+    private CancellationTokenSource? _running;
+
+    public event Action? Changed;
+    /// <summary>正在生成的文字；null 表示清空。可能在后台线程触发。</summary>
+    public event Action<Draft?>? DraftChanged;
+
+    public IReadOnlyList<GameEvent> Log => _log;
+    public GameState State => _state ??= GameLog.Replay(o.Seats, _log.ToArray());
+    public bool Busy => _running is not null;
+    public void Stop() => _running?.Cancel();
+
+    /// <summary>所有写入排队进行，保证内存与存储的顺序一致。</summary>
+    private async Task Emit(IReadOnlyList<GameEvent> items, string by = Seat.KpId)
+    {
+        await _writing.WaitAsync();
+        try
+        {
+            _log.AddRange(await o.Append(items, by));
+            _state = null;
+        }
+        finally
+        {
+            _writing.Release();
+        }
+        Changed?.Invoke();
+    }
+
+    private ActionContext Context(CancellationToken ct = default) => new()
+    {
+        System = o.System, State = () => State, Emit = items => Emit(items), Rng = _rng, Gates = o.Gates, Ct = ct,
+        LookupModule = q => o.Library.SearchModule(q, 5), LookupLore = q => o.Library.SearchLore(q, 5),
+        LookupRules = q => o.Library.SearchRules(q, 5), Check = o.Library.Check,
+    };
+
+    // ---------- 真人操作 ----------
+
+    /// <param name="secret">只让 KP 知道；自己仍能看到</param>
+    public async Task Say(string seatId, Channel channel, string text, bool secret = false)
+    {
+        var seat = State.Seats.Find(s => s.Id == seatId) ?? throw new CocException("座位不存在");
+        if (text.Trim().Length == 0) return;
+        var vis = !secret ? Visibility.Public : seatId == Seat.KpId ? Visibility.Kp : Visibility.For(seatId);
+        await Emit([new MessageEvent(channel, seat.DisplayName, text.Trim()) { Vis = vis }], seatId);
+    }
+
+    public Task Narrate(string text, Visibility? vis = null) =>
+        text.Trim().Length == 0 ? Task.CompletedTask : Emit([new MessageEvent(Channel.Narration, "KP", text.Trim()) { Vis = vis ?? Visibility.Public }]);
+
+    public Task Npc(string name, string text, Visibility? vis = null) =>
+        text.Trim().Length == 0 ? Task.CompletedTask : Emit([new MessageEvent(Channel.Npc, name.Trim() is { Length: > 0 } n ? n : "NPC", text.Trim()) { Vis = vis ?? Visibility.Public }]);
+
+    /// <summary>真人 KP 直接使用与 AI KP 相同的动作。</summary>
+    public Task<string> Act(string name, JsonObject args) => Actions.Run(Context(), name, args);
+
+    public async Task<string> Push(string checkId, string how)
+    {
+        var e = State.Events.OfType<CheckEvent>().LastOrDefault(x => x.CheckId == checkId);
+        if (e?.SeatId is { } id && how.Trim().Length > 0) await Say(id, Channel.Action, $"（孤注一掷）{how.Trim()}");
+        return await Actions.Push(Context(), checkId);
+    }
+
+    public Task RetractFrom(int seq) => Busy ? throw new CocException("请先停止正在进行的生成") : Emit([new RetractEvent(seq)]);
+    public Task SetSeat(Seat seat, bool removed = false) => Emit([new SeatEvent(seat) { Removed = removed }]);
+
+    // ---------- AI ----------
+
+    private async Task<T> Turn<T>(Func<CancellationToken, Task<T>> run)
+    {
+        if (_running is not null) throw new CocException("上一轮还在进行中");
+        using var cts = _running = new CancellationTokenSource();
+        try
+        {
+            return await run(cts.Token);
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            throw LlmException.Aborted();
+        }
+        finally
+        {
+            _running = null;
+            DraftChanged?.Invoke(null);
+            Changed?.Invoke();
+        }
+    }
+
+    /// <summary>流式请求一次；中途停止时保留已经写出的文字。</summary>
+    private async Task<ChatResult> Stream(Role role, ChatRequest r, string seatId, CancellationToken ct, Func<string, Task> keep, bool isPrivate = false)
+    {
+        var text = "";
+        try
+        {
+            var res = await o.Chat(role, r, t =>
+            {
+                text += t;
+                DraftChanged?.Invoke(new(seatId, text, isPrivate));
+            }, ct);
+            if (res.Stop == StopReason.Refusal) throw new LlmException(LlmErrorKind.Request, "模型拒绝了这次内容。可以换个描述方式，或在设置里换一个模型");
+            return res;
+        }
+        catch when (ct.IsCancellationRequested && text.Trim().Length > 0)
+        {
+            await keep(text.Trim());
+            throw;
+        }
+    }
+
+    private static ChatRequest Extend(ChatRequest r, List<ChatMessage> added, IReadOnlyList<ToolDef> tools) => new(r.System, [.. r.Messages, .. added], tools);
+
+    /// <summary>AI KP 推进一轮：叙述与工具调用交替，直到把行动权交回玩家。返回叙述是否被长度上限截断。</summary>
+    public Task<bool> KpTurn(string? hint = null) => Turn(async ct =>
+    {
+        await Summarize(ct);
+        var request = Prompts.Kp(State, o.Library, o.House, o.Limits(Role.Kp), hint, o.System);
+        var added = new List<ChatMessage>();
+        bool spoke = false, truncated = false;
+        for (var step = 0; step < MaxSteps; step++)
+        {
+            var r = await Stream(Role.Kp, Extend(request, added, Actions.ToolsFor(o.System, o.Library.Rules.Count > 0)), Seat.KpId, ct, t => Narrate(t));
+            if (r.Text.Trim().Length > 0)
+            {
+                await Narrate(r.Text);
+                spoke = true;
+            }
+            DraftChanged?.Invoke(null);
+            truncated = r.Stop == StopReason.Length;
+            if (r.ToolCalls.Count == 0) break;
+            added.Add(new AssistantMessage(r.Text, r.ToolCalls, r.Native));
+            foreach (var c in r.ToolCalls)
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    added.Add(new ToolMessage(c.Id, c.Name, c.Error is null ? await Actions.Run(Context(ct), c.Name, c.Args) : throw new CocException(c.Error)));
+                }
+                catch (CocException e)
+                {
+                    added.Add(new ToolMessage(c.Id, c.Name, e.Message, true));
+                }
+            }
+            ct.ThrowIfCancellationRequested();
+        }
+        return spoke ? truncated : throw new LlmException(LlmErrorKind.Protocol, "模型没有输出叙述内容，可以重试或换一个模型");
+    });
+
+    /// <summary>让一名 AI 调查员行动。</summary>
+    public Task PlayerTurn(string seatId) => Turn(async ct =>
+    {
+        var seat = Actions.FindSeat(State, seatId);
+        var st = State.Status[seat.Id];
+        if (st.Life != LifeState.Ok || st.Sanity == Sanity.Permanent) throw new CocException($"{seat.DisplayName}目前无法行动");
+        Task Save(string t) => Say(seat.Id, Channel.Action, Regex.Replace(t.Trim(), $@"^{Regex.Escape(seat.DisplayName)}\s*[:：]\s*", ""));
+        var r = await Stream(Role.Player, Prompts.Player(o.Seats, _log, seat.Id, o.Limits(Role.Player), o.System), seat.Id, ct, Save);
+        if (r.Text.Trim().Length == 0) throw new LlmException(LlmErrorKind.Protocol, "模型没有输出内容，可以重试");
+        await Save(r.Text);
+        return true;
+    });
+
+    private ToolDef[] LookupTools => [.. Actions.ToolsFor(RuleSystem.Coc7, o.Library.Rules.Count > 0).Where(t => t.Name.StartsWith("lookup_", StringComparison.Ordinal))];
+
+    /// <summary>真人 KP 向助理提问，只有 KP 可见。</summary>
+    public Task Ask(string question) => Turn(async ct =>
+    {
+        var q = question.Trim();
+        if (q.Length == 0) return true;
+        var request = Prompts.Assistant(State, o.Library, o.House, o.Limits(Role.Kp), q, o.System);
+        await Emit([new AssistantEvent("user", q)]);
+        Task Save(string t) => Emit([new AssistantEvent("assistant", t)]);
+        var added = new List<ChatMessage>();
+        for (var step = 0; step < 5; step++)
+        {
+            var r = await Stream(Role.Kp, Extend(request, added, LookupTools), Seat.KpId, ct, Save, true);
+            if (r.ToolCalls.Count == 0)
+            {
+                if (r.Text.Trim().Length == 0) throw new LlmException(LlmErrorKind.Protocol, "模型没有输出内容，可以重试");
+                await Save(r.Text.Trim());
+                return true;
+            }
+            added.Add(new AssistantMessage(r.Text, r.ToolCalls, r.Native));
+            foreach (var c in r.ToolCalls)
+            {
+                // 助理只能查资料，不能改动游戏
+                var error = c.Error ?? (LookupTools.Any(t => t.Name == c.Name) ? null : "助理不能使用这个工具");
+                try
+                {
+                    added.Add(new ToolMessage(c.Id, c.Name, error is null ? await Actions.Run(Context(ct), c.Name, c.Args) : throw new CocException(error)));
+                }
+                catch (CocException e)
+                {
+                    added.Add(new ToolMessage(c.Id, c.Name, e.Message, true));
+                }
+            }
+        }
+        throw new LlmException(LlmErrorKind.Protocol, "助理查阅次数过多仍没有答复，请换个问法");
+    });
+
+    /// <summary>对话接近上限时，把较早的部分压缩成摘要。原始记录不删除。</summary>
+    private async Task Summarize(CancellationToken ct)
+    {
+        var s = State;
+        var budget = Prompts.HistoryBudget(s, o.Library, o.House, o.Limits(Role.Kp), o.System);
+        var pending = Prompts.Unsummarized(s);
+        var sizes = pending.Select(e => Retrieval.EstimateTokens(Prompts.EventText(e, s.Seats)) + 4).ToArray();
+        if (sizes.Sum() <= budget * 0.8) return;
+        // 保留最近约四成预算的原文
+        var keep = 0;
+        var cut = pending.Count;
+        while (cut > 0 && keep + sizes[cut - 1] <= budget * 0.4) keep += sizes[--cut];
+        cut = Math.Min(cut, pending.Count - 1);
+        // 摘要模型的窗口可能更小，分批压缩
+        var limit = o.Limits(Role.Summary);
+        var room = Math.Max(1500, limit.Context - limit.Output - 2500);
+        for (var from = 0; from < cut;)
+        {
+            var to = from;
+            for (var used = 0; to < cut && (to == from || used + sizes[to] <= room); to++) used += sizes[to];
+            var r = await o.Chat(Role.Summary, Prompts.Summarize(State, pending[from..to], o.System), null, ct);
+            if (r.Text.Trim().Length == 0 || r.Stop == StopReason.Refusal) throw new LlmException(LlmErrorKind.Protocol, "生成前情摘要失败，请重试或更换摘要模型");
+            await Emit([new SummaryEvent(pending[to - 1].Seq, r.Text.Trim())]);
+            from = to;
+        }
+    }
+}

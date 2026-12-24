@@ -1,0 +1,242 @@
+using System.Windows.Input;
+using AiCoc.App.Pages;
+using Wpf.Ui.Controls;
+
+namespace AiCoc.App;
+
+/// <summary>一个页面。Refresh 在每次显示时调用，返回上一页时内容因此保持最新。</summary>
+public abstract class PageView : ContentControl
+{
+    protected PageView() => Focusable = false;
+    public abstract string Title { get; }
+    public virtual string Subtitle => "";
+    /// <summary>归属的导航项</summary>
+    public virtual string Section => "home";
+    /// <summary>页面自己管理滚动与边距</summary>
+    public virtual bool Full => false;
+    public virtual IEnumerable<UIElement> Actions => [];
+    public abstract void Refresh();
+    /// <summary>返回 false 则留在本页</summary>
+    public virtual Task<bool> CanLeave() => Task.FromResult(true);
+    public virtual void Closed() { }
+
+    protected static Services S => Program.Services;
+    protected static Shell Shell => Shell.Current;
+}
+
+public sealed class Shell : FluentWindow
+{
+    public static Shell Current { get; private set; } = null!;
+
+    private static readonly (string Id, string Label, SymbolRegular Icon)[] Sections =
+        [("home", "跑团", SymbolRegular.Home24), ("characters", "角色卡", SymbolRegular.Person24), ("library", "资料库", SymbolRegular.Library24), ("settings", "设置", SymbolRegular.Settings24)];
+
+    private readonly NavigationView _nav = new() { PaneDisplayMode = NavigationViewPaneDisplayMode.Left, OpenPaneLength = 180, IsBackButtonVisible = NavigationViewBackButtonVisible.Collapsed, IsPaneToggleVisible = false };
+    private readonly Dictionary<string, NavigationViewItem> _items = [];
+    private readonly ContentControl _body = new() { Focusable = false };
+    private readonly Flow _header = new();
+    private readonly SnackbarPresenter _snackbars = new();
+    private readonly ContentDialogHost _dialogs = new();
+    /// <summary>确认框要能叠在对话框之上。每个窗口只允许一个 ContentDialogHost，所以这一层用普通容器。</summary>
+    private readonly ContentPresenter _confirms = new();
+    private readonly Grid _root = new();
+    private readonly List<PageView> _stack = [];
+
+    public Shell()
+    {
+        Current = this;
+        Title = "AI跑团桌";
+        (Width, Height, MinWidth, MinHeight) = (1280, 840, 940, 620);
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        ExtendsContentIntoTitleBar = true;
+        Icon = System.Windows.Media.Imaging.BitmapFrame.Create(new Uri("pack://application:,,,/AiCoc;component/icon.ico"));
+        this.Res(FontFamilyProperty, "Body").Res(ForegroundProperty, "Ink");
+        FontSize = 14;
+
+        foreach (var (id, label, icon) in Sections)
+        {
+            var item = new NavigationViewItem { Content = label, Icon = new SymbolIcon { Symbol = icon } }.Name(label);
+            item.Click += async (_, _) => await Ui.Attempt(() => Go(id));
+            _items[id] = item;
+            (id == "settings" ? _nav.FooterMenuItems : _nav.MenuItems).Add(item);
+        }
+
+        // 导航栏只用它的侧栏部分，页面内容放在右边自己的区域
+        var main = new Grid { Margin = new(8, 0, 0, 0) };
+        main.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        main.RowDefinitions.Add(new());
+        _header.Margin = new(20, 8, 24, 12);
+        main.Children.Add(_header);
+        Grid.SetRow(_body, 1);
+        main.Children.Add(_body);
+
+        var columns = new Grid();
+        columns.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        columns.ColumnDefinitions.Add(new());
+        columns.Children.Add(_nav);
+        Grid.SetColumn(main, 1);
+        columns.Children.Add(main);
+
+        _root.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        _root.RowDefinitions.Add(new());
+        _root.Children.Add(new TitleBar { Title = "AI跑团桌", Icon = new ImageIcon { Source = Icon, Width = 18, Height = 18 } });
+        Grid.SetRow(columns, 1);
+        _root.Children.Add(columns);
+        foreach (var layer in new FrameworkElement[] { _dialogs, _confirms, _snackbars })
+        {
+            Grid.SetRowSpan(layer, 2);
+            _root.Children.Add(layer);
+        }
+        // 放在上方，避免挡住对话框和页面底部的按钮
+        _snackbars.VerticalAlignment = VerticalAlignment.Top;
+        _snackbars.Margin = new(0, 36, 0, 0);
+        _snackbars.MaxWidth = 560;
+        Content = _root;
+
+        PreviewKeyDown += async (_, e) =>
+        {
+            if (e.Key == Key.System && e.SystemKey == Key.Left && _stack.Count > 1)
+            {
+                e.Handled = true;
+                await Ui.Attempt(Back);
+            }
+        };
+        Closing += (_, _) =>
+        {
+            foreach (var p in _stack) p.Closed();
+        };
+    }
+
+    // ---------- 导航 ----------
+
+    private PageView Page => _stack[^1];
+
+    public async Task Go(string section)
+    {
+        if (_stack.Count > 0 && !await Page.CanLeave()) return;
+        foreach (var p in _stack) p.Closed();
+        _stack.Clear();
+        _stack.Add(section switch { "characters" => new CharactersPage(), "library" => new LibraryPage(), "settings" => new SettingsPage(), _ => new HomePage() });
+        Render();
+    }
+    public void Open(PageView page)
+    {
+        _stack.Add(page);
+        Render();
+    }
+    /// <summary>用新页面替换当前页，返回时不会回到已完成的表单。</summary>
+    public void Replace(PageView page)
+    {
+        Page.Closed();
+        _stack[^1] = page;
+        Render();
+    }
+    public async Task Back()
+    {
+        if (_stack.Count < 2 || !await Page.CanLeave()) return;
+        Page.Closed();
+        _stack.RemoveAt(_stack.Count - 1);
+        Render();
+    }
+
+    private void Render()
+    {
+        var page = Page;
+        page.Refresh();
+        foreach (var (id, item) in _items)
+        {
+            if (id == page.Section) item.Activate(_nav);
+            else item.Deactivate(_nav);
+        }
+        _nav.IsPaneOpen = !page.Full;
+        UpdateHeader();
+        if (page.Full) _body.Content = page;
+        else
+        {
+            page.MaxWidth = 1080;
+            page.Margin = new(20, 0, 24, 32);
+            page.HorizontalAlignment = HorizontalAlignment.Stretch;
+            // 旧的滚动容器仍持有页面，先断开
+            if (page.Parent is ScrollViewer old) old.Content = null;
+            _body.Content = Ui.Scroll(page);
+        }
+    }
+
+    public void UpdateHeader()
+    {
+        var page = Page;
+        _header.Children.Clear();
+        if (_stack.Count > 1) _header.Children.Add(Ui.IconBtn(Wpf.Ui.Controls.SymbolRegular.ArrowLeft24, "返回", Back));
+        var title = Ui.Head(page.Title, page.Full ? 20 : 26);
+        _header.Children.Add((page.Subtitle.Length > 0 ? (FrameworkElement)Ui.Col(0, title, Ui.Muted(page.Subtitle)) : title).Grow(160));
+        // 按钮可能仍挂在上一次的标题栏里
+        foreach (var a in page.Actions)
+        {
+            if (a is FrameworkElement { Parent: Panel p }) p.Children.Remove(a);
+            _header.Children.Add(a);
+        }
+    }
+
+    public void ApplyPrefs()
+    {
+        Theme.Apply(Program.Services.Prefs, this);
+        _root.LayoutTransform = Program.Services.Prefs.Scale is var s && s == 1 ? Transform.Identity : new ScaleTransform(s, s);
+    }
+
+    // ---------- 提示与对话框 ----------
+
+    public void Toast(string text, bool bad = false) => new Snackbar(_snackbars)
+    {
+        Content = Ui.Text(text), Appearance = bad ? ControlAppearance.Danger : ControlAppearance.Secondary,
+        Icon = new SymbolIcon { Symbol = bad ? SymbolRegular.ErrorCircle24 : SymbolRegular.CheckmarkCircle24 },
+        Timeout = TimeSpan.FromSeconds(bad ? 9 : 3.5),
+    }.Show(true);
+
+    /// <summary>主按钮的操作失败时，对话框保持打开。</summary>
+    public async Task Dialog(string title, UIElement content, string? primary = null, Func<Task>? onPrimary = null, double width = 560, string close = "关闭", Action<Action>? opened = null)
+    {
+        content.SetValue(MarginProperty, new Thickness(0, 0, 14, 0));
+        var d = new ContentDialog(_dialogs)
+        {
+            Title = title, Content = Ui.Scroll(content), DialogMaxWidth = width, DialogWidth = width, DialogMaxHeight = Math.Max(420, ActualHeight - 90),
+            CloseButtonText = close, PrimaryButtonText = primary ?? "", DefaultButton = ContentDialogButton.Close,
+        };
+        var done = false;
+        var running = false;
+        var closed = false;
+        d.Closing += async (_, e) =>
+        {
+            if (done || e.Result != ContentDialogResult.Primary) return;
+            e.Cancel = true;
+            if (running) return;
+            running = true;
+            d.IsPrimaryButtonEnabled = false;
+            done = onPrimary is null || await Ui.Attempt(onPrimary);
+            running = false;
+            // 等待期间用户已关掉对话框，不能再关一次
+            if (closed) return;
+            d.IsPrimaryButtonEnabled = true;
+            if (done) d.Hide(ContentDialogResult.Primary);
+        };
+        opened?.Invoke(() =>
+        {
+            if (closed) return;
+            done = true;
+            d.Hide(ContentDialogResult.None);
+        });
+        await d.ShowAsync();
+        closed = true;
+    }
+
+    public async Task<bool> Confirm(string title, string body = "", string ok = "确定", bool danger = false)
+    {
+#pragma warning disable CS0618 // 叠在对话框之上只能用这个旧构造函数，新写法限制每个窗口一个容器
+        var d = new ContentDialog(_confirms)
+#pragma warning restore CS0618
+        {
+            Title = title, Content = Ui.Text(body), PrimaryButtonText = ok, CloseButtonText = "取消", DialogMaxWidth = 460,
+            PrimaryButtonAppearance = danger ? ControlAppearance.Danger : ControlAppearance.Primary,
+        };
+        return await d.ShowAsync() == ContentDialogResult.Primary;
+    }
+}
