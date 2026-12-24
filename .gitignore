@@ -10,3 +10,4 @@ android/local.properties
 windows/**/bin/
 windows/**/obj/
 /build/
+/HANDOFF.md
