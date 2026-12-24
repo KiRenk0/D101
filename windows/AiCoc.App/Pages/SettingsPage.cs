@@ -10,7 +10,7 @@ public sealed class SettingsPage : PageView
     public override string Title => "设置";
     public override string Section => "settings";
 
-    public override void Refresh() => Content = Ui.Col(16, Profiles(), Appearance(), FontPanel(), Habits(), BackupPanel(), Storage(), About());
+    public override void Refresh() => Content = Ui.Col(16, Profiles(), Appearance(), FontPanel(), Habits(), BackupPanel(), Storage(), UpdatePanel.Panel(Refresh), About());
 
     // ---------- 接口 ----------
 
@@ -262,7 +262,7 @@ public sealed class SettingsPage : PageView
             {
                 var data = await Task.Run(() => Backup.Export(S.Store));
                 if (Ui.SaveFile($"D101备份-{DateTime.Now:yyyy-MM-dd}.zip", data)) Shell.Toast("备份已导出");
-            }, icon: Icon.ArrowExport24, busy: "正在打包…"),
+            }, icon: Icon.ArrowUpload24, busy: "正在打包…"),
             Ui.Btn("导入备份", async () =>
             {
                 if (Ui.PickFiles("选择备份文件", [".zip"]) is not [var file]) return;

@@ -11,6 +11,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -51,6 +52,7 @@ class HomeScreen(app: AppModel) : Screen(app) {
     @Composable
     override fun Content(pad: PaddingValues) {
         val games = games ?: return
+        val update by app.updater.state.collectAsState()
         Body(pad, 12.dp) {
             item("new") {
                 Buttons {
@@ -58,6 +60,7 @@ class HomeScreen(app: AppModel) : Screen(app) {
                     PlainBtn("加入房间", icon = Icons.Group) { app.open(JoinScreen(app)) }
                 }
             }
+            app.updater.notice(update)?.let { r -> item("update") { UpdateBanner(r) } }
             if (hasModel == false) item("setup") {
                 Note {
                     Text("还没有配置 LLM 接口，AI 暂时不能参与。")

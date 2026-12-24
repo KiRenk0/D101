@@ -21,6 +21,9 @@ public partial class SpecTests
     private static readonly Dictionary<string, Run> Runners = new()
     {
         ["thinkingPlan"] = (x, _) => AiCoc.Core.Llm.Thinking.Plan(Get<AiCoc.Core.Llm.LlmProfile>(x)),
+        ["newer"] = (x, _) => AiCoc.Core.Net.Updater.Newer(Get<string>(x, "a"), Get<string>(x, "b")),
+        ["releaseNotes"] = (x, _) => AiCoc.Core.Net.Updater.PlainNotes(x.GetString()!),
+        ["parseRelease"] = (x, _) => AiCoc.Core.Net.Updater.Parse(x.GetRawText()),
         ["rollDice"] = (x, r) => Dice.Roll(x.GetString()!, r),
         ["diceRange"] = (x, _) => Dice.Range(x.GetString()!),
         ["rollPercentile"] = (x, r) => Dice.Percentile(x.GetInt32(), r),
@@ -170,6 +173,7 @@ public partial class SpecTests
     [InlineData("import")]
     [InlineData("events")]
     [InlineData("thinking")]
+    [InlineData("update")]
     [InlineData("rpg")]
     public void Matches(string file)
     {

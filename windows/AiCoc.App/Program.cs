@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using AiCoc.Core.Data;
 using AiCoc.Core.Llm;
+using AiCoc.Core.Net;
 using Microsoft.Win32;
 using Wpf.Ui.Appearance;
 using Wpf.Ui.Markup;
@@ -12,6 +13,7 @@ namespace AiCoc.App;
 public static class Program
 {
     public static Services Services { get; private set; } = null!;
+    public static Updater Updater { get; private set; } = null!;
     public static string DataDir { get; private set; } = "";
 
     [STAThread]
@@ -52,6 +54,7 @@ public static class Program
         {
             var secrets = new DpapiSecrets(Path.Combine(DataDir, "secrets.json"));
             Services = new(store, secrets, new(http, secrets));
+            Updater = new(http, store, typeof(Program).Assembly.GetName().Version!.ToString(3));
             app.Resources.MergedDictionaries.Add(new ThemesDictionary { Theme = ApplicationTheme.Light });
             app.Resources.MergedDictionaries.Add(new ControlsDictionary());
             Theme.Apply(Services.Prefs, null);
@@ -63,7 +66,11 @@ public static class Program
             {
                 if (e.Category == UserPreferenceCategory.General) shell.Dispatcher.BeginInvoke(shell.ApplyPrefs);
             };
-            shell.Loaded += async (_, _) => await shell.Go("home");
+            shell.Loaded += async (_, _) =>
+            {
+                await shell.Go("home");
+                await Pages.UpdatePanel.CheckQuietly();
+            };
             prepare?.Invoke(shell);
             shell.Show();
             return app.Run();

@@ -15,6 +15,7 @@ import com.aicoc.core.importer.Tavern
 import com.aicoc.core.importer.TextCard
 import com.aicoc.core.importer.XlsxCard
 import com.aicoc.core.llm.Thinking
+import com.aicoc.core.net.Updater
 import com.aicoc.core.net.logForDevice
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -56,6 +57,9 @@ class SpecTest {
 
     private fun run(fn: String, x: JsonElement, r: Rng): JsonElement = when (fn) {
         "thinkingPlan" -> out(Thinking.plan(x.to()))
+        "newer" -> JsonPrimitive(Updater.newer(x.at("a"), x.at("b")))
+        "releaseNotes" -> JsonPrimitive(Updater.plainNotes(x.s))
+        "parseRelease" -> out(Updater.parse(x.toString()))
         "rollDice" -> out(Dice.roll(x.s, r))
         "diceRange" -> out(Dice.range(x.s))
         "rollPercentile" -> out(Dice.percentile(x.jsonPrimitive.int, r))
@@ -232,4 +236,5 @@ class SpecTest {
     @Test fun events() = matches("events")
     @Test fun thinking() = matches("thinking")
     @Test fun rpg() = matches("rpg")
+    @Test fun update() = matches("update")
 }

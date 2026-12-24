@@ -15,6 +15,7 @@ public sealed class HomePage : PageView
     {
         var games = S.Store.Games();
         Content = Ui.Col(14,
+            UpdatePanel.Banner(Refresh),
             S.Store.Profiles().Count > 0 ? null : Ui.Note(Ui.Row(Ui.Text("还没有配置 LLM 接口，AI 暂时不能参与。").Grow(200), Ui.Btn("去设置", () => Shell.Go("settings")))),
             games.Count > 0 ? null : S.Store.Characters().Count > 0 ? Ui.Empty("还没有存档。角色卡已经有了，可以新开一局。") : Ui.Empty("还没有存档。准备好角色卡，就可以新开一局。", Ui.Btn("载入示例模组和角色", () => RpgUi.Samples(Refresh))),
             Ui.List(games.Select(UIElement? (g) =>
@@ -37,7 +38,7 @@ public sealed class HomePage : PageView
             {
                 var data = await Task.Run(() => Backup.Export(S.Store, g.Id));
                 if (Ui.SaveFile($"{g.Title}.zip", data)) Shell.Toast("存档已导出");
-            }, icon: Icon.ArrowExport24),
+            }, icon: Icon.ArrowUpload24),
             Ui.Btn("删除存档", () =>
             {
                 delete = true;

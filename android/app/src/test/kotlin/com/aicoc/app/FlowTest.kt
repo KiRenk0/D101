@@ -73,7 +73,16 @@ import org.robolectric.annotation.Config
 
 private var kpTurns = 0
 
+/** 模拟的 GitHub 最新版本 */
+private var latest = "v0.0.1"
+private var broken = false
+private val apk = "apk-000".repeat(140)
+
 private fun script(r: Seen, n: Int): Reply {
+    if ("api.github.com" in r.url) return Reply(raw = """{"tag_name":"$latest","body":"## 更新内容\n- 新增检查更新\n\n## 下载\n略","assets":[{"name":"D101-9.9.9-android.apk","size":${apk.length},"digest":"sha256:${
+        java.security.MessageDigest.getInstance("SHA-256").digest(apk.toByteArray()).joinToString("") { "%02x".format(it) }
+    }","browser_download_url":"https://github.com/KiRenk0/D101/releases/download/v9.9.9/D101-9.9.9-android.apk"}]}""".replace("\n", "\\n"))
+    if ("/releases/download/" in r.url) return Reply(raw = if (broken) apk.replace('0', '1') else apk, delayMs = 5)
     if (r.body.isEmpty()) return Reply(raw = """{"data":[{"id":"mock-1"},{"id":"mock-2"}]}""")
     val system = r.json.getValue("messages").jsonArray[0].jsonObject.getValue("content").jsonPrimitive.content
     val tool = r.lastRole == "tool"
@@ -97,6 +106,13 @@ private fun script(r: Seen, n: Int): Reply {
 class TestApp : AicocApp() {
     val mock = MockLlm(::script)
     val secrets = MemorySecrets()
+    override fun updateHttp() = mock.http
+
+    /** 系统的 FileProvider 只认“/”，在 Windows 上找不到文件，所以这一步改在模拟器上核对 */
+    var toInstall: File? = null
+    override fun installUpdate(apk: File) {
+        toInstall = apk
+    }
     override fun createServices() = Services(memoryStore(), secrets, OkHttpClient(), mock.client(secrets))
 }
 
@@ -111,6 +127,8 @@ class FlowTest {
 
     @Before fun reset() {
         kpTurns = 0
+        latest = "v0.0.1"
+        broken = false
     }
 
     // ---------- 操作 ----------
@@ -201,6 +219,40 @@ class FlowTest {
         themes("settings")
         find(hasText("SRD 5.1", substring = true))
         shot("about")
+    }
+
+    /** 检查更新：启动时自动检查、提醒与忽略、下载校验、交给系统安装。 */
+    @Test fun update() {
+        val asked = { app.mock.requests.count { "api.github.com" in it.url } }
+        wait("启动时自动检查一次") { asked() == 1 && app.updater.state.value.checkedAt > 0 }
+        assertEquals(0, count(hasText("可以更新了", substring = true)))
+        tap("设置")
+        find(hasText("已是最新版本，上次检查", substring = true))
+        latest = "v9.9.9"
+        tap("检查更新")
+        see("• 新增检查更新")
+        assertEquals(0, count(hasText("略", substring = true)))
+        shot("update")
+        broken = true
+        tap("下载并安装")
+        see("校验不通过")
+        assertEquals(null, app.toInstall)
+        broken = false
+        tap("下载并安装")
+        wait("下载完成并打开安装程序") { app.toInstall != null }
+        assertEquals("D101-9.9.9-android.apk" to apk, app.toInstall!!.let { it.name to it.readText() })
+        tap("返回")
+        find(hasText("发现新版本 9.9.9", substring = true))
+        find(hasText("自动检查更新"))
+        shot("update-settings")
+        tap("跑团")
+        see("D101 9.9.9 可以更新了")
+        shot("update-home")
+        tap("忽略这个版本")
+        wait("不再提醒") { count(hasText("可以更新了", substring = true)) == 0 }
+        tap("设置")
+        tap("自动检查更新")
+        wait("设置已保存") { store.setting<Prefs>("prefs")?.autoUpdate == false }
     }
 
     @Test fun solo() {

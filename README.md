@@ -24,7 +24,7 @@
 - Windows 需要 64 位的 Windows 10 或 11，不用另装 .NET。
 - 软件没有购买代码签名证书，Windows 首次运行可能提示“已保护你的电脑”。点“更多信息”，再点“仍要运行”。
 - Windows 端的角色卡和存档都在程序所在位置的 `data` 文件夹里。不想占用 C 盘，就把软件装到或解压到其他盘。
-- 升级时直接安装新版即可，数据会保留。便携版请把旧的 `data` 文件夹移到新版里。
+- 升级时直接安装新版即可，数据会保留。便携版请把旧的 `data` 文件夹移到新版里。从 0.4.0 起也可以在软件里[检查更新](#检查更新)。
 - 从“AI跑团桌”升级时也一样：安装版会替换旧程序和旧快捷方式，手机版会直接覆盖。
 
 ## 第一次使用
@@ -132,6 +132,16 @@
 
 Windows 端列出电脑上已安装的字体，可以搜索和预览；想用新的字体，先在 Windows 里安装，再重新打开软件。手机端可以选系统字体，也可以导入字体文件。字体里没有的字会自动用系统字体显示。字体设置只对本机有效，不会放进备份。
 
+## 检查更新
+
+“设置 → 软件更新”里可以查看当前版本、检查更新和打开下载页（0.4.0 起）。
+
+- 软件启动时会自动检查，每天最多一次，可以关闭。发现新版本时只在首页提醒，不会自动安装。
+- **Windows 安装版**：点“下载并安装”，下载完成后软件会关闭、安装，然后自动重新打开。
+- **Windows 便携版**：点“下载便携版”，解压后把旧的 `data` 文件夹移进新文件夹。
+- **Android**：点“下载并安装”，再在系统的安装界面确认。第一次需要允许 D101 安装应用。
+- 安装包从 GitHub 下载，校验通过才会安装。断线后会接着下载；一直连不上时，可以用浏览器打开下载页。
+
 ## 怎么玩
 
 - **当玩家**：写下行动并发送，AI KP 会叙述并要求检定。检定由你点“掷骰”。COC7 检定失败时可以花费幸运或孤注一掷；也可以在“角色”页点技能主动检定。
@@ -157,6 +167,7 @@ Windows 端列出电脑上已安装的字体，可以搜索和预览；想用新
 - “设置”里可以导出全部内容，在电脑和手机之间通用。导入时不会覆盖已有内容。
 - API 密钥由系统加密保存在本机，不会出现在备份和联机数据里。换设备后需要重新填写。
 - 对话、角色卡、模组和规则书中需要的部分会发送给你配置的模型服务商。联机时，规则书正文不会发给其他玩家。
+- 检查更新时会访问 GitHub，只读取版本信息和安装包，不会上传你的内容。
 - 卸载手机版会删除手机上的全部数据，请先导出备份。
 
 ## 目前不支持
@@ -184,6 +195,7 @@ D&D 部分：This work includes material taken from the System Reference Documen
 - Windows 端需要 .NET 10 SDK：`dotnet build windows/AiCoc.App`，测试用 `dotnet test windows/AiCoc.Tests`。
 - Android 端需要 JDK 21 和 Android SDK 37.1：`bash scripts/gradle.sh :app:assembleDebug`，核心测试用 `bash scripts/gradle.sh :core:test`。界面测试先运行 `bash scripts/robolectric.sh`，再运行 `bash scripts/gradle.sh :app:testDebugUnitTest`。
 - JDK 位置用环境变量 `AICOC_JDK` 或 `JAVA_HOME` 指定，也可以写在 `.tools/local.sh` 里。
+- 发布新版：改 `AiCoc.App.csproj` 和 `android/app/build.gradle.kts` 里的版本号，打包后在 GitHub 建立 `v版本号` 的 Release。检查更新依靠安装包文件名的结尾来识别平台，请不要改名；软件里显示的是发布说明中“## 更新内容”一节。
 - 打包两端：`bash scripts/pack.sh`，产物在 `release/`。Windows 安装版需要把 NSIS 放在 `.tools/nsis/`；APK 需要自己的签名，写在 `.tools/keys/keystore.properties`（`storeFile`、`storePassword`、`keyAlias`、`keyPassword`）。
 
 ### 使用的开源组件

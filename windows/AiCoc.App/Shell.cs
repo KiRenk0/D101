@@ -139,6 +139,12 @@ public sealed class Shell : FluentWindow
         Render();
     }
 
+    /// <summary>只在停留在首页时重画，不打断其他页面。</summary>
+    public void RefreshHome()
+    {
+        if (_stack is [HomePage]) Render();
+    }
+
     private void Render()
     {
         var page = Page;

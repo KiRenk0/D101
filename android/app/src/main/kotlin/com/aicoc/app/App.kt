@@ -73,6 +73,7 @@ import com.aicoc.core.data.Store
 import com.aicoc.core.importer.Importer
 import com.aicoc.core.llm.LlmClient
 import com.aicoc.core.net.RoomLink
+import com.aicoc.core.net.Updater
 import com.aicoc.core.newId
 import com.aicoc.core.play.Services
 import com.journeyapps.barcodescanner.ScanContract
@@ -87,9 +88,16 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import java.io.File
 
 open class AicocApp : Application() {
     val services: Services by lazy(::createServices)
+
+    val updater: Updater by lazy { Updater(updateHttp(), services.store, packageManager.getPackageInfo(packageName, 0).versionName.orEmpty(), File(cacheDir, "update")) }
+
+    protected open fun updateHttp(): OkHttpClient = services.http
+    open fun installUpdate(apk: File) = openInstaller(apk)
 
     /** 界面测试会换成内存数据库和模拟的模型。 */
     protected open fun createServices(): Services {
@@ -150,6 +158,7 @@ class Question(val title: String, val text: String, val ok: String, val danger: 
 
 class AppModel(application: Application) : AndroidViewModel(application) {
     val services: Services = (application as AicocApp).services
+    val updater: Updater = (application as AicocApp).updater
     val importer = Importer(PdfText(application))
     val stack = mutableStateListOf<Screen>()
     val snackbar = SnackbarHostState()
@@ -158,6 +167,17 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     init {
         stack += HomeScreen(this)
+        viewModelScope.launch { checkQuietly() }
+    }
+
+    /** 启动时检查新版本。失败不打扰用户。 */
+    private suspend fun checkQuietly() {
+        updater.cleanUp()
+        if (!services.prefs.value.autoUpdate || !updater.due) return
+        try {
+            updater.check()
+        } catch (_: CocException) {
+        }
     }
 
     /** 上次用的规则，下次默认选它 */

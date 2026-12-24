@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using AiCoc.App;
+using AiCoc.App.Pages;
 using AiCoc.Core;
 using AiCoc.Core.Net;
 using AiCoc.Core.Play;
@@ -16,7 +17,11 @@ namespace AiCoc.UiTests;
 internal static class Tests
 {
     private const string Mate = "跑团里扮演调查员";
+    private static readonly string Setup = string.Concat(Enumerable.Repeat("setup-0", 140));
     private static int _kp;
+    /// <summary>模拟的 GitHub 最新版本</summary>
+    private static string _latest = "v0.0.1";
+    private static bool _broken;
 
     [STAThread]
     private static int Main(string[] args)
@@ -59,6 +64,9 @@ internal static class Tests
 
     private static Reply Script(Seen r, int n)
     {
+        if (r.Path.Contains("api.github.com")) return new(Raw: AiCoc.Core.Json.Write(new { tag_name = _latest, body = "## 更新内容\n- 新增检查更新\n- 修正 **若干** 问题\n\n## 下载\n略", assets = new[] { "D101-9.9.9-win-setup.exe", "D101-9.9.9-win-portable.zip" }
+            .Select(name => new { name, size = Setup.Length, digest = "sha256:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Setup))), browser_download_url = $"https://github.com/KiRenk0/D101/releases/download/v9.9.9/{name}" }) }));
+        if (r.Path.Contains("/releases/download/")) return new(Raw: _broken ? Setup.Replace('0', '1') : Setup, DelayMs: 20);
         if (r.Body.Length == 0) return new(Raw: """{"data":[{"id":"mock-1"},{"id":"mock-2"}]}""");
         var messages = r.Json["messages"]!.AsArray();
         var system = messages[0]!["content"]!.ToString();
@@ -139,6 +147,7 @@ internal static class Tests
         await Until(() => !Has("测试连接"), "对话框关闭");
         await Shot("settings");
         await FontChoices(s);
+        await Updates(s, mock, data);
 
         // ---------- 角色卡 ----------
         await Click("跑团");
@@ -333,6 +342,52 @@ internal static class Tests
         await Shot("shared");
         await Click("返回");
         await Systems(s);
+    }
+
+    /// <summary>检查更新：启动时自动检查、提醒与忽略、下载校验、便携版说明。安装程序用替身。</summary>
+    private static async Task Updates(Services s, MockLlm mock, string data)
+    {
+        int Asked() => mock.Requests.Count(r => r.Path.Contains("api.github.com"));
+        Check("启动时自动检查一次，没有新版本不打扰", Asked() == 1 && Texts().Contains("已是最新版本，上次检查") && Texts().Contains($"当前版本 {Program.Updater.Version}"));
+        _latest = "v9.9.9";
+        string? ran = null;
+        UpdatePanel.Installed = () => true;
+        UpdatePanel.Install = f => ran = f;
+        await Click("检查更新");
+        await UntilText("D101 9.9.9");
+        Check("显示更新说明，不含标记和其他章节", Texts().Contains("• 新增检查更新\n• 修正 若干 问题") && !Texts().Contains("略"));
+        await Shot("update-dialog");
+        _broken = true;
+        await Click("下载并安装");
+        await UntilText("校验不通过");
+        Check("文件不对时不安装", ran is null && Has("下载并安装") && Directory.GetFiles(Path.Combine(data, "update")).Length == 0);
+        _broken = false;
+        await Click("下载并安装");
+        await UntilText("已下载");
+        await Shot("update-progress");
+        await Until(() => ran is not null, "启动安装程序");
+        Check("下载的安装包完整", Path.GetFileName(ran) == "D101-9.9.9-win-setup.exe" && File.ReadAllText(ran!) == Setup);
+        await Until(() => !Has("以后再说"), "更新对话框关闭");
+        await UntilText("发现新版本 9.9.9");
+        (await Find<System.Windows.Controls.Primitives.ButtonBase>("打开下载页")).BringIntoView();
+        await Shot("update-settings");
+
+        UpdatePanel.Installed = () => false;
+        await Click("跑团");
+        await UntilText("D101 9.9.9 可以更新了");
+        await Shot("update-home");
+        await Click("查看更新");
+        await UntilText("你用的是便携版");
+        Check("便携版改为浏览器下载", Has("下载便携版") && !Has("下载并安装"));
+        await Shot("update-portable");
+        await Click("以后再说");
+        await Until(() => !Has("以后再说"), "更新对话框关闭");
+        await Click("忽略这个版本");
+        Check("忽略后首页不再提醒", !Texts().Contains("可以更新了") && Program.Updater.Newest is not null);
+        await Click("设置");
+        s.SetPrefs(s.Prefs with { AutoUpdate = false });
+        Check("设置能保存", s.Store.Setting<Prefs>("prefs") is { AutoUpdate: false });
+        s.SetPrefs(s.Prefs with { AutoUpdate = true });
     }
 
     /// <summary>D&D、赛博朋克与通用规则的界面流程。</summary>

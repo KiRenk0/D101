@@ -120,6 +120,7 @@ class SettingsScreen(app: AppModel) : Screen(app) {
                     Muted("导入不会覆盖现有内容。卸载软件会删除手机上的全部数据，请先导出备份。")
                 }
             }
+            item("update") { UpdatePanel(p.autoUpdate) { set(p.copy(autoUpdate = it)) } }
             item("about") { Panel("规则与版权") { Muted(about) } }
         }
     }

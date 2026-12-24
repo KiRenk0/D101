@@ -27,6 +27,8 @@ public sealed record Prefs
     public bool ManualRoll { get; init; } = true;
     /// <summary>AI 队友在玩家之后自动行动</summary>
     public bool AutoMates { get; init; } = true;
+    /// <summary>启动时检查新版本，每天最多一次</summary>
+    public bool AutoUpdate { get; init; } = true;
     /// <summary>键为 kp、player、summary</summary>
     public Dictionary<string, string> Models { get; init; } = [];
 }

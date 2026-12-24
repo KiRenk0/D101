@@ -60,6 +60,7 @@ enum class ThemeMode {
  * @param models 键为 kp、player、summary
  * @param uiFont 界面字体，空值跟随主题。各平台写法不同，找不到时用默认字体
  * @param textFont 叙述、对白、线索与正文的字体，空值与界面相同
+ * @param autoUpdate 启动时检查新版本，每天最多一次
  */
 @Serializable
 data class Prefs(
@@ -71,6 +72,7 @@ data class Prefs(
     val models: Map<String, String> = emptyMap(),
     val uiFont: String = "",
     val textFont: String = "",
+    val autoUpdate: Boolean = true,
 )
 
 /** 界面共用的服务：存储、密钥、模型与偏好。 */

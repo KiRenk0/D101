@@ -204,7 +204,7 @@ public sealed class BookPage(string id) : PageView
             Ui.Row(Ui.Btn("导出规则包", () =>
             {
                 if (Ui.SaveFile($"{_book.Title}.json", System.Text.Encoding.UTF8.GetBytes(RulePack.Write(_book)), "规则包|*.json")) Shell.Toast("规则包已导出");
-            }, icon: Icon.ArrowExport24), Ui.Muted("规则包可以分享，也可以在手机上导入。")));
+            }, icon: Icon.ArrowUpload24), Ui.Muted("规则包可以分享，也可以在手机上导入。")));
     }
 
     // ---------- 正文 ----------
