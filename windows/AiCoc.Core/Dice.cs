@@ -39,6 +39,9 @@ public static partial class Dice
             for (var i = 0; i < src.Length; i++) span[i] = src[i] is >= '！' and <= '～' ? (char)(src[i] - 0xfee0) : src[i];
         });
 
+    /// <summary>中文键盘输入网址时，冒号、斜杠和点常是全角或句号。</summary>
+    public static string Address(string s) => HalfWidth(s).Replace('。', '.').Trim();
+
     public static string Normalize(string expr) =>
         Spaces().Replace(Minus().Replace(Times().Replace(HalfWidth(expr), "*"), "-"), "").ToUpperInvariant();
 

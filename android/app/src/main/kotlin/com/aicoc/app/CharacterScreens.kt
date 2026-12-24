@@ -379,7 +379,7 @@ internal class CreateScreen(app: AppModel) : Screen(app) {
         item("person") {
             Panel("人物") {
                 val d = Rules.derive(a, age)
-                Text(Attr.entries.joinToString("　") { "${Rules.name(it)} ${a[it]}" } + "　幸运 ${x.luck}")
+                Terms(Attr.entries.map { "${Rules.name(it)} ${a[it]}" } + "幸运 ${x.luck}")
                 Muted("生命 ${d.hpMax}　魔法 ${d.mpMax}　理智 ${d.sanStart}　移动 ${d.mov}　伤害加值 ${d.db}${if (x.edu.isEmpty()) "" else "\n教育成长：${x.edu}"}")
                 Field("姓名", name, max = 60) { name = it }
                 Pick("职业", t.occupations.map { it.name to it.name }, occ.name) {

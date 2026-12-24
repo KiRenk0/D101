@@ -164,17 +164,19 @@ fun MoreMenu(label: String, items: List<Pair<String, suspend () -> Unit>>) {
 
 // ---------- 选择 ----------
 
-/** 相连的切换按钮组。fill 时平分宽度，否则可以横向滑动。 */
+/** 相连的切换按钮组。fill 时平分宽度且等高，否则可以横向滑动。 */
 @Composable
 fun Segments(options: List<Option>, value: String, modifier: Modifier = Modifier, fill: Boolean = true, onChange: (String) -> Unit) {
-    Row((if (fill) modifier.fillMaxWidth() else modifier.horizontalScroll(rememberScrollState())), Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
+    // 选项多时收窄留白，四个字的名称才放得进一行
+    val side = if (fill && options.size > 3) 4.dp else 12.dp
+    Row((if (fill) modifier.fillMaxWidth().height(IntrinsicSize.Min) else modifier.horizontalScroll(rememberScrollState())), Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
         options.forEachIndexed { i, (id, label) ->
             val shapes = when (i) {
                 0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
                 options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
                 else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
             }
-            ToggleButton(id == value, { if (id != value) onChange(id) }, if (fill) Modifier.weight(1f) else Modifier, shapes = shapes, colors = ToggleButtonDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
+            ToggleButton(id == value, { if (id != value) onChange(id) }, if (fill) Modifier.weight(1f).fillMaxHeight() else Modifier, shapes = shapes, colors = ToggleButtonDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest), contentPadding = PaddingValues(horizontal = side, vertical = 8.dp)) {
                 Text(label, maxLines = 2, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge)
             }
         }
@@ -285,6 +287,10 @@ fun NumBox(label: String, value: Int, modifier: Modifier = Modifier, range: IntR
 @Composable
 fun Muted(text: String, modifier: Modifier = Modifier, align: TextAlign? = null) = Text(text, modifier, MaterialTheme.colorScheme.onSurfaceVariant, textAlign = align, style = MaterialTheme.typography.bodySmall)
 
+/** 一组短语，换行只发生在短语之间，不会把“外貌 45”拆开。 */
+@Composable
+fun Terms(list: List<String>, modifier: Modifier = Modifier) = FlowRow(modifier, Arrangement.spacedBy(16.dp)) { for (x in list) Text(x) }
+
 @Composable
 fun Strong(text: String, modifier: Modifier = Modifier) = Text(text, modifier, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
 
@@ -311,8 +317,9 @@ fun Rich(text: String, style: TextStyle = MaterialTheme.typography.bodyLarge) = 
 @Composable
 fun Body(pad: PaddingValues, spacing: Dp = 16.dp, content: LazyListScope.() -> Unit) = Box(Modifier.fillMaxSize(), Alignment.TopCenter) {
     LazyColumn(
-        Modifier.widthIn(max = 840.dp).fillMaxSize(),
-        contentPadding = PaddingValues(16.dp, pad.calculateTopPadding() + 8.dp, 16.dp, pad.calculateBottomPadding() + 24.dp),
+        // 顶部留白放在外面，吸顶的内容才会停在标题栏下方
+        Modifier.widthIn(max = 840.dp).fillMaxSize().padding(top = pad.calculateTopPadding()),
+        contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, pad.calculateBottomPadding() + 24.dp),
         verticalArrangement = Arrangement.spacedBy(spacing),
         content = content,
     )

@@ -197,6 +197,8 @@ public class PlayTests : IDisposable
         Assert.Equal(new RoomLink("192.168.1.2", 38917, "4821"), RoomLink.Parse(new RoomLink("192.168.1.2", 38917, "4821").ToString()));
         Assert.Null(RoomLink.Parse("https://a"));
         Assert.Null(RoomLink.Parse("aicoc://join?host=a/b&port=1&code=1"));
+        Assert.Equal("192.168.1.2:38917", Dice.Address(" １９２.168。1.2：38917 "));
+        Assert.Equal("https://a.b/v1", Dice.Address("https：／／a。b/v1"));
     }
 
     // ---------- 跑团与联机 ----------

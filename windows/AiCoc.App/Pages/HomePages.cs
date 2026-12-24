@@ -200,11 +200,11 @@ public sealed class JoinPage : PageView
 
     private void Join()
     {
-        var m = Address.Match(_addr.Trim());
+        var m = Address.Match(Dice.Address(_addr));
         var port = m.Groups[2].Success ? int.Parse(m.Groups[2].Value) : 38917;
         if (!m.Success || port is < 1 or > 65535) throw new CocException("房间地址的格式类似 192.168.1.5:38917");
         if (_name.Trim().Length == 0 || _code.Trim().Length == 0) throw new CocException("请填写称呼和房间码");
-        var info = new JoinInfo(m.Groups[1].Value, port, _code.Trim(), _name.Trim());
+        var info = new JoinInfo(m.Groups[1].Value, port, Dice.Address(_code), _name.Trim());
         // 同一个房间沿用上次的身份，直接回到原座位
         if (S.Store.Setting<JoinInfo>("lastRoom") is { Token: { } token } last && (last.Host, last.Port, last.Code) == (info.Host, info.Port, info.Code)) info = info with { Token = token };
         _table = new(S, info);

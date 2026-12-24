@@ -44,6 +44,9 @@ object Dice {
     /** 全角符号转半角。 */
     fun halfWidth(s: String): String = buildString(s.length) { for (c in s) append(if (c in '！'..'～') c - 0xfee0 else c) }
 
+    /** 中文键盘输入网址时，冒号、斜杠和点常是全角或句号。 */
+    fun address(s: String): String = halfWidth(s).replace('。', '.').trim()
+
     fun normalize(expr: String): String = halfWidth(expr).replace(times, "*").replace(minus, "-").replace(spaces, "").uppercase()
 
     private fun bad(expr: String) = CocException("无法识别的骰子表达式：$expr")

@@ -172,7 +172,7 @@ class RpgCreateScreen(app: AppModel, private val system: RuleSystem) : Screen(ap
         val c = preview
         if (c == null) Muted("选择合规后，这里会显示生命、护甲等数值。")
         else {
-            Text((listOf("生命 ${c.derived.hpMax}") + RpgRules.summary(c) + if (dnd) emptyList() else listOf("幸运 ${c.luck}")).joinToString("　"))
+            Terms(listOf("生命 ${c.derived.hpMax}") + RpgRules.summary(c) + if (dnd) emptyList() else listOf("幸运 ${c.luck}"))
             Muted(c.rpg!!.resources.joinToString("；") { "${it.name} ${it.max}" })
         }
     }

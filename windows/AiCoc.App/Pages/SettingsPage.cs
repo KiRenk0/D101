@@ -100,8 +100,9 @@ public sealed class SettingsPage : PageView
         // 测试前要先把密钥存进加密存储，请求时由底层取用
         LlmProfile Ready()
         {
-            if (!Uri.TryCreate(p.BaseUrl.Trim(), UriKind.Absolute, out var u) || u.Scheme is not ("http" or "https")) throw new CocException("接口地址须以 http:// 或 https:// 开头");
-            p = p with { BaseUrl = p.BaseUrl.Trim(), Model = p.Model.Trim() };
+            p = p with { BaseUrl = Dice.Address(p.BaseUrl) };
+            if (!Uri.TryCreate(p.BaseUrl, UriKind.Absolute, out var u) || u.Scheme is not ("http" or "https")) throw new CocException("接口地址须以 http:// 或 https:// 开头");
+            p = p with { Model = p.Model.Trim() };
             if (key.Trim().Length > 0)
             {
                 S.Secrets.Set(p.SecretId, key.Trim());

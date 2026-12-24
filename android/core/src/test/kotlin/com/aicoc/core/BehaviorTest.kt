@@ -486,6 +486,8 @@ class DataTest {
         assertEquals(60, imp.card("卡.st", ".st 力量50体质60体型65敏捷55外貌45智力70意志60教育75幸运40侦查60".toByteArray()).draft.skills["侦查"])
         assertEquals(RoomLink("192.168.1.2", 38917, "4821"), RoomLink.parse("aicoc://join?host=192.168.1.2&port=38917&code=4821"))
         assertNull(RoomLink.parse("aicoc://join?host=a%2Fb&port=1&code=1"))
+        assertEquals("192.168.1.2:38917", Dice.address(" １９２.168。1.2：38917 "))
+        assertEquals("https://a.b/v1", Dice.address("https：／／a。b/v1"))
     }
 
     @Test fun soloTable() = runBlocking {

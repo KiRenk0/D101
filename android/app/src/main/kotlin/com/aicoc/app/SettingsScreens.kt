@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import com.aicoc.core.CocException
+import com.aicoc.core.Dice
 import com.aicoc.core.GameData
 import com.aicoc.core.data.Backup
 import com.aicoc.core.llm.Effort
@@ -169,7 +170,7 @@ class ProfileScreen(app: AppModel, private val initial: LlmProfile?) : Screen(ap
 
     /** 测试前要先把密钥存进加密存储，请求时由底层取用。 */
     private suspend fun ready(): LlmProfile {
-        val url = p.baseUrl.trim()
+        val url = Dice.address(p.baseUrl)
         if (!Regex("https?://[^/\\s]+.*", RegexOption.IGNORE_CASE).matches(url)) throw CocException("接口地址须以 http:// 或 https:// 开头")
         p = p.copy(baseUrl = url, model = p.model.trim())
         val k = secret.trim()

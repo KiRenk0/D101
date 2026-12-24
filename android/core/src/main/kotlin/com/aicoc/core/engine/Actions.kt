@@ -256,7 +256,7 @@ object Actions {
         val st = statusOf(seat)
         val r = Rules.sanCheck(st.san, st.dayStartSan, st.sanLostToday, loss, 0, rng)
         val sanity = if (r.permanent) Sanity.Permanent else if (r.indefinite && st.sanity != Sanity.Permanent) Sanity.Indefinite else null
-        emit(listOf(SanEvent(seat.id, reason, loss, r), StatusEvent(seat.id, StatusPatch(san = r.after, sanLostToday = st.sanLostToday + r.loss, sanity = sanity), "理智 ${r.before} → ${r.after}")))
+        emit(listOf(SanEvent(seat.id, reason, loss, r), StatusEvent(seat.id, StatusPatch(san = r.after, sanLostToday = st.sanLostToday + r.loss, sanity = sanity), if (r.loss == 0) "" else "理智 ${r.before} → ${r.after}")))
         val notes = mutableListOf("$me 理智检定：掷出 ${r.roll.value}，${if (r.fumble) "大失败" else if (r.success) "成功" else "失败"}，损失 ${r.loss} 点，理智 ${r.before} → ${r.after}")
         if (r.permanent) notes += "${me}理智归零，陷入永久疯狂，不再受玩家控制"
         else {
@@ -286,7 +286,7 @@ object Actions {
         val st = statusOf(seat)
         if (st.life == LifeState.Dead) throw CocException("${me}已经死亡")
         val r = Rules.applyDamage(st.hp, seat.character!!.derived.hpMax, st.majorWound, amount, armor)
-        val notes = mutableListOf("${me}受到 ${r.damage} 点伤害，生命 ${st.hp} → ${r.hp}")
+        val notes = mutableListOf("受到 ${r.damage} 点伤害，生命 ${st.hp} → ${r.hp}")
         if (r.newMajorWound) notes += "受到重伤"
         when (r.life) {
             LifeState.Unconscious -> notes += "陷入昏迷"
@@ -300,7 +300,7 @@ object Actions {
             if (!ok) emit(listOf(StatusEvent(seat.id, StatusPatch(life = LifeState.Unconscious), "因重伤昏迷")))
             notes += if (ok) "体质检定成功，仍保持清醒" else "体质检定失败，昏迷"
         }
-        return notes.joinToString("，")
+        return me + notes.joinToString("，")
     }
 
     private suspend fun ActionContext.updateStatus(a: Args): String {
@@ -321,7 +321,7 @@ object Actions {
         val reason = a.str("reason", "")
 
         val notes = mutableListOf<String>()
-        if (hp < 0) notes += hurt(seat, -hp, 0, reason, null)
+        if (hp < 0) notes += hurt(seat, -hp, 0, reason, null).removePrefix(me)
         val d = seat.character!!.derived
         val st = statusOf(seat)
         var set = StatusPatch()

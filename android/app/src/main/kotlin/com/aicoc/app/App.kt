@@ -419,7 +419,9 @@ private fun Page(app: AppModel, s: Screen, wide: Boolean) {
             if (s.root != null && !wide) ShortNavigationBar { Root.entries.forEach { r -> ShortNavigationBarItem(s.root == r, { app.go(r) }, { Icon(r.icon, null) }, { Text(r.label) }) } }
         },
     ) { pad ->
-        s.Content(pad)
+        // 有底部导航栏时，内容到导航栏为止，滚动到的输入框和开关才不会藏在它后面
+        if (s.root != null && !wide) Box(Modifier.padding(bottom = pad.calculateBottomPadding())) { s.Content(PaddingValues(top = pad.calculateTopPadding())) }
+        else s.Content(pad)
         // 不用标准的 Snackbar：它会拦住点击，让下面的按钮有几秒点不到
         SnackbarHost(app.snackbar, Modifier.padding(top = pad.calculateTopPadding() + s.messageGap)) { data ->
             val c = MaterialTheme.colorScheme

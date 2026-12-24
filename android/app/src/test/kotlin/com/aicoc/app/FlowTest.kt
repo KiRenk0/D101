@@ -361,7 +361,7 @@ class FlowTest {
         }).build())
         server.start()
         tap("加入房间")
-        type("房间地址", "127.0.0.1:${server.port}")
+        type("房间地址", "127。0.0.1：${server.port}") // 中文键盘常打出全角符号
         type("房间码", "123456")
         type("你的称呼", "小李")
         shot("join")

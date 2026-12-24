@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import com.aicoc.core.Character
 import com.aicoc.core.CocException
 import com.aicoc.core.Control
+import com.aicoc.core.Dice
 import com.aicoc.core.RpgSystem
 import com.aicoc.core.RuleSystem
 import com.aicoc.core.Seat
@@ -281,11 +282,11 @@ class JoinScreen(app: AppModel, link: RoomLink? = null) : Screen(app) {
     }
 
     private fun join() {
-        val m = address.matchEntire(addr.trim())
+        val m = address.matchEntire(Dice.address(addr))
         val port = m?.groupValues?.get(2)?.ifEmpty { null }?.toInt() ?: PORT
         if (m == null || port !in 1..65535) throw CocException("房间地址的格式类似 192.168.1.5:$PORT")
         if (name.isBlank() || code.isBlank()) throw CocException("请填写称呼和房间码")
-        var info = JoinInfo(m.groupValues[1], port, code.trim(), name.trim())
+        var info = JoinInfo(m.groupValues[1], port, Dice.address(code), name.trim())
         // 同一个房间沿用上次的身份，直接回到原座位
         last?.let { if (it.token != null && it.host == info.host && it.port == info.port && it.code == info.code) info = info.copy(token = it.token) }
         // 连接的寿命跟随跑团页，而不是本页

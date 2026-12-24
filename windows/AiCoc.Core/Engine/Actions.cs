@@ -289,7 +289,7 @@ public static partial class Actions
             {
                 San = r.After, SanLostToday = st.SanLostToday + r.Loss,
                 Sanity = r.Permanent ? Sanity.Permanent : r.Indefinite && st.Sanity != Sanity.Permanent ? Sanity.Indefinite : null,
-            }, $"理智 {r.Before} → {r.After}"),
+            }, r.Loss == 0 ? "" : $"理智 {r.Before} → {r.After}"),
         ]);
         var notes = new List<string> { $"{me} 理智检定：掷出 {r.Roll.Value}，{(r.Fumble ? "大失败" : r.Success ? "成功" : "失败")}，损失 {r.Loss} 点，理智 {r.Before} → {r.After}" };
         if (r.Permanent) notes.Add($"{me}理智归零，陷入永久疯狂，不再受玩家控制");
@@ -325,7 +325,7 @@ public static partial class Actions
         var st = StatusOf(ctx, seat);
         if (st.Life == LifeState.Dead) throw new CocException($"{me}已经死亡");
         var r = Rules.ApplyDamage(st.Hp, seat.Character!.Derived.HpMax, st.MajorWound, amount, armor);
-        var notes = new List<string> { $"{me}受到 {r.Damage} 点伤害，生命 {st.Hp} → {r.Hp}" };
+        var notes = new List<string> { $"受到 {r.Damage} 点伤害，生命 {st.Hp} → {r.Hp}" };
         if (r.NewMajorWound) notes.Add("受到重伤");
         if (r.Life != LifeState.Ok) notes.Add(r.Life switch { LifeState.Unconscious => "陷入昏迷", LifeState.Dying => "濒死，需尽快急救", _ => "当场死亡" });
         var change = Change(seat, new() { Hp = r.Hp, MajorWound = r.MajorWound, Life = r.Life }, string.Join('；', notes.Prepend(reason).Where(x => x.Length > 0)));
@@ -336,7 +336,7 @@ public static partial class Actions
             if (!con.Result.Success) await ctx.Emit([Change(seat, new() { Life = LifeState.Unconscious }, "因重伤昏迷")]);
             notes.Add(con.Result.Success ? "体质检定成功，仍保持清醒" : "体质检定失败，昏迷");
         }
-        return string.Join('，', notes);
+        return me + string.Join('，', notes);
     }
 
     private static async Task<string> UpdateStatus(ActionContext ctx, Args a)
@@ -350,7 +350,7 @@ public static partial class Actions
         var reason = a.Str("reason", "");
 
         var notes = new List<string>();
-        if (hp < 0) notes.Add(await Hurt(ctx, seat, -hp, 0, reason, null));
+        if (hp < 0) notes.Add((await Hurt(ctx, seat, -hp, 0, reason, null))[me.Length..]);
         var d = seat.Character!.Derived;
         var st = StatusOf(ctx, seat);
         var set = new StatusPatch();
