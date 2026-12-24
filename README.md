@@ -155,6 +155,8 @@ Windows 端列出电脑上已安装的字体，可以搜索和预览；想用新
 
 ## 规则与版权
 
+本项目的源码以 [MIT 许可证](LICENSE)发布。取自 SRD 5.1 的 D&D 内容除外，它仍按 CC-BY-4.0 授权，使用时请保留下面的署名。
+
 本软件是个人制作的跑团辅助工具，只内置检定所需的数值、名称和自写说明，不收录任何规则书原文。
 
 D&D 部分：This work includes material taken from the System Reference Document 5.1 (“SRD 5.1”) by Wizards of the Coast LLC and available at https://dnd.wizards.com/resources/systems-reference-document. The SRD 5.1 is licensed under the Creative Commons Attribution 4.0 International License available at https://creativecommons.org/licenses/by/4.0/legalcode.
