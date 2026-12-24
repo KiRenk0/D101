@@ -13,7 +13,7 @@
 
 ## 安装
 
-到 [Releases](https://github.com/KiRenk0/AIcoc/releases/latest) 下载：
+到 [Releases](https://github.com/KiRenk0/D101/releases/latest) 下载：
 
 | 文件 | 说明 |
 |---|---|
