@@ -182,9 +182,9 @@ final class BehaviorTests: XCTestCase {
             init(_ responses: [String]) { self.responses = responses }
 
             func stream(url: String, headers: [String: String], body: String?, onChunk: @escaping (Int, String) -> Void) async throws {
-                lock.lock()
-                let next = responses.isEmpty ? "data: {\"choices\":[{\"delta\":{\"content\":\"完毕\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n" : responses.removeFirst()
-                lock.unlock()
+                let next: String = lock.withLock {
+                    responses.isEmpty ? "data: {\"choices\":[{\"delta\":{\"content\":\"完毕\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n" : responses.removeFirst()
+                }
                 onChunk(200, next)
             }
         }

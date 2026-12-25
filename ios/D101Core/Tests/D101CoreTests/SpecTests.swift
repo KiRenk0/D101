@@ -207,7 +207,7 @@ final class SpecTests: XCTestCase {
         case "rpgCheck": return try enc(RpgChargen.check(dec(x, as: RpgSpec.self)))
         case "rpgFit": return try enc(try RpgChargen.fit(dec(x, as: RpgSpec.self)))
         case "rpgBuild":
-            let c = RpgChargen.build(dec(x, as: RpgSpec.self))
+            let c = RpgChargen.build(try dec(x, as: RpgSpec.self))
             let weapons = try c.weapons.map { w -> JsonValue in
                 .object([
                     "hit": try enc(try RpgRules.weaponHit(c, w)),

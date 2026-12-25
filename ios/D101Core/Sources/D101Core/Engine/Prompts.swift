@@ -67,8 +67,10 @@ public enum Prompts {
             }.joined(separator: " ")
         let head = [c.gender, "\(c.age)岁", r.origin, c.occupation, (free && r.level <= 1) ? "" : "\(def.levelName)\(r.level)"]
             .filter { !$0.isEmpty }.joined(separator: "，")
-        let statsStr = r.stats.isEmpty ? nil : "属性：" + r.stats.map { k, v in
-            c.system == .dnd5e ? "\(k)\(v)(\(RpgRules.signed(RpgRules.mod(v))))" : "\(k)\(v)"
+        let orderedStatKeys = def.stats.filter { r.stats[$0] != nil } + r.stats.keys.filter { !def.stats.contains($0) }.sorted()
+        let statsStr = orderedStatKeys.isEmpty ? nil : "属性：" + orderedStatKeys.map { k in
+            let v = r.stats[k]!
+            return c.system == .dnd5e ? "\(k)\(v)(\(RpgRules.signed(RpgRules.mod(v))))" : "\(k)\(v)"
         }.joined(separator: " ")
         let sumStr = (try? RpgRules.summary(c).joined(separator: " ")) ?? ""
         return lines(
