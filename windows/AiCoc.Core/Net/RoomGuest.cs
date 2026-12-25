@@ -32,6 +32,7 @@ public sealed class RoomGuest : IDisposable
     public IReadOnlyList<GameEvent> Log => _log;
     public Draft? Draft { get; private set; }
     public bool Busy { get; private set; }
+    public List<string> Ready { get; private set; } = [];
     public List<GateInfo> Gates { get; } = [];
     public string? Token { get; private set; }
 
@@ -79,7 +80,7 @@ public sealed class RoomGuest : IDisposable
             _ws = null;
             if (_closed.IsCancellationRequested) return;
             if (Status != GuestStatus.Denied) Status = GuestStatus.Offline;
-            (Draft, Busy) = (null, false);
+            (Draft, Busy, Ready) = (null, false, []);
             Gates.Clear();
             Changed?.Invoke();
             if (Status == GuestStatus.Denied) return;
@@ -102,7 +103,7 @@ public sealed class RoomGuest : IDisposable
             case DeniedMsg m: (Status, Reason) = (GuestStatus.Denied, m.Reason); break;
             case LobbyMsg m: (Status, Title, Open, System) = (GuestStatus.Lobby, m.Title, m.Seats, m.System); break;
             case WelcomeMsg m:
-                (Status, Title, SeatId, Seats, Busy, System, DefaultCheck) = (GuestStatus.Playing, m.Title, m.SeatId, m.Seats, m.Busy, m.System, m.Check);
+                (Status, Title, SeatId, Seats, Busy, System, DefaultCheck, Ready) = (GuestStatus.Playing, m.Title, m.SeatId, m.Seats, m.Busy, m.System, m.Check, m.Ready is null ? [] : [.. m.Ready]);
                 _log.RemoveAll(e => e.Seq > m.From);
                 _log.AddRange(m.Events);
                 if (m.Token != Token)
@@ -117,6 +118,7 @@ public sealed class RoomGuest : IDisposable
                 break;
             case DraftMsg m: Draft = m.Draft; break;
             case BusyMsg m: Busy = m.Busy; break;
+            case ReadyStateMsg m: Ready = [.. m.Ready]; break;
             case GateMsg m:
                 Gates.RemoveAll(g => g.Id == m.Gate.Id);
                 Gates.Add(m.Gate);
@@ -134,6 +136,8 @@ public sealed class RoomGuest : IDisposable
         Send(m);
     }
     public void Sit(string seatId, Character? character) => Send(new SitMsg(seatId, character is null ? null : character with { Settled = null }));
+    public void Spectate() => Send(new SpectateMsg());
+    public void SetReady(bool ready) => Act(new ReadyMsg(ready));
     public void Answer(string id, bool ok)
     {
         Act(new AnswerMsg(id, ok));

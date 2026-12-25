@@ -2,13 +2,14 @@
 
 [目录](README.md) · 上一页：[存储、备份与结团](09-storage.md) · 下一页：[界面](11-ui.md)
 
-涉及的文件：[Protocol.cs](../../windows/AiCoc.Core/Net/Protocol.cs)、[RoomHost.cs](../../windows/AiCoc.Core/Net/RoomHost.cs)、[RoomServer.cs](../../windows/AiCoc.Core/Net/RoomServer.cs)、[RoomGuest.cs](../../windows/AiCoc.Core/Net/RoomGuest.cs)
+涉及的文件：[Protocol.cs](../../windows/AiCoc.Core/Net/Protocol.cs)、[RoomHost.cs](../../windows/AiCoc.Core/Net/RoomHost.cs)、[RoomServer.cs](../../windows/AiCoc.Core/Net/RoomServer.cs)、[RoomGuest.cs](../../windows/AiCoc.Core/Net/RoomGuest.cs)、[Discovery.cs](../../windows/AiCoc.Core/Net/Discovery.cs)（Android 端对应 `android/core/.../net/` 下的同名文件）
 
 ## 基本方式
 
-一台 Windows 电脑当房主，其他设备通过局域网 WebSocket 加入，默认端口 38917。游戏只在房主的电脑上进行：模型由房主调用，骰子由房主掷，存档也在房主那里。加入者只发送操作、接收结果。
+Windows 电脑和 Android 手机都可以当房主，其他设备通过局域网 WebSocket 加入，默认端口 38917。游戏只在房主的设备上运行：模型由房主调用，骰子由房主掷，存档也在房主那里。加入者只发送操作、接收结果。
 
-**连接不加密**，所以只适合可信的网络，不要映射到公网。异地联机可以用 Tailscale 之类的组网工具。
+- Android 端通过纯 JDK 8 实现的 RFC 6455 `RoomServer` 提供 WebSocket 服务（不引入额外网络依赖），房间开启期间复用 `GenerateService` 前台服务保活，避免切到后台断开。
+- **连接不加密**，所以只适合可信的网络，不要映射到公网。异地联机可以用 Tailscale 之类的组网工具。
 
 ## 加入的过程
 
@@ -23,55 +24,81 @@ sequenceDiagram
         H-->>G: wait
         Note over H: 房主点“同意”
         H-->>G: lobby（空座位）
-        G->>H: seat（座位、角色卡）
-        H-->>G: welcome（凭证、座位、可见的日志）
+        alt 选择入座
+            G->>H: seat（座位、角色卡）
+            H-->>G: welcome（凭证、座位、可见的日志、ready）
+        else 旁观
+            G->>H: spectate
+            H-->>G: welcome（seatId=spectator、公开日志）
+        end
     else 带着凭证重连
         H-->>G: welcome（只补发缺少的部分）
     end
     loop 游戏进行中
-        G->>H: say / check / roll / push / advance
-        H-->>G: events / draft / busy / gate
+        G->>H: say / check / roll / push / ready / advance
+        H-->>G: events / draft / busy / ready / gate
     end
 ```
 
 - 房间码是 6 位数字。同一地址输错 8 次后，不再接受它的连接。
-- 入座后得到一张凭证，断线重连时不需要再次审批。房主“收回座位”会让凭证失效。
+- 入座或旁观后得到一张凭证，断线重连时不需要再次审批。房主“收回座位”会让对应座位的凭证失效。
 - 二维码里是一个链接：`aicoc://join?host=…&port=…&code=…`。
+
+## 局域网自动发现
+
+房间开启时同时启动 `RoomBeacon`（UDP 默认端口 `38918`，每 1.5 秒广播一次）；加入页启动 `RoomScanner` 监听并列出附近房间（6 秒未收到心跳自动移除）。
+
+广播报文只包含应用标识（`d101`）、协议版本、标题、规则、端口、已入座人数与空位数，**绝不包含房间码**。扫描器以收到数据包时的源 IP 地址作为房主地址，不信任报文里自报的主机名。
+
+## 旁观模式
+
+- 大厅中选择“旁观（不占座位）”会发送 `spectate`，房主为其分配保留座位 ID `spectator`（不占用空位、不计入 `seatedCount`、不视为在线玩家）。
+- `GameLog.ForDevice` / `logForDevice` 仅向 `spectator` 发送 `Visibility.Public` 的事件，去掉前情摘要、助理对话、私密线索与手书，并隐藏所有角色卡私密字段及敌人精确数值。
+- `RoomHost` 会拒绝来自旁观者的任何操作（`say`、`check`、`roll`、`push`、`ready`、`advance`、`gate`），返回 `ErrorMsg("旁观者只能观看，不能操作")`。
+
+## “我说完了”（准备机制）
+
+- 当 AI KP 主持且桌上有至少 2 名真人调查员（联机时只计入当前在线的远程座位，避免掉线卡住整桌）时，每人可通过 `ready` 标记“我说完了”。
+- 房主通过 `ReadyStateMsg`（`"t":"ready"`）广播当前已准备的座位列表，并在 `WelcomeMsg.ready` 中下发给新加入或重连的设备。
+- 所有应准备的人均已标记时，AI KP 自动推进并清空准备状态；房主也可随时点“KP 继续（跳过等待）”强制推进并清空。
+- 某位远程玩家掉线时仅将其从准备列表中移除，不会自动触发推进。
 
 ## 消息
 
 | 加入者发出 | 含义 | 房主发出 | 含义 |
 |---|---|---|---|
 | `join` | 请求加入或重连 | `wait`、`denied` | 等待审批、被拒绝 |
-| `seat` | 选择座位和角色 | `lobby` | 可选的座位 |
-| `say` | 发言 | `welcome` | 入座成功，附带日志 |
+| `seat`、`spectate` | 选择座位和角色、旁观 | `lobby` | 可选的座位 |
+| `say` | 发言 | `welcome` | 入座成功，附带日志与 `ready` |
 | `check`、`roll`、`push` | 检定、掷骰、孤注一掷 | `events` | 新事件 |
+| `ready` | 切换“我说完了”状态 | `ready` | 当前已准备的座位列表 |
 | `advance` | 请 KP 继续 | `draft`、`busy` | 正在生成的文字、是否忙碌 |
 | `gate` | 回答“是否掷骰、是否花幸运” | `gate`、`gateDone` | 请求确认、确认已结束 |
 | | | `error` | 操作失败的原因 |
 
-## 三个分工
+## 四个分工
 
-- **`RoomServer`** 只管收发数据，不理解游戏内容。它直接用 `TcpListener` 实现，因为系统自带的 `HttpListener` 监听局域网地址需要管理员权限。最多 16 个连接，单条消息最大 4 MB。
-- **`RoomHost`** 负责验证身份、安排座位，并按可见范围分发日志。
+- **`RoomServer`** 只管收发数据，不理解游戏内容。Windows 用 `TcpListener`，Android 用纯 JDK 8 `ServerSocket` 实现 RFC 6455。最多 16 个连接，单条消息最大 4 MB。
+- **`RoomHost`** 负责验证身份、安排座位/旁观、处理准备状态，并按可见范围分发日志。
 - **`RoomGuest`** 负责连接、断线重连和保存收到的内容。重连的间隔逐渐拉长，最多 10 秒。
+- **`RoomBeacon` / `RoomScanner`** 负责局域网 UDP 房间广播与自动发现。
 
 ## 断线时
 
-- 等着这个人掷骰的，由程序自动掷；问要不要花幸运的，按“不花”处理。整桌不会停下来等。
-- 重连时告诉房主自己收到第几条，房主只补发后面的，正在等待的确认也会重新发送。
+- 等着这个人掷骰的，由程序自动掷；问要不要花幸运的，按“不花”处理。准备标记会被移除但不会自动推进。整桌不会停下来等。
+- 重连时告诉房主自己收到第几条，房主只补发后面的，正在等待的确认与准备列表也会重新发送。
 - 掉线期间的操作不会排队，软件会直接提示连接已断开。
 
 ## 隐私
 
-发给加入者的日志只经过 `GameLog.ForDevice`：看不到的事件不会发送，队友卡片里的私密字段会被去掉。规则书正文和模组也不会发给加入者。
+发给加入者或旁观者的日志只经过 `GameLog.ForDevice` / `logForDevice`：看不到的事件不会发送，队友卡片里的私密字段会被去掉。规则书正文和模组也不会发给加入者。
 
 加入者带来的角色卡会完整发给房主，因为房主要用它来判定。
 
 ## 修改协议
 
-所有客户端必须用相同的协议版本，目前是 3（0.8 起支持 `handout` 图片手书）。改动消息格式时：
+所有客户端必须用相同的协议版本，目前是 **4**（0.8 起支持 `handout` 图片手书；0.9 起支持 `spectate` 旁观、`ready` 准备与 `WelcomeMsg.ready`）。改动消息格式时：
 
-1. 同步修改三端的消息定义。
-2. 提高三处版本号：`GuestMsg.Version`、`PROTOCOL_VERSION`、`ROOM_PROTOCOL`。
+1. 同步修改各端的消息定义。
+2. 提高版本号：`GuestMsg.Version`、`PROTOCOL_VERSION`（以及维护分支中的 `ROOM_PROTOCOL`）。
 3. 在发布说明里提醒大家一起更新。

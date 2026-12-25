@@ -9,15 +9,17 @@ namespace AiCoc.Core.Net;
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "t")]
 [JsonDerivedType(typeof(JoinMsg), "join")]
 [JsonDerivedType(typeof(SitMsg), "seat")]
+[JsonDerivedType(typeof(SpectateMsg), "spectate")]
 [JsonDerivedType(typeof(SayMsg), "say")]
 [JsonDerivedType(typeof(CheckMsg), "check")]
 [JsonDerivedType(typeof(RollMsg), "roll")]
 [JsonDerivedType(typeof(PushMsg), "push")]
 [JsonDerivedType(typeof(AnswerMsg), "gate")]
 [JsonDerivedType(typeof(AdvanceMsg), "advance")]
+[JsonDerivedType(typeof(ReadyMsg), "ready")]
 public abstract record GuestMsg
 {
-    public const int Version = 3;
+    public const int Version = 4;
 
     /// <summary>检查来自网络的内容，不合要求时抛出 CocException。</summary>
     public virtual void Validate() { }
@@ -64,6 +66,8 @@ public sealed record PushMsg(string CheckId, string How) : GuestMsg
 }
 public sealed record AnswerMsg(string Id, bool Ok) : GuestMsg;
 public sealed record AdvanceMsg : GuestMsg;
+public sealed record SpectateMsg : GuestMsg;
+public sealed record ReadyMsg(bool Ready) : GuestMsg;
 
 [JsonConverter(typeof(CamelEnum<GateKind>))]
 public enum GateKind { Roll, Luck }
@@ -85,17 +89,19 @@ public sealed record OpenSeat(string Id, string Name, SeatCard? Character = null
 [JsonDerivedType(typeof(BusyMsg), "busy")]
 [JsonDerivedType(typeof(GateMsg), "gate")]
 [JsonDerivedType(typeof(GateDoneMsg), "gateDone")]
+[JsonDerivedType(typeof(ReadyStateMsg), "ready")]
 [JsonDerivedType(typeof(ErrorMsg), "error")]
 public abstract record HostMsg;
 public sealed record WaitMsg : HostMsg;
 public sealed record DeniedMsg(string Reason) : HostMsg;
 public sealed record LobbyMsg(string Title, List<OpenSeat> Seats, RuleSystem System = default) : HostMsg;
-public sealed record WelcomeMsg(string Title, string SeatId, string Token, List<Seat> Seats, int From, List<GameEvent> Events, bool Busy, RuleSystem System = default, CheckExtra? Check = null) : HostMsg;
+public sealed record WelcomeMsg(string Title, string SeatId, string Token, List<Seat> Seats, int From, List<GameEvent> Events, bool Busy, RuleSystem System = default, CheckExtra? Check = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<string>? Ready = null) : HostMsg;
 public sealed record EventsMsg(List<GameEvent> Events) : HostMsg;
 public sealed record DraftMsg(Draft? Draft) : HostMsg;
 public sealed record BusyMsg(bool Busy) : HostMsg;
 public sealed record GateMsg(GateInfo Gate) : HostMsg;
 public sealed record GateDoneMsg(string Id) : HostMsg;
+public sealed record ReadyStateMsg(List<string> Ready) : HostMsg;
 public sealed record ErrorMsg(string Text) : HostMsg;
 
 /// <summary>二维码里的房间链接，手机扫码后直接打开加入页。</summary>

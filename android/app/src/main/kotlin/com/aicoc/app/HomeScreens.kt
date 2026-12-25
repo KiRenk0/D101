@@ -1,6 +1,7 @@
 package com.aicoc.app
 
 import android.text.format.DateFormat
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -33,9 +34,11 @@ import com.aicoc.core.data.Campaign
 import com.aicoc.core.data.Game
 import com.aicoc.core.engine.Book
 import com.aicoc.core.engine.BookRole
+import com.aicoc.core.net.DiscoveredRoom
 import com.aicoc.core.net.GuestStatus
 import com.aicoc.core.net.JoinInfo
 import com.aicoc.core.net.RoomLink
+import com.aicoc.core.net.RoomScanner
 import com.aicoc.core.newId
 import com.aicoc.core.play.GuestTable
 import com.aicoc.core.play.HostTable
@@ -356,6 +359,8 @@ class JoinScreen(app: AppModel, link: RoomLink? = null) : Screen(app) {
 
     private var table by mutableStateOf<GuestTable?>(null)
     private var tick by mutableIntStateOf(0)
+    private var discovered by mutableStateOf<List<DiscoveredRoom>>(emptyList())
+    private var scanner: RoomScanner? = null
     private val allCards by stored { it.characters() }
     private var last: JoinInfo? = null
     private var addr by mutableStateOf("")
@@ -382,6 +387,17 @@ class JoinScreen(app: AppModel, link: RoomLink? = null) : Screen(app) {
                 }
             }
         }
+        startScanner()
+    }
+
+    private fun startScanner() {
+        if (scanner != null) return
+        scanner = RoomScanner(scope, { discovered = it })
+    }
+
+    private fun stopScanner() {
+        scanner?.close()
+        scanner = null
     }
 
     private fun fill(link: RoomLink?) {
@@ -390,11 +406,15 @@ class JoinScreen(app: AppModel, link: RoomLink? = null) : Screen(app) {
         code = link.code
     }
 
-    override fun closed() = disconnect()
+    override fun closed() {
+        stopScanner()
+        disconnect()
+    }
 
-    private fun disconnect() {
+    private fun disconnect(rescan: Boolean = false) {
         table?.close()
         table = null
+        if (rescan) startScanner()
     }
 
     private fun join() {
@@ -402,6 +422,7 @@ class JoinScreen(app: AppModel, link: RoomLink? = null) : Screen(app) {
         val port = m?.groupValues?.get(2)?.ifEmpty { null }?.toInt() ?: PORT
         if (m == null || port !in 1..65535) throw CocException("房间地址的格式类似 192.168.1.5:$PORT")
         if (name.isBlank() || code.isBlank()) throw CocException("请填写称呼和房间码")
+        stopScanner()
         var info = JoinInfo(m.groupValues[1], port, Dice.address(code), name.trim())
         // 同一个房间沿用上次的身份，直接回到原座位
         last?.let { if (it.token != null && it.host == info.host && it.port == info.port && it.code == info.code) info = info.copy(token = it.token) }
@@ -425,8 +446,11 @@ class JoinScreen(app: AppModel, link: RoomLink? = null) : Screen(app) {
     override fun Content(pad: PaddingValues) {
         Body(pad) {
             when (val now = status) {
-                null -> item("form") { Form() }
-                GuestStatus.Denied -> item("s") { Empty(table?.guest?.reason.orEmpty()) { PlainBtn("返回") { disconnect() } } }
+                null -> {
+                    item("form") { Form() }
+                    item("nearby") { Nearby() }
+                }
+                GuestStatus.Denied -> item("s") { Empty(table?.guest?.reason.orEmpty()) { PlainBtn("返回") { disconnect(rescan = true) } } }
                 GuestStatus.Lobby -> item("lobby") { Lobby() }
                 else -> item("s") {
                     Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
@@ -437,7 +461,7 @@ class JoinScreen(app: AppModel, link: RoomLink? = null) : Screen(app) {
                                 GuestStatus.Offline -> "连不上房主，正在重试。请确认地址正确、在同一网络，且房主电脑的防火墙允许本软件。"
                                 else -> "正在连接…"
                             },
-                        ) { PlainBtn("取消") { disconnect() } }
+                        ) { PlainBtn("取消") { disconnect(rescan = true) } }
                     }
                 }
             }
@@ -454,6 +478,23 @@ class JoinScreen(app: AppModel, link: RoomLink? = null) : Screen(app) {
         Field("你的称呼", name, max = 40) { name = it }
         Muted("需要与房主在同一个 WiFi 或 Tailscale 网络里。")
         Btn("加入", Look.Primary, modifier = Modifier.fillMaxWidth()) { join() }
+    }
+
+    @Composable
+    private fun Nearby() = Panel("附近房间") {
+        if (discovered.isEmpty()) {
+            Muted("正在搜索同一局域网内的房间…")
+        } else {
+            for (r in discovered) {
+                Tile(Modifier.clickable {
+                    addr = "${r.host}:${r.port}"
+                    app.say("已填入房间地址，请输入房间码")
+                }) {
+                    Text(r.title, style = MaterialTheme.typography.titleSmall)
+                    Muted("${RpgSystem.shortLabel(r.system)} · ${r.host}:${r.port} · ${r.seated} 人在玩 · ${r.open} 空位")
+                }
+            }
+        }
     }
 
     @Composable
@@ -477,6 +518,9 @@ class JoinScreen(app: AppModel, link: RoomLink? = null) : Screen(app) {
                 }
             }
         }
-        PlainBtn("离开") { disconnect() }
+        Buttons {
+            Btn("旁观（不占座位）", Look.Outline) { table?.guest?.spectate() }
+            PlainBtn("离开") { disconnect(rescan = true) }
+        }
     }
 }

@@ -374,6 +374,7 @@ internal static class Tests
         await V06Flow(s);
         await V07Flow(s);
         await V08Flow(s);
+        await V09Flow(s, data);
         await Systems(s);
     }
 
@@ -469,6 +470,86 @@ internal static class Tests
         await Until(() => s.Store.Campaign(camp.Id)!.Facts.Contains("水闸下有青石碑"), "战役已更新");
         await Click("关闭");
         await Click("返回");
+    }
+
+    private static async Task V09Flow(Services s, string data)
+    {
+        var shen = s.Store.Character("sample-shen")!;
+        var gu = s.Store.Character("sample-gu")!;
+        const string gid = "v09-multi";
+        s.Store.Save(new Core.Data.Game
+        {
+            Id = gid, Title = "联机准备测试",
+            Seats =
+            [
+                new() { Id = Seat.KpId, Name = "KP", Control = SeatControl.Ai },
+                new() { Id = "p1", Name = "甲", Control = SeatControl.Local, Character = shen },
+                new() { Id = "p2", Name = "乙", Control = SeatControl.Local, Character = gu },
+            ],
+        });
+        s.Store.Append(gid, [new MessageEvent(Channel.Narration, "KP", "大厅里点着一盏昏黄的煤油灯。")], Seat.KpId);
+
+        await Click("跑团");
+        await Click("联机准备测试");
+        await UntilText("我说完了");
+        await UntilText("已准备 0/2");
+        await UntilText("KP 继续（跳过等待）");
+        await Click("我说完了");
+        await UntilText("已说完 ✓");
+        await UntilText("已准备 1/2");
+        await Shot("v09-ready");
+        await Click("KP 继续（跳过等待）");
+        await UntilText("已准备 0/2");
+
+        // 开房弹窗与二维码
+        await Click("开房");
+        await Click("打开房间");
+        await UntilText("房间码");
+        Check("显示加入房间的二维码", Driver.All<System.Windows.Controls.Image>().Any(i => i.Source is not null));
+        await Shot("v09-host-room");
+        await Click("关闭房间");
+        await UntilText("打开房间");
+        await Click("关闭");
+        await Click("返回");
+
+        // 旁观界面（真实房间 + 旁观者连接）
+        var host = new HostTable(s, gid);
+        host.OpenRoom(0, discoveryPort: 49918, beaconTargets: ["127.0.0.1"]);
+        try
+        {
+            var code = host.RoomSave!.Code;
+            var spec = new GuestTable(s, new("127.0.0.1", host.RoomPort, code, "看客"));
+            await Until(() => host.Joins.Count == 1, "旁观者加入请求");
+            host.Joins[0].Reply(true);
+            await Until(() => spec.Guest.Status == GuestStatus.Lobby, "旁观者进入大厅");
+            spec.Guest.Spectate();
+            await Until(() => spec.Guest.Status == GuestStatus.Playing && spec.IsSpectator, "进入旁观模式");
+            Shell.Current.Open(new PlayPage(spec));
+            await UntilText("旁观中（仅看公开内容，不能操作）");
+            await Shot("v09-spectator");
+            await Click("返回");
+        }
+        finally
+        {
+            await host.CloseRoom();
+            host.Dispose();
+        }
+
+        // 拖放导入：备份压缩包 & .st 角色卡
+        var zipPath = Path.Combine(data, "drop-backup.zip");
+        await File.WriteAllBytesAsync(zipPath, Core.Data.Backup.Export(s.Store));
+        var dropZipTask = Shell.Current.ImportDroppedFiles([zipPath]);
+        await UntilText("导入备份？");
+        await Click("导入");
+        await dropZipTask;
+
+        var stPath = Path.Combine(data, "drop-card.st");
+        await File.WriteAllTextAsync(stPath, ".st 林墨 力量60 体质55 体型60 敏捷50 外貌45 智力70 意志65 教育75 侦查60 聆听55");
+        await Shell.Current.ImportDroppedFiles([stPath]);
+        await UntilText("核对角色卡");
+        await Click("返回");
+        await UntilText("不保存就离开？");
+        await Click("离开");
     }
 
     private static async Task V07Flow(Services s)

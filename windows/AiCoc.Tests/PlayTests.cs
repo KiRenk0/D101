@@ -16,7 +16,11 @@ namespace AiCoc.Tests;
 internal sealed class Pump : SynchronizationContext
 {
     private readonly BlockingCollection<(SendOrPostCallback, object?)> _queue = [];
-    public override void Post(SendOrPostCallback d, object? state) => _queue.Add((d, state));
+    public override void Post(SendOrPostCallback d, object? state)
+    {
+        if (!_queue.IsAddingCompleted)
+            try { _queue.Add((d, state)); } catch (InvalidOperationException) { }
+    }
 
     public static Task Run(Func<Task> test)
     {
@@ -959,6 +963,117 @@ public class PlayTests : IDisposable
         var c2Welcome = sentTo.Last(x => x.Id == "c2").Msg;
         Assert.Contains("渡口时刻表", c1Welcome);
         Assert.DoesNotContain("渡口时刻表", c2Welcome);
+    });
+
+    [Fact]
+    public Task V09SpectatorReadyAndDiscovery() => Pump.Run(async () =>
+    {
+        var kpCalls = 0;
+        var mock = new MockLlm((_, _) =>
+        {
+            kpCalls++;
+            return new($"第{kpCalls}次推进。");
+        });
+        var s = NewServices(mock);
+        s.Store.Save(NewGame("g9", Ai,
+            new() { Id = "p1", Name = "我", Control = Control.Local, Character = Sample(s, "沈砚秋") },
+            new() { Id = "p2", Name = "空位", Control = Control.Remote }));
+        using var host = new HostTable(s, "g9");
+        await host.Session.Narrate("公开消息", Visibility.Public);
+        await host.Session.Narrate("KP内幕", Visibility.Kp);
+        await host.Session.Narrate("私密给p1", Visibility.For("p1"));
+        await host.Session.SetSummary("SUMMARY_SECRET");
+        await host.Session.Ask("ASSISTANT_SECRET");
+        var img = "data:image/jpeg;base64," + Convert.ToBase64String([0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4]);
+        await host.Session.SendHandout("私密手书", "不可外传", img, Visibility.For("p1"));
+
+        var discoPort = 48918;
+        host.OpenRoom(0, discoPort, ["127.0.0.1"]);
+        var code = host.RoomSave!.Code;
+        var fast = TimeSpan.FromMilliseconds(20);
+        JoinInfo Info(string? token = null) => new("127.0.0.1", host.RoomPort, code, "旁观者", token);
+
+        // 自动发现信标：先验原始报文不含房间码，再启动扫描器（单播仅投递给一个复用端口的套接字）
+        using (var rawUdp = new System.Net.Sockets.UdpClient(discoPort))
+        {
+            var pkt = await rawUdp.ReceiveAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            var rawText = Encoding.UTF8.GetString(pkt.Buffer);
+            Assert.DoesNotContain(code, rawText);
+        }
+        List<DiscoveredRoom> found = [];
+        using (var scanner = new RoomScanner(list => found = list, discoPort, timeoutMs: 1200))
+        {
+            await Pump.Until(() => found.Any(r => r.Port == host.RoomPort && r.Host == "127.0.0.1"), "自动发现房间");
+            Assert.Equal(1, found.First(r => r.Port == host.RoomPort).Open);
+        }
+
+        // 旁观者：不占座位，仅看公开内容，所有操作被拒绝
+        using var spec = new RoomGuest(Info(), fast);
+        var specErrors = new List<string>();
+        spec.Failed += specErrors.Add;
+        await Pump.Until(() => host.Joins.Count == 1, "旁观加入请求");
+        host.Joins[0].Reply(true);
+        await Pump.Until(() => spec.Status == GuestStatus.Lobby, "旁观者进入大厅");
+        spec.Spectate();
+        await Pump.Until(() => spec.Status == GuestStatus.Playing, "旁观者开始观看");
+        Assert.Equal(Seat.SpectatorId, spec.SeatId);
+        Assert.Equal(0, host.Room!.SeatedCount);
+        Assert.Equal(1, host.Room.SpectatorCount);
+        Assert.Single(host.Room.OpenSeats());
+        var specWire = Json.Write(spec.Log) + Json.Write(spec.Seats);
+        Assert.Contains("公开消息", specWire);
+        Assert.DoesNotMatch("KP内幕|私密给p1|SUMMARY_SECRET|ASSISTANT_SECRET|私密手书|兄长留下的怀表", specWire);
+        spec.Act(new SayMsg(Channel.Say, "我想说话"));
+        spec.SetReady(true);
+        await Pump.Until(() => specErrors.Count >= 2 && specErrors.All(e => e.Contains("旁观者")), "旁观者操作被拒");
+
+        // 远程玩家入座并测试“我说完了”全员准备自动推进
+        using var guest = new RoomGuest(new("127.0.0.1", host.RoomPort, code, "乙"), fast);
+        await Pump.Until(() => host.Joins.Count == 1, "乙加入请求");
+        host.Joins[0].Reply(true);
+        await Pump.Until(() => guest.Status == GuestStatus.Lobby, "乙进入大厅");
+        guest.Sit("p2", Sample(s, "顾长风"));
+        await Pump.Until(() => guest.Status == GuestStatus.Playing && host.Room.Online("p2"), "乙入座");
+
+        kpCalls = 0;
+        await host.Say("p1", Channel.Action, "我查看门锁", false);
+        Assert.Equal(0, kpCalls); // 双真人不自动推进
+        await host.SetReady("p1", true);
+        await Pump.Until(() => guest.Ready.Contains("p1"), "同步p1准备状态");
+        Assert.Equal(0, kpCalls);
+        guest.SetReady(true);
+        await Pump.Until(() => kpCalls == 1 && !host.Busy && host.ReadySeats.Count == 0, "全员准备自动推进并清空");
+
+        // 房主强制推进也清空准备
+        await host.SetReady("p1", true);
+        Assert.Contains("p1", host.ReadySeats);
+        await host.Advance();
+        Assert.Equal(2, kpCalls);
+        Assert.Empty(host.ReadySeats);
+
+        // 远程掉线仅移除准备状态，不自动触发推进
+        guest.SetReady(true);
+        await Pump.Until(() => host.ReadySeats.Contains("p2"), "p2已准备");
+        guest.Dispose();
+        await Pump.Until(() => !host.Room.Online("p2"), "p2掉线");
+        Assert.DoesNotContain("p2", host.ReadySeats);
+        Assert.Equal(2, kpCalls);
+
+        await host.CloseRoom();
+
+        // Backup.IsBackup 识别
+        var validZip = Backup.Export(s.Store);
+        Assert.True(Backup.IsBackup(validZip));
+        Assert.False(Backup.IsBackup([]));
+        Assert.False(Backup.IsBackup(Encoding.UTF8.GetBytes("not a zip")));
+        byte[] otherZip;
+        using (var ms = new MemoryStream())
+        {
+            using (var z = new ZipArchive(ms, ZipArchiveMode.Create, true))
+            using (var w = new StreamWriter(z.CreateEntry("hello.txt").Open())) w.Write("hi");
+            otherZip = ms.ToArray();
+        }
+        Assert.False(Backup.IsBackup(otherZip));
     });
 }
 

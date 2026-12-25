@@ -1,5 +1,9 @@
+using System.Text.Json;
 using System.Windows.Input;
 using AiCoc.App.Pages;
+using AiCoc.Core.Data;
+using AiCoc.Core.Engine;
+using AiCoc.Core.Import;
 using Wpf.Ui.Controls;
 
 namespace AiCoc.App;
@@ -102,6 +106,19 @@ public sealed class Shell : FluentWindow
                 e.Handled = true;
                 await Ui.Attempt(Back);
             }
+        };
+        AllowDrop = true;
+        PreviewDragOver += (_, e) =>
+        {
+            if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+            e.Effects = DragDropEffects.Copy;
+            e.Handled = true;
+        };
+        Drop += (_, e) =>
+        {
+            if (e.Data.GetData(DataFormats.FileDrop) is not string[] files || files.Length == 0) return;
+            e.Handled = true;
+            _ = Ui.Attempt(() => ImportDroppedFiles(files));
         };
         Closing += async (_, e) =>
         {
@@ -336,6 +353,89 @@ public sealed class Shell : FluentWindow
         });
         await d.ShowAsync();
         closed = true;
+    }
+
+    /// <summary>支持将备份、角色卡、模组、故事书或规则书拖入窗口导入。</summary>
+    public async Task ImportDroppedFiles(string[] paths)
+    {
+        var files = paths.Where(File.Exists).ToList();
+        if (files.Count == 0) return;
+        foreach (var file in files)
+        {
+            var name = Path.GetFileName(file);
+            var ext = Path.GetExtension(name).ToLowerInvariant();
+            var data = await File.ReadAllBytesAsync(file);
+            if (ext == ".zip")
+            {
+                if (!Backup.IsBackup(data)) throw new CocException("这不是本软件导出的备份文件");
+                if (!await Confirm("导入备份？", $"确定导入备份文件“{name}”？导入不会覆盖现有内容。", "导入")) return;
+                var r = await Task.Run(() => Backup.Import(Program.Services.Store, data));
+                Toast($"导入完成：新增 {r.Added}，相同跳过 {r.Skipped}{(r.Copied > 0 ? $"，内容不同另存副本 {r.Copied}" : "")}");
+                Page.Refresh();
+                continue;
+            }
+            if (ext is ".xlsx" or ".xlsm" or ".st")
+            {
+                var r = await Task.Run(() => Importer.Card(name, data));
+                Open(ReviewPage.Imported(r, RpgText.Guess(r.Text)));
+                return;
+            }
+            if (ext == ".png")
+            {
+                if (!Tavern.IsPng(data)) throw new CocException("这张图片不是酒馆角色卡，如需发手书请在跑团页“主持 → 发手书”使用");
+                var r = await Task.Run(() => Importer.Card(name, data));
+                r.Draft.Avatar = Ui.MakeAvatar(data);
+                Open(ReviewPage.Imported(r, RpgText.Guess(r.Text)));
+                return;
+            }
+            if (ext == ".json")
+            {
+                JsonElement el;
+                try
+                {
+                    el = JsonDocument.Parse(Documents.Decode(data)).RootElement;
+                }
+                catch (JsonException)
+                {
+                    throw new CocException("JSON 文件格式不正确");
+                }
+                if (CardPack.Is(el) || Tavern.IsCard(el))
+                {
+                    var r = await Task.Run(() => Importer.Card(name, data));
+                    Open(ReviewPage.Imported(r, RpgText.Guess(r.Text)));
+                    return;
+                }
+                if (RulePack.Is(el) || Lorebook.IsLorebook(el))
+                {
+                    var role = RulePack.Is(el) ? BookRole.Rules : BookRole.Story;
+                    var book = await Task.Run(() => Importer.Book(name, data, role));
+                    Program.Services.Store.Save(book);
+                    Toast($"已导入“{book.Title}”");
+                    Open(new BookPage(book.Id));
+                    return;
+                }
+            }
+            var kind = Page is CharactersPage ? "card" : "module";
+            await Dialog("导入文件", Ui.Col(12,
+                Ui.Text($"选择“{name}”的用途："),
+                Ui.Segments([new("card", "角色卡"), new("module", "模组"), new("story", "故事书"), new("rules", "规则书")], kind, v => kind = v)), "导入", async () =>
+            {
+                if (kind == "card")
+                {
+                    var r = await Task.Run(() => Importer.Card(name, data));
+                    Open(ReviewPage.Imported(r, RpgText.Guess(r.Text)));
+                }
+                else
+                {
+                    var role = kind switch { "story" => BookRole.Story, "rules" => BookRole.Rules, _ => BookRole.Module };
+                    var book = await Task.Run(() => Importer.Book(name, data, role));
+                    Program.Services.Store.Save(book);
+                    Toast($"已导入“{book.Title}”");
+                    Open(new BookPage(book.Id));
+                }
+            }, close: "取消");
+            return;
+        }
     }
 
     public async Task<bool> Confirm(string title, string body = "", string ok = "确定", bool danger = false)

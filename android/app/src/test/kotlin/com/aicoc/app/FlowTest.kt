@@ -997,4 +997,105 @@ class FlowTest {
         tap("保存到战役")
         wait("战役已更新") { store.campaign(camp.id)!!.facts.contains("水闸下有青石碑") }
     }
+
+    /** 0.9 一起玩：手机当房主、二维码、我说完了、旁观界面、外部文件打开/分享导入。 */
+    @Test fun v09() {
+        seed()
+        val shen = store.characters().first { it.name == "沈砚秋" }
+        val gu = store.characters().first { it.name == "顾长风" }
+        val gid = "v09-multi"
+        store.save(
+            com.aicoc.core.data.Game(
+                gid, "联机准备测试",
+                listOf(
+                    Seat(Seat.KP, "KP", Control.Ai),
+                    Seat("p1", "甲", Control.Local, shen),
+                    Seat("p2", "乙", Control.Local, gu),
+                ),
+            ),
+        )
+        store.append(gid, listOf(MessageEvent(com.aicoc.core.Channel.Narration, "KP", "大厅里点着一盏昏黄的煤油灯。")), Seat.KP)
+
+        tap("跑团")
+        tap("联机准备测试")
+        see("我说完了")
+        see("0/2")
+        see("KP 继续（跳过等待）")
+        tap("我说完了")
+        see("已说完 ✓")
+        see("1/2")
+        shot("v09-ready")
+        tap("KP 继续（跳过等待）")
+        wait("推进并清空准备") { count(hasText("0/2")) > 0 }
+
+        // 手机当房主开房与二维码
+        find(hasContentDescription("开房")).performClick()
+        see("打开房间")
+        tap("打开房间")
+        see("房间码：")
+        shot("v09-host-room")
+        tap("添加空位")
+        wait("添加空位完成") { count(hasText("空位", substring = true)) > 0 }
+        tap("关闭房间")
+        see("打开房间")
+        tap("返回")
+        tap("返回")
+
+        // 旁观界面（MockWebServer）
+        lateinit var hostWs: WebSocket
+        val got = CopyOnWriteArrayList<GuestMsg>()
+        fun send(m: HostMsg) = hostWs.send(json.encodeToString<HostMsg>(m))
+        val server = MockWebServer()
+        server.enqueue(MockResponse.Builder().webSocketUpgrade(object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                hostWs = webSocket
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                got += json.decodeFromString<GuestMsg>(text)
+            }
+        }).build())
+        server.start()
+        try {
+            tap("加入房间")
+            type("房间地址", "127.0.0.1:${server.port}")
+            type("房间码", "123456")
+            type("你的称呼", "看客")
+            tap("加入")
+            wait("收到加入请求") { got.isNotEmpty() }
+            send(WaitMsg)
+            send(LobbyMsg("灯塔夜谈", listOf(OpenSeat("p2", "空位 2"))))
+            see("旁观（不占座位）")
+            tap("旁观（不占座位）")
+            wait("收到旁观消息") { got.any { it is com.aicoc.core.net.SpectateMsg } }
+            send(
+                WelcomeMsg(
+                    "灯塔夜谈", Seat.SPECTATOR, "SPEC-TOK",
+                    listOf(Seat(Seat.KP, "KP", Control.Ai), Seat("p1", "甲", Control.Remote, shen)),
+                    0, listOf(MessageEvent(com.aicoc.core.Channel.Narration, "KP", "远海传来低沉的钟声。").stamped("e1", 1, 1L, Seat.KP, com.aicoc.core.Visibility.Public)), false,
+                ),
+            )
+            see("旁观中（仅看公开内容，不能操作）")
+            see("远海传来低沉的钟声")
+            assertEquals(0, count(hasContentDescription("输入内容")))
+            shot("v09-spectator")
+            tap("返回")
+        } finally {
+            server.close()
+        }
+
+        // 模拟微信、QQ 打开文件：.st 角色卡与备份压缩包
+        val model = androidx.lifecycle.ViewModelProvider(ui.activity)[AppModel::class.java]
+        val stBytes = ".st 林墨 力量60 体质55 体型60 敏捷50 外貌45 智力70 意志65 教育75 侦查60 聆听55".toByteArray()
+        ui.runOnIdle { model.stack.last().task { model.importIncoming("drop-card.st", stBytes) } }
+        see("核对角色卡")
+        tap("返回")
+        tap("离开")
+
+        val backupBytes = com.aicoc.core.data.Backup.export(store)
+        ui.runOnIdle { model.stack.last().task { model.importIncoming("drop-backup.zip", backupBytes) } }
+        see("导入备份？")
+        tap("导入")
+        see("导入完成")
+    }
 }

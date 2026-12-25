@@ -30,6 +30,8 @@ public sealed class RoomHostOptions
     public required Func<string, string, string, Task<bool>> Approve { get; init; }
     public required Func<string, string, Character?, Task> Assign { get; init; }
     public required Func<string, GuestMsg, Task> Act { get; init; }
+    public Func<IReadOnlyList<string>>? Ready { get; init; }
+    public Func<string, bool, Task>? OnReady { get; init; }
     public Action? Changed { get; init; }
 }
 
@@ -52,9 +54,10 @@ public sealed class RoomHost(RoomHostOptions o)
     private readonly Dictionary<string, Gate> _gates = [];
     private readonly Dictionary<string, int> _wrong = [];
 
-    public int SeatedCount => _clients.Values.Count(c => c.Stage == Stage.Seated);
+    public int SeatedCount => _clients.Values.Count(c => c.Stage == Stage.Seated && c.SeatId != Seat.SpectatorId);
+    public int SpectatorCount => _clients.Values.Count(c => c.Stage == Stage.Seated && c.SeatId == Seat.SpectatorId);
     public bool IsConnected(string clientId) => _clients.ContainsKey(clientId);
-    public bool Online(string seatId) => _clients.Values.Any(c => c.Stage == Stage.Seated && c.SeatId == seatId);
+    public bool Online(string seatId) => seatId != Seat.SpectatorId && _clients.Values.Any(c => c.Stage == Stage.Seated && c.SeatId == seatId);
     public bool Taken(string seatId) => o.Save.Tokens.Values.Any(t => t.SeatId == seatId);
 
     private void Send(string id, HostMsg m) => o.Send(id, Json.Write(m));
@@ -106,10 +109,23 @@ public sealed class RoomHost(RoomHostOptions o)
             {
                 case JoinMsg j when c.Stage == Stage.New: await Join(id, c, j); break;
                 case SitMsg s when c.Stage == Stage.Lobby: await Sit(id, c, s); break;
+                case SpectateMsg when c.Stage == Stage.Lobby: Spectate(id, c); break;
                 case AnswerMsg a when c.Stage == Stage.Seated:
+                    if (c.SeatId == Seat.SpectatorId)
+                    {
+                        Send(id, new ErrorMsg("旁观者只能观看，不能操作"));
+                        break;
+                    }
                     if (_gates.TryGetValue(a.Id, out var g) && g.Info.SeatId == c.SeatId) g.Done(a.Ok);
                     break;
-                case SayMsg or CheckMsg or RollMsg or PushMsg or AdvanceMsg when c.Stage == Stage.Seated: await o.Act(c.SeatId, m); break;
+                case ReadyMsg r when c.Stage == Stage.Seated:
+                    if (c.SeatId == Seat.SpectatorId) Send(id, new ErrorMsg("旁观者只能观看，不能操作"));
+                    else if (o.OnReady is { } fn) await fn(c.SeatId, r.Ready);
+                    break;
+                case SayMsg or CheckMsg or RollMsg or PushMsg or AdvanceMsg when c.Stage == Stage.Seated:
+                    if (c.SeatId == Seat.SpectatorId) Send(id, new ErrorMsg("旁观者只能观看，不能操作"));
+                    else await o.Act(c.SeatId, m);
+                    break;
             }
         }
         catch (Exception e) when (e is CocException or OperationCanceledException)
@@ -178,14 +194,25 @@ public sealed class RoomHost(RoomHostOptions o)
         foreach (var other in _clients.Where(x => x.Value.Stage == Stage.Lobby).Select(x => x.Key).ToList()) Send(other, new LobbyMsg(o.Title(), OpenSeats(), o.System));
     }
 
+    private void Spectate(string id, Client c)
+    {
+        var token = Guid.NewGuid().ToString();
+        o.Save.Tokens[token] = new(c.Name, Seat.SpectatorId);
+        o.SaveChanged();
+        c.Token = token;
+        Welcome(id, c, Seat.SpectatorId, 0);
+    }
+
     private void Welcome(string id, Client c, string seatId, int lastSeq)
     {
         var log = o.Log();
         var top = log.Count > 0 ? log[^1].Seq : 0;
         var from = lastSeq <= top ? lastSeq : 0;
         (c.Stage, c.SeatId, c.Sent) = (Stage.Seated, seatId, top);
-        Send(id, new WelcomeMsg(o.Title(), seatId, c.Token, [.. o.BaseSeats().Select(s => s.PublicFor(seatId))], from, GameLog.ForDevice(log, seatId, from), o.Busy(), o.System, o.Check?.Invoke()));
-        foreach (var g in _gates.Values.Where(g => g.Info.SeatId == seatId)) Send(id, new GateMsg(g.Info));
+        var ready = o.Ready?.Invoke();
+        Send(id, new WelcomeMsg(o.Title(), seatId, c.Token, [.. o.BaseSeats().Select(s => s.PublicFor(seatId))], from, GameLog.ForDevice(log, seatId, from), o.Busy(), o.System, o.Check?.Invoke(), ready is null ? null : [.. ready]));
+        if (seatId != Seat.SpectatorId)
+            foreach (var g in _gates.Values.Where(g => g.Info.SeatId == seatId)) Send(id, new GateMsg(g.Info));
         o.Changed?.Invoke();
     }
 
@@ -213,6 +240,7 @@ public sealed class RoomHost(RoomHostOptions o)
         if (d is not { Private: true }) Broadcast(new DraftMsg(d));
     }
     public void BusyChanged(bool busy) => Broadcast(new BusyMsg(busy));
+    public void ReadyChanged(IReadOnlyList<string> ready) => Broadcast(new ReadyStateMsg([.. ready]));
 
     private void ToSeat(string seatId, HostMsg m)
     {

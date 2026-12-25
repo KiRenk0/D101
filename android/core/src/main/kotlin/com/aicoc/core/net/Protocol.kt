@@ -15,7 +15,7 @@ import java.net.URLDecoder
 
 // 与 Windows 端通用的联机消息。改动这里要同时改 C# 版，并提高 PROTOCOL_VERSION。
 
-const val PROTOCOL_VERSION = 3
+const val PROTOCOL_VERSION = 4
 
 @Serializable
 @JsonClassDiscriminator("t")
@@ -64,6 +64,14 @@ data class AnswerMsg(val id: String, val ok: Boolean) : GuestMsg
 data object AdvanceMsg : GuestMsg
 
 @Serializable
+@SerialName("spectate")
+data object SpectateMsg : GuestMsg
+
+@Serializable
+@SerialName("ready")
+data class ReadyMsg(val ready: Boolean) : GuestMsg
+
+@Serializable
 enum class GateKind {
     @SerialName("roll") Roll,
     @SerialName("luck") Luck,
@@ -102,6 +110,8 @@ data class WelcomeMsg(
     val title: String, val seatId: String, val token: String, val seats: List<Seat>, val from: Int, val events: List<GameEvent>, val busy: Boolean, val system: RuleSystem = RuleSystem.Coc7,
     /** 规则书给出的检定骰；没有时为空 */
     val check: CheckExtra? = null,
+    /** 当前已点“我说完了”的座位编号 */
+    val ready: List<String>? = null,
 ) : HostMsg
 
 @Serializable
@@ -125,11 +135,18 @@ data class GateMsg(val gate: GateInfo) : HostMsg
 data class GateDoneMsg(val id: String) : HostMsg
 
 @Serializable
+@SerialName("ready")
+data class ReadyStateMsg(val ready: List<String>) : HostMsg
+
+@Serializable
 @SerialName("error")
 data class ErrorMsg(val text: String) : HostMsg
 
 /** 二维码里的房间链接，扫码后直接打开加入页。 */
 data class RoomLink(val host: String, val port: Int, val code: String) {
+    override fun toString(): String =
+        "aicoc://join?host=${java.net.URLEncoder.encode(host, "UTF-8")}&port=$port&code=${java.net.URLEncoder.encode(code, "UTF-8")}"
+
     companion object {
         private val hostName = Regex("[A-Za-z0-9_.-]+")
 

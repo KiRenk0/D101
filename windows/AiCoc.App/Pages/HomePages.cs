@@ -263,6 +263,10 @@ public sealed class JoinPage : PageView
     private static readonly Regex Address = new(@"^(?:ws://)?([\w.-]+)(?::([0-9]{1,5}))?/?$");
 
     private GuestTable? _table;
+    private RoomScanner? _scanner;
+    private List<DiscoveredRoom> _found = [];
+    private readonly VStack _nearby = new() { Spacing = 6 };
+    private UiTextBox? _addrBox, _codeBox;
     private string _card = "", _addr = "", _code = "", _name = "";
     private string _shown = "";
 
@@ -274,7 +278,51 @@ public sealed class JoinPage : PageView
         (_addr, _code, _name) = ($"{last.Host}:{last.Port}", last.Code, last.Name);
     }
 
-    public override void Closed() => Disconnect();
+    public override void Closed()
+    {
+        StopScanner();
+        Disconnect();
+    }
+
+    private void StartScanner()
+    {
+        if (_scanner is not null) return;
+        _scanner = new RoomScanner(list =>
+        {
+            _found = list;
+            RenderNearby();
+        });
+        RenderNearby();
+    }
+
+    private void StopScanner()
+    {
+        _scanner?.Dispose();
+        _scanner = null;
+    }
+
+    private void RenderNearby()
+    {
+        _nearby.Children.Clear();
+        if (_found.Count == 0)
+        {
+            _nearby.Children.Add(Ui.Muted("正在搜索同一局域网内的房间…"));
+            return;
+        }
+        foreach (var r in _found)
+        {
+            var room = r;
+            var meta = $"{RpgSystem.ShortLabel(room.System)} · {room.Host}:{room.Port} · {room.Seated} 人在玩 · {room.Open} 空位";
+            _nearby.Children.Add(Ui.Item(Ui.Col(2, Ui.Text(room.Title, 14, true), Ui.Muted(meta, 12)), room.Title, () =>
+            {
+                _addr = $"{room.Host}:{room.Port}";
+                if (_addrBox is not null) _addrBox.Text = _addr;
+                _codeBox?.Focus();
+                Shell.Toast("已填入房间地址，请输入房间码");
+            }));
+        }
+    }
+
     private void Disconnect()
     {
         if (_table is not { } t) return;
@@ -292,10 +340,18 @@ public sealed class JoinPage : PageView
         else Update();
     }
 
-    private void Form() => Content = Ui.Panel(null, null,
-        Ui.Fields(Ui.Field("房间地址", Ui.Input(_addr, v => _addr = v, "192.168.1.5:38917"), "房主屏幕上显示的地址"), Ui.Field("房间码", Ui.Input(_code, v => _code = v, max: 20)), Ui.Field("你的称呼", Ui.Input(_name, v => _name = v, max: 40))),
-        Ui.Muted("需要与房主在同一个 WiFi 或 Tailscale 网络里。"),
-        Ui.Right(Ui.Btn("加入", Join, Look.Primary)));
+    private void Form()
+    {
+        _addrBox = Ui.Input(_addr, v => _addr = v, "192.168.1.5:38917");
+        _codeBox = Ui.Input(_code, v => _code = v, max: 20);
+        Content = Ui.Col(14,
+            Ui.Panel(null, null,
+                Ui.Fields(Ui.Field("房间地址", _addrBox, "房主屏幕上显示的地址"), Ui.Field("房间码", _codeBox), Ui.Field("你的称呼", Ui.Input(_name, v => _name = v, max: 40))),
+                Ui.Muted("需要与房主在同一个 WiFi 或 Tailscale 网络里。"),
+                Ui.Right(Ui.Btn("加入", Join, Look.Primary))),
+            Ui.Panel("附近房间（局域网自动发现）", null, _nearby));
+        StartScanner();
+    }
 
     private void Join()
     {
@@ -303,6 +359,7 @@ public sealed class JoinPage : PageView
         var port = m.Groups[2].Success ? int.Parse(m.Groups[2].Value) : 38917;
         if (!m.Success || port is < 1 or > 65535) throw new CocException("房间地址的格式类似 192.168.1.5:38917");
         if (_name.Trim().Length == 0 || _code.Trim().Length == 0) throw new CocException("请填写称呼和房间码");
+        StopScanner();
         var info = new JoinInfo(m.Groups[1].Value, port, Dice.Address(_code), _name.Trim());
         // 同一个房间沿用上次的身份，直接回到原座位
         if (S.Store.Setting<JoinInfo>("lastRoom") is { Token: { } token } last && (last.Host, last.Port, last.Code) == (info.Host, info.Port, info.Code)) info = info with { Token = token };
@@ -359,6 +416,12 @@ public sealed class JoinPage : PageView
                 var mine = s.Character is null ? cards.Find(c => c.Id == _card) ?? throw new CocException("请先选择自带的角色卡") : null;
                 t.Guest.Sit(s.Id, mine);
             }, Look.Primary))),
+            Ui.Row(Ui.Btn("旁观（不占座位）", () => t.Guest.Spectate()), Ui.Btn("离开", () =>
+            {
+                Disconnect();
+                Refresh();
+                Shell.UpdateHeader();
+            })),
         ]);
     }
 }

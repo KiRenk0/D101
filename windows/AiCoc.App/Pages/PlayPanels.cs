@@ -759,7 +759,7 @@ internal static class PlayDialogs
         void Update()
         {
             var remote = t.Session.State.Seats.Where(s => s.Control == SeatControl.Remote).ToList();
-            var sig = $"{t.Room is null}|{ip}|{string.Join(',', remote.Select(s => s.DisplayName + t.Room?.Online(s.Id) + t.Room?.Taken(s.Id)))}";
+            var sig = $"{t.Room is null}|{t.Room?.SpectatorCount}|{ip}|{string.Join(',', remote.Select(s => s.DisplayName + t.Room?.Online(s.Id) + t.Room?.Taken(s.Id)))}";
             if (sig == shown) return;
             shown = sig;
             body.Children.Clear();
@@ -780,7 +780,9 @@ internal static class PlayDialogs
                         ip = v;
                         Update();
                     })) : Ui.Num(addresses.Count > 0 ? $"{host}:{t.RoomPort}" : "未找到局域网地址", 16, true),
-                    Ui.Row(Ui.Text("房间码"), code), Ui.Muted("手机可以扫码加入，也可以在“加入房间”里手动填写。", 12)).Grow(220)),
+                    Ui.Row(Ui.Text("房间码"), code),
+                    room.SpectatorCount > 0 ? Ui.Muted($"旁观：{room.SpectatorCount} 人", 12) : null,
+                    Ui.Muted("手机可以扫码加入，也可以在“加入房间”里手动填写。", 12)).Grow(220)),
                 Ui.Text("局域网座位", 14, true));
             if (remote.Count == 0) body.Children.Add(Ui.Muted("这一局还没有留给局域网玩家的座位。"));
             foreach (var s in remote)

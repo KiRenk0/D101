@@ -56,6 +56,7 @@ public enum Channel { Narration, Npc, Say, Action, Ooc }
 public sealed record Seat
 {
     public const string KpId = "kp";
+    public const string SpectatorId = "spectator";
     public required string Id { get; init; }
     public required string Name { get; init; }
     public Control Control { get; init; }

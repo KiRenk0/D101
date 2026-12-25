@@ -235,3 +235,10 @@ fun makeHandout(data: ByteArray): String {
     if (url.length > 1_600_000) throw CocException("图片压缩后仍然过大，请换一张分辨率更低的图片")
     return url
 }
+
+/** 生成二维码位图（复用已引入的 zxing-android-embedded）。 */
+fun makeQrBitmap(text: String, size: Int = 512): Bitmap? = try {
+    com.journeyapps.barcodescanner.BarcodeEncoder().encodeBitmap(text, com.google.zxing.BarcodeFormat.QR_CODE, size, size)
+} catch (_: Exception) {
+    null
+}

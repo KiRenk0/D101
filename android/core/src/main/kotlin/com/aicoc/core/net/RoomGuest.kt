@@ -65,6 +65,8 @@ class RoomGuest(
         private set
     var busy = false
         private set
+    var ready: List<String> = emptyList()
+        private set
     var gates: List<GateInfo> = emptyList()
         private set
     var token: String? = info.token
@@ -115,6 +117,7 @@ class RoomGuest(
             }
             draft = null
             busy = false
+            ready = emptyList()
             gates = emptyList()
             if (status == GuestStatus.Denied) {
                 onChanged()
@@ -147,6 +150,7 @@ class RoomGuest(
                 busy = m.busy
                 system = m.system
                 check = m.check
+                ready = m.ready.orEmpty()
                 log = log.filter { it.seq <= m.from } + m.events
                 if (m.token != token) {
                     token = m.token
@@ -159,6 +163,7 @@ class RoomGuest(
             }
             is DraftMsg -> draft = m.draft
             is BusyMsg -> busy = m.busy
+            is ReadyStateMsg -> ready = m.ready
             is GateMsg -> gates = gates.filter { it.id != m.gate.id } + m.gate
             is GateDoneMsg -> gates = gates.filter { it.id != m.id }
             is ErrorMsg -> onFailed(m.text)
@@ -177,6 +182,10 @@ class RoomGuest(
     }
 
     fun sit(seatId: String, character: Character?) = send(SitMsg(seatId, character?.copy(settled = null)))
+
+    fun spectate() = send(SpectateMsg)
+
+    fun setReady(ready: Boolean) = act(ReadyMsg(ready))
 
     fun answer(id: String, ok: Boolean) {
         act(AnswerMsg(id, ok))

@@ -215,7 +215,7 @@ public sealed class PlayPage : PageView
                 yield return Ui.Btn("用量", () => PlayDialogs.Usage(_host), icon: Icon.DataBarVertical24);
                 yield return Ui.Btn("本局设置", () => PlayDialogs.Settings(_host), icon: Icon.Settings24);
                 yield return Ui.Btn("前情摘要", () => PlayDialogs.Summary(_host), icon: Icon.DocumentText24);
-                yield return Ui.Btn(_host.Room is { } r ? $"房间 {r.SeatedCount} 人" : "开房", () => PlayDialogs.Room(_host), icon: Icon.PeopleTeam24);
+                yield return Ui.Btn(_host.Room is { } r ? (r.SpectatorCount > 0 ? $"房间 {r.SeatedCount} 人 · {r.SpectatorCount} 旁观" : $"房间 {r.SeatedCount} 人") : "开房", () => PlayDialogs.Room(_host), icon: Icon.PeopleTeam24);
             }
             yield return Ui.Btn("导出记录", () => PlayDialogs.Export(_t), icon: Icon.ArrowUpload24);
             yield return Ui.Btn("结团", () => PlayDialogs.End(_t), icon: Icon.Flag24);
@@ -314,7 +314,7 @@ public sealed class PlayPage : PageView
             _panel.Update(v);
         }
         else if (_panel is HelperPanel) _panel.Update(v);
-        var head = $"{Title}|{Subtitle}|{_host?.Room?.SeatedCount}";
+        var head = $"{Title}|{Subtitle}|{_host?.Room?.SeatedCount}|{_host?.Room?.SpectatorCount}";
         if (head == _headSig) return;
         _headSig = head;
         if (IsLoaded) Shell.UpdateHeader();
@@ -324,10 +324,11 @@ public sealed class PlayPage : PageView
     {
         var denied = (_t as GuestTable)?.Guest is { Status: GuestStatus.Denied } g ? g.Reason : null;
         var showRecap = _host is not null && !_recapDismissed && _recapDays >= 2 && _t.View.Log.Count > 0;
-        var sig = $"{_t.Offline}|{denied}|{showRecap}|{_recapDays}|{string.Join(',', _host?.Joins.Select(j => j.ClientId) ?? [])}";
+        var sig = $"{_t.Offline}|{_t.IsSpectator}|{denied}|{showRecap}|{_recapDays}|{string.Join(',', _host?.Joins.Select(j => j.ClientId) ?? [])}";
         if (sig == _bannerSig) return;
         _bannerSig = sig;
         _banner.Children.Clear();
+        if (_t.IsSpectator) _banner.Children.Add(Ui.Note(Ui.Text("旁观中（仅看公开内容，不能操作）")));
         if (showRecap && _host is not null)
             _banner.Children.Add(Ui.Note(Ui.Row(Ui.Text($"距离上次游玩已过 {_recapDays} 天，要看看“上次讲到”吗？").Grow(200),
                 Ui.Btn("查看回顾", () => PlayDialogs.Recap(_host), Look.Primary),
@@ -758,7 +759,7 @@ internal sealed class Composer
         var mates = _host?.Mates.Count ?? 0;
         var combatAi = _host?.CurrentCombatAiMate(s);
         var pinList = me?.Character is { } mc ? _t.PinnedSkills(mc.Id) : [];
-        var sig = $"{me?.Id}|{_mode}|{string.Join(',', s.Seats.Select(x => x.Id + x.DisplayName + x.Control))}|{_t.Busy}|{last is null}|{last?.By}|{mates}|{combatAi?.Id}|{s.Combat is not null}|{_host?.CanRewrite}|{_host?.TurnHasMechanics}|{string.Join(',', pinList)}";
+        var sig = $"{me?.Id}|{_t.IsSpectator}|{string.Join(',', _t.ReadySeats)}|{string.Join(',', _t.ReadyTargets)}|{_mode}|{string.Join(',', s.Seats.Select(x => x.Id + x.DisplayName + x.Control))}|{_t.Busy}|{last is null}|{last?.By}|{mates}|{combatAi?.Id}|{s.Combat is not null}|{_host?.CanRewrite}|{_host?.TurnHasMechanics}|{string.Join(',', pinList)}";
         if (sig == _sig) return;
         _sig = sig;
         _pins.Children.Clear();
@@ -788,7 +789,7 @@ internal sealed class Composer
         _text.IsEnabled = me is not null;
         if (me is null)
         {
-            _tools.Children.Add(Ui.Muted("你不在座位上，只能旁观。"));
+            _tools.Children.Add(Ui.Muted(_t.IsSpectator ? "旁观中（仅看公开内容，不能操作）" : "你不在座位上，只能旁观。"));
             return;
         }
         var kp = me.Id == Seat.KpId;
@@ -840,7 +841,28 @@ internal sealed class Composer
                 if (_host.TurnHasMechanics && !await Shell.Current.Confirm("整轮重来？", "这一轮的检定、掷骰和状态变化都会作废并重新生成。如果只想改文字，请用“换个说法”。", "整轮重来", true)) return;
                 await _host.Regenerate();
             }, icon: Icon.ArrowClockwise24));
-        if (aiKp && last is not null) Add(Ui.Btn("KP 继续", _t.Advance, icon: Icon.Play24).Tip("不发言，直接让 KP 继续"));
+        if (aiKp && last is not null)
+        {
+            var targets = _t.ReadyTargets;
+            if (!kp && targets.Count >= 2)
+            {
+                var readySet = _t.ReadySeats.ToHashSet();
+                var isReady = readySet.Contains(me.Id);
+                var count = targets.Count(readySet.Contains);
+                var waiting = s.Seats.Where(x => targets.Contains(x.Id) && !readySet.Contains(x.Id)).Select(x => x.DisplayName).ToList();
+                Add(Ui.Btn(isReady ? "已说完 ✓" : "我说完了", () => _t.SetReady(me.Id, !isReady), isReady ? Look.Primary : Look.Secondary));
+                var progress = Ui.Muted($"已准备 {count}/{targets.Count}", 12);
+                if (waiting.Count > 0) progress.ToolTip = $"等待：{string.Join("、", waiting)}";
+                Add(progress);
+                if (_host is not null)
+                {
+                    var skip = Ui.Btn("KP 继续（跳过等待）", _t.Advance, icon: Icon.Play24);
+                    skip.ToolTip = "不等待其余玩家，直接让 KP 继续";
+                    Add(skip);
+                }
+            }
+            else Add(Ui.Btn("KP 继续", _t.Advance, icon: Icon.Play24).Tip("不发言，直接让 KP 继续"));
+        }
         if (_host is not null && kp && mates > 0)
         {
             if (s.Combat is not null)

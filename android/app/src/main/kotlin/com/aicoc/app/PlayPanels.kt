@@ -132,7 +132,7 @@ class Composer(private val page: PlayScreen, private val onSend: () -> Unit) {
         val s = page.view.state
         val mine = s.seats.filter { it.id in t.mine }
         val me = mine.find { it.id == seat } ?: mine.firstOrNull()
-        if (me == null) return Muted("你不在座位上，只能旁观。", Modifier.padding(16.dp))
+        if (me == null) return Muted(if (page.isSpectator) "旁观中（仅看公开内容，不能操作）" else "你不在座位上，只能旁观。", Modifier.padding(16.dp))
         val kp = me.id == Seat.KP
         val modes = if (kp) listOf(Channel.Narration to "叙述", Channel.Npc to "NPC", Channel.Ooc to "场外") else listOf(Channel.Action to "行动", Channel.Say to "说话", Channel.Ooc to "场外")
         val now = modes.find { it.first == mode }?.first ?: modes[0].first
@@ -158,7 +158,7 @@ class Composer(private val page: PlayScreen, private val onSend: () -> Unit) {
                 }
             }
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                Flow(s.seat(Seat.KP)?.control == Control.Ai, s.events.filterIsInstance<MessageEvent>().lastOrNull()?.by, kp, busy)
+                Flow(s.seat(Seat.KP)?.control == Control.Ai, s.events.filterIsInstance<MessageEvent>().lastOrNull()?.by, me, kp, busy)
                 if (mine.size > 1) ChipPick("发言角色", mine.map { it.id to it.displayName }, me.id) { seat = it }
                 for ((m, label) in modes) FilterChip(m == now, { mode = m }, { Text(label) })
                 if (kp && now != Channel.Ooc) ChipPick("谁能看到", listOf("public" to "所有人", "kp" to "仅自己备注") + s.investigators.map { it.id to "只给 ${it.displayName}" }, to) { to = it }
@@ -179,14 +179,27 @@ class Composer(private val page: PlayScreen, private val onSend: () -> Unit) {
 
     /** 推进故事的按钮放在最前面，不用滑动就能点到。 */
     @Composable
-    private fun Flow(aiKp: Boolean, lastBy: String?, kp: Boolean, busy: Boolean) {
+    private fun Flow(aiKp: Boolean, lastBy: String?, me: Seat, kp: Boolean, busy: Boolean) {
         if (busy) {
             if (host != null) PlainBtn("停止", Look.Danger, icon = Icons.Stop) { host.stop() }
             return
         }
-        if (aiKp && lastBy != null) Btn("KP 继续", icon = Icons.Play) {
-            onSend()
-            t.advance()
+        if (aiKp && lastBy != null) {
+            val targets = page.readyTargets
+            if (!kp && targets.size >= 2) {
+                val readyNow = page.readySeats
+                val isReady = me.id in readyNow
+                val doneCount = targets.count { it in readyNow }
+                FilterChip(isReady, { page.task { t.setReady(me.id, !isReady) } }, { Text(if (isReady) "已说完 ✓" else "我说完了") })
+                Muted("$doneCount/${targets.size}")
+                if (host != null) Btn("KP 继续（跳过等待）", icon = Icons.Play) {
+                    onSend()
+                    t.advance()
+                }
+            } else Btn("KP 继续", icon = Icons.Play) {
+                onSend()
+                t.advance()
+            }
         }
         if (host != null && aiKp && host.canRewrite) Btn("换个说法", Look.Text, Icons.Edit) {
             onSend()

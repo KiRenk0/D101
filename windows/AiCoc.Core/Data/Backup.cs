@@ -107,6 +107,32 @@ public static class Backup
         return ms.ToArray();
     }
 
+    /// <summary>快速判断一个字节数组是不是本软件导出的备份压缩包。</summary>
+    public static bool IsBackup(byte[] file)
+    {
+        if (file.Length < 22) return false;
+        try
+        {
+            using var zip = new ZipArchive(new MemoryStream(file), ZipArchiveMode.Read);
+            var entry = zip.GetEntry(FileName);
+            if (entry is null) return false;
+            using var s = entry.Open();
+            var buf = new byte[Math.Min(4096, Math.Max(0, (int)Math.Min(entry.Length, 4096)))];
+            var read = 0;
+            while (read < buf.Length)
+            {
+                var n = s.Read(buf, read, buf.Length - read);
+                if (n <= 0) break;
+                read += n;
+            }
+            return System.Text.Encoding.UTF8.GetString(buf, 0, read).Contains($"\"{Format}\"", StringComparison.Ordinal);
+        }
+        catch (Exception e) when (e is InvalidDataException or IOException or ArgumentException)
+        {
+            return false;
+        }
+    }
+
     private static (Payload Data, Dictionary<string, byte[]> Assets) Read(byte[] file)
     {
         try

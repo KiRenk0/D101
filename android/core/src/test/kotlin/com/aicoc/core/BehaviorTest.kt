@@ -1031,4 +1031,167 @@ class DataTest {
         val v1Zip = zip("backup.json" to """{"format":"aicoc-backup","version":1,"characters":[],"books":[],"games":[],"events":[],"profiles":[]}""")
         assertEquals(ImportReport(0, 0, 0), Backup.import(target, v1Zip))
     }
+
+    @Test
+    fun v09AndroidHostSpectatorReadyAndDiscovery() = runBlocking {
+        val store = memoryStore()
+        store.installSamples()
+        val shen = store.character("sample-shen")!!
+        val gu = store.character("sample-gu")!!
+        store.save(
+            Game(
+                "g9", "手机开房测试",
+                listOf(
+                    Seat(Seat.KP, "KP", Control.Ai),
+                    Seat("p1", "我", Control.Local, shen),
+                    Seat("p2", "空位", Control.Remote),
+                ),
+            ),
+        )
+        store.save(com.aicoc.core.llm.LlmProfile("m1", "模拟", baseUrl = "http://mock/v1", model = "mock-1"))
+
+        var kpCalls = 0
+        val mock = MockLlm { _, _ ->
+            kpCalls++
+            Reply("第${kpCalls}次推进。")
+        }
+        val http = okhttp3.OkHttpClient()
+        val s = Services(store, MemorySecrets(), http, mock.client(MemorySecrets()))
+        val host = HostTable.open(s, "g9")
+        host.session.narrate("公开消息", Visibility.Public)
+        host.session.narrate("KP内幕", Visibility.Kp)
+        host.session.narrate("私密给p1", Visibility.Seats(listOf("p1")))
+        host.session.setSummary("SUMMARY_SECRET")
+        host.session.ask("ASSISTANT_SECRET")
+        val img = "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 1, 2, 3, 4))
+        host.session.sendHandout("私密手书", "不可外传", img, Visibility.Seats(listOf("p1")))
+
+        val discoPort = 48919
+        val netScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
+        try {
+            host.openRoom(0, netScope, discoPort, listOf("127.0.0.1"))
+            val code = host.roomSave!!.code
+            val port = host.roomPort
+            assertTrue(port > 0)
+
+            suspend fun waitUntil(what: String, ok: () -> Boolean) {
+                for (i in 0 until 400) {
+                    if (ok()) return
+                    delay(15)
+                }
+                throw AssertionError("等不到：$what")
+            }
+
+            // 局域网发现信标：先验原始报文不含房间码，再启动扫描器（单播仅投递给一个套接字）
+            val rawSock = java.net.DatagramSocket(discoPort).apply { soTimeout = 4000 }
+            try {
+                val buf = ByteArray(2048)
+                val pkt = java.net.DatagramPacket(buf, buf.size)
+                rawSock.receive(pkt)
+                val rawText = String(pkt.data, pkt.offset, pkt.length, Charsets.UTF_8)
+                lacks(code, rawText)
+            } finally {
+                rawSock.close()
+            }
+            var discovered: List<com.aicoc.core.net.DiscoveredRoom> = emptyList()
+            val scanner = com.aicoc.core.net.RoomScanner(netScope, { discovered = it }, discoPort, timeoutMs = 1200)
+            try {
+                waitUntil("自动发现房间") { discovered.any { it.port == port && it.host == "127.0.0.1" } }
+                assertEquals(1, discovered.first { it.port == port }.open)
+            } finally {
+                scanner.close()
+            }
+
+            // 错误房间码被拒
+            val wrong = com.aicoc.core.net.RoomGuest(
+                com.aicoc.core.net.JoinInfo("127.0.0.1", port, if (code == "000000") "111111" else "000000", "错"),
+                http, netScope, retryMs = 20,
+            )
+            try {
+                waitUntil("拒绝错误房间码") { wrong.status == com.aicoc.core.net.GuestStatus.Denied }
+                assertEquals("房间码不正确", wrong.reason)
+            } finally {
+                wrong.close()
+            }
+
+            // 旁观者：不占座位，仅看公开内容，操作被拒
+            val specErrors = mutableListOf<String>()
+            val spec = com.aicoc.core.net.RoomGuest(
+                com.aicoc.core.net.JoinInfo("127.0.0.1", port, code, "看客"),
+                http, netScope, retryMs = 20, onFailed = { specErrors += it },
+            )
+            try {
+                waitUntil("旁观请求") { host.joins.isNotEmpty() }
+                host.joins[0].reply(true)
+                waitUntil("旁观大厅") { spec.status == com.aicoc.core.net.GuestStatus.Lobby }
+                spec.spectate()
+                waitUntil("旁观中") { spec.status == com.aicoc.core.net.GuestStatus.Playing }
+                assertEquals(Seat.SPECTATOR, spec.seatId)
+                assertEquals(0, host.room!!.seatedCount)
+                assertEquals(1, host.room!!.spectatorCount)
+                assertEquals(1, host.room!!.openSeats().size)
+                val specWire = json.encodeToString(spec.log) + json.encodeToString(spec.seats)
+                has("公开消息", specWire)
+                for (bad in listOf("KP内幕", "私密给p1", "SUMMARY_SECRET", "ASSISTANT_SECRET", "私密手书", "兄长留下的怀表")) {
+                    lacks(bad, specWire)
+                }
+                spec.act(com.aicoc.core.net.SayMsg(Channel.Say, "我想发言"))
+                spec.setReady(true)
+                waitUntil("旁观操作被拒") { specErrors.size >= 2 && specErrors.all { "旁观者" in it } }
+            } finally {
+                spec.close()
+            }
+
+            // 真实 WebSocket 加入、入座、“我说完了”自动推进、掉线清理
+            val guest = com.aicoc.core.net.RoomGuest(
+                com.aicoc.core.net.JoinInfo("127.0.0.1", port, code, "乙"),
+                http, netScope, retryMs = 20,
+            )
+            try {
+                waitUntil("乙加入请求") { host.joins.isNotEmpty() }
+                host.joins[0].reply(true)
+                waitUntil("乙大厅") { guest.status == com.aicoc.core.net.GuestStatus.Lobby }
+                guest.sit("p2", gu)
+                waitUntil("乙入座") { guest.status == com.aicoc.core.net.GuestStatus.Playing && host.room!!.online("p2") }
+
+                kpCalls = 0
+                host.say("p1", Channel.Action, "查看门锁", false)
+                assertEquals(0, kpCalls)
+                host.setReady("p1", true)
+                waitUntil("同步p1准备") { "p1" in guest.ready }
+                assertEquals(0, kpCalls)
+                guest.setReady(true)
+                waitUntil("全员准备自动推进") { kpCalls == 1 && !host.busy && host.readySeats.isEmpty() }
+
+                host.setReady("p1", true)
+                assertTrue("p1" in host.readySeats)
+                host.advance()
+                assertEquals(2, kpCalls)
+                assertTrue(host.readySeats.isEmpty())
+
+                guest.setReady(true)
+                waitUntil("p2准备") { "p2" in host.readySeats }
+                guest.close()
+                waitUntil("p2掉线") { !host.room!!.online("p2") }
+                assertFalse("p2" in host.readySeats)
+                assertEquals(2, kpCalls)
+            } finally {
+                guest.close()
+            }
+
+            // RoomLink.toString() 往返
+            val link = RoomLink("192.168.1.2", 38917, "4821")
+            assertEquals(link, RoomLink.parse(link.toString()))
+
+            // Backup.isBackup 识别
+            val validZip = Backup.export(store)
+            assertTrue(Backup.isBackup(validZip))
+            assertFalse(Backup.isBackup(ByteArray(0)))
+            assertFalse(Backup.isBackup("not a zip".toByteArray()))
+            assertFalse(Backup.isBackup(zip("hello.txt" to "hi")))
+        } finally {
+            host.closeRoom()
+            netScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        }
+    }
 }

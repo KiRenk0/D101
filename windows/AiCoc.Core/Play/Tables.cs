@@ -132,6 +132,10 @@ public abstract class Table : IDisposable
     public abstract string Title { get; }
     /// <summary>本机控制的座位</summary>
     public abstract IReadOnlyList<string> Mine { get; }
+    public virtual bool IsSpectator => false;
+    public virtual IReadOnlyList<string> ReadySeats => [];
+    public virtual IReadOnlyList<string> ReadyTargets => [];
+    public virtual Task SetReady(string seatId, bool ready) => Task.CompletedTask;
     public abstract bool Busy { get; }
     public virtual bool Offline => false;
     public bool IsKp => Mine.Contains(Seat.KpId);
@@ -184,6 +188,8 @@ public sealed class HostTable : Table, IGates
     private readonly Dictionary<Role, Limits> _limits = [];
     private readonly SynchronizationContext? _context = SynchronizationContext.Current;
     private RoomServer? _server;
+    private RoomBeacon? _beacon;
+    private readonly HashSet<string> _ready = [];
     private bool _working;
     private TurnProgress? _progress;
     private TurnError? _lastError;
@@ -333,6 +339,40 @@ public sealed class HostTable : Table, IGates
     public override bool Busy => _working || Session.Busy;
     public override IReadOnlyList<GateInfo> Gates => [.. _gates.Select(g => g.Info)];
     public override IReadOnlyList<string> Mine => [.. Session.State.Seats.Where(s => s.Control == Control.Local).Select(s => s.Id)];
+    public override IReadOnlyList<string> ReadySeats => [.. _ready];
+    public override IReadOnlyList<string> ReadyTargets => [.. Actions.Investigators(Session.State)
+        .Where(s => s.Control != Control.Ai && (s.Control != Control.Remote || Room?.Online(s.Id) == true))
+        .Select(s => s.Id)];
+
+    private void ClearReady()
+    {
+        if (_ready.Count == 0) return;
+        _ready.Clear();
+        Room?.ReadyChanged([]);
+    }
+
+    private void PruneReady()
+    {
+        var valid = ReadyTargets.ToHashSet();
+        if (_ready.RemoveWhere(id => !valid.Contains(id)) > 0) Room?.ReadyChanged(ReadySeats);
+    }
+
+    public override Task SetReady(string seatId, bool ready)
+    {
+        if (seatId == Seat.SpectatorId || seatId == Seat.KpId) throw new CocException("不能为该座位切换准备状态");
+        var changed = ready ? _ready.Add(seatId) : _ready.Remove(seatId);
+        if (changed)
+        {
+            Room?.ReadyChanged(ReadySeats);
+            Bump();
+        }
+        if (AiKp && !Busy)
+        {
+            var targets = ReadyTargets;
+            if (targets.Count >= 2 && targets.All(_ready.Contains)) return Run();
+        }
+        return Task.CompletedTask;
+    }
 
     public override Unsent? Unsent
     {
@@ -475,6 +515,7 @@ public sealed class HostTable : Table, IGates
     private async Task Work(Func<Task> run)
     {
         if (Busy) throw new CocException("上一轮还在进行中");
+        ClearReady();
         _working = true;
         _lastError = null;
         _retry = null;
@@ -634,7 +675,7 @@ public sealed class HostTable : Table, IGates
 
     // ---------- 房间 ----------
 
-    public void OpenRoom(int port)
+    public void OpenRoom(int port, int discoveryPort = Discovery.DefaultPort, IEnumerable<string>? beaconTargets = null)
     {
         if (_server is not null) return;
         var key = $"room:{Game.Id}";
@@ -647,6 +688,8 @@ public sealed class HostTable : Table, IGates
             Save = save, SaveChanged = () => _s.Store.SetSetting(key, save),
             Send = (id, data) => _server?.Send(id, data), Kick = id => _server?.Kick(id),
             System = Game.System, Check = () => DefaultCheck, Title = () => Game.Title, BaseSeats = () => Game.Seats, Seats = () => Session.State.Seats, Log = () => Session.Log, Busy = () => Busy,
+            Ready = () => ReadySeats,
+            OnReady = SetReady,
             Approve = (id, name, address) =>
             {
                 var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -671,9 +714,11 @@ public sealed class HostTable : Table, IGates
             Changed = () =>
             {
                 foreach (var j in Joins.Where(j => Room?.IsConnected(j.ClientId) != true).ToList()) j.Reply(false);
+                PruneReady();
                 Bump();
             },
         });
+        _beacon = new(() => _server is null ? null : new(Game.Title, Game.System, _server.Port, Room?.SeatedCount ?? 0, Room?.OpenSeats().Count ?? 0), discoveryPort, extraTargets: beaconTargets);
         Bump();
     }
 
@@ -749,8 +794,12 @@ public sealed class HostTable : Table, IGates
 
     public async Task CloseRoom()
     {
+        var beacon = _beacon;
+        _beacon = null;
+        beacon?.Dispose();
         var server = _server;
         (_server, Room, RoomSave) = (null, null, null);
+        PruneReady();
         foreach (var j in Joins.ToList()) j.Reply(false);
         if (server is not null) await server.DisposeAsync();
         Bump();
@@ -759,6 +808,8 @@ public sealed class HostTable : Table, IGates
     public override void Dispose()
     {
         Stop();
+        _beacon?.Dispose();
+        _beacon = null;
         if (_server is not null) _ = CloseRoom();
     }
 }
@@ -787,7 +838,15 @@ public sealed class GuestTable : Table
     public override string Title => Guest.Title;
     public override RuleSystem System => Guest.System;
     public override CheckExtra? DefaultCheck => Guest.DefaultCheck;
-    public override IReadOnlyList<string> Mine => [Guest.SeatId];
+    public override bool IsSpectator => Guest.SeatId == Seat.SpectatorId;
+    public override IReadOnlyList<string> Mine => IsSpectator ? [] : [Guest.SeatId];
+    public override IReadOnlyList<string> ReadySeats => Guest.Ready;
+    public override IReadOnlyList<string> ReadyTargets => [.. View.State.Seats.Where(s => s.Id != Seat.KpId && s.Character is not null && s.Control != Control.Ai).Select(s => s.Id)];
+    public override Task SetReady(string seatId, bool ready)
+    {
+        Guest.SetReady(ready);
+        return Task.CompletedTask;
+    }
     public override bool Busy => Guest.Busy;
     public override bool Offline => Guest.Status == GuestStatus.Offline;
     public override IReadOnlyList<GateInfo> Gates => Guest.Gates;

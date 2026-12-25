@@ -203,7 +203,19 @@ public sealed class CharacterPage(string id) : PageView
             if (_c.System == RuleSystem.Coc7)
                 yield return Ui.Btn("复制 .st", () =>
                 {
-                    Clipboard.SetText(CardPack.ToSt(_editor!.Result()));
+                    var st = CardPack.ToSt(_editor!.Result());
+                    for (var i = 0; ; i++)
+                    {
+                        try
+                        {
+                            Clipboard.SetDataObject(st, false);
+                            break;
+                        }
+                        catch (System.Runtime.InteropServices.COMException) when (i < 4)
+                        {
+                            Thread.Sleep(20);
+                        }
+                    }
                     Shell.Toast("已复制 .st 文字");
                 }, icon: Icon.Copy24);
             yield return Ui.Btn("复制", () =>

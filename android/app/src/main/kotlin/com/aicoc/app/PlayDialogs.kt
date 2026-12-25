@@ -36,6 +36,7 @@ import com.aicoc.core.Visibility
 import com.aicoc.core.engine.Book
 import com.aicoc.core.engine.BookRole
 import com.aicoc.core.play.HostTable
+import kotlinx.coroutines.launch
 
 // ---------- 手动修正数值 ----------
 
@@ -435,6 +436,117 @@ class HandoutViewScreen(app: AppModel, private val h: HandoutEvent) : Screen(app
                 Image(bmp, h.title, Modifier.fillMaxWidth().heightIn(max = 600.dp), contentScale = ContentScale.Fit)
             }
             if (h.caption.isNotEmpty()) item("cap") { Story(h.caption) }
+        }
+    }
+}
+
+// ---------- 手机当房主：局域网房间 ----------
+
+class RoomScreen(app: AppModel, private val host: HostTable, private val roomScope: kotlinx.coroutines.CoroutineScope) : Screen(app) {
+    override val title = "局域网房间"
+    private var tick by mutableIntStateOf(0)
+    private var port by mutableIntStateOf(38917)
+    private var pickedIp by mutableStateOf("")
+    private val addresses = com.aicoc.core.net.RoomServer.addresses()
+
+    init {
+        scope.launch { host.changes.collect { tick++ } }
+    }
+
+    @Composable
+    override fun Content(pad: PaddingValues) {
+        val room = tick.let { host.room }
+        val save = tick.let { host.roomSave }
+        val joins = tick.let { host.joins.toList() }
+        val remote = tick.let { host.session.state.seats.filter { it.control == Control.Remote } }
+        Body(pad, 12.dp) {
+            if (room == null || save == null) {
+                item("open") {
+                    Panel {
+                        Text("同一 WiFi 或 Tailscale 网络里的手机和电脑可以加入。")
+                        Muted("数据在网络里不加密，请只在信任的网络使用。房间开启期间会保持前台服务运行，避免切到后台后断开。")
+                        Strong("端口")
+                        NumBox("端口", port, Modifier.fillMaxWidth(), 1024..65535) { port = it }
+                        Btn("打开房间", Look.Primary, Icons.Group, Modifier.fillMaxWidth()) {
+                            host.openRoom(port, roomScope)
+                            app.requestNotifyPermission?.invoke()
+                        }
+                    }
+                }
+                return@Body
+            }
+            val ip = pickedIp.ifEmpty { addresses.firstOrNull() ?: "127.0.0.1" }
+            val link = com.aicoc.core.net.RoomLink(ip, host.roomPort, save.code).toString()
+            item("qr") {
+                Panel {
+                    val bmp = remember(link) { makeQrBitmap(link)?.asImageBitmap() }
+                    if (bmp != null) {
+                        androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth(), Alignment.Center) {
+                            Image(bmp, "加入房间的二维码", Modifier.width(190.dp).heightIn(max = 190.dp))
+                        }
+                    }
+                    if (addresses.size > 1) {
+                        Pick("地址", addresses.map { it to "$it:${host.roomPort}" }, ip) { pickedIp = it }
+                    } else {
+                        Strong(if (addresses.isNotEmpty()) "$ip:${host.roomPort}" else "未找到局域网地址（端口 ${host.roomPort}）")
+                    }
+                    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                        Text("房间码：${save.code}", style = androidx.compose.material3.MaterialTheme.typography.headlineSmall)
+                    }
+                    if (room.spectatorCount > 0) Muted("旁观：${room.spectatorCount} 人")
+                    Buttons {
+                        Btn("复制地址", icon = Icons.Copy) {
+                            app.copyText("$ip:${host.roomPort}")
+                            app.say("已复制地址")
+                        }
+                        Btn("复制链接", icon = Icons.Copy) {
+                            app.copyText(link)
+                            app.say("已复制房间链接")
+                        }
+                    }
+                }
+            }
+            if (joins.isNotEmpty()) {
+                item("joins") {
+                    Panel("加入请求") {
+                        for (j in joins) {
+                            Note {
+                                Text("${j.name}（${j.address}）请求加入这一局。")
+                                Buttons {
+                                    PlainBtn("同意", Look.Primary) { j.reply(true) }
+                                    PlainBtn("拒绝", Look.Text) { j.reply(false) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            item("seats") {
+                Panel("局域网座位") {
+                    if (remote.isEmpty()) Muted("这一局还没有留给局域网玩家的座位。")
+                    for (s in remote) {
+                        val state = when {
+                            room.online(s.id) -> "在线"
+                            room.taken(s.id) -> "离线"
+                            else -> "空位"
+                        }
+                        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                            Text("${s.displayName}　$state", Modifier.weight(1f))
+                            if (room.taken(s.id)) PlainBtn("收回", Look.Danger) {
+                                task {
+                                    if (app.confirm("收回这个座位？", "原来的玩家会离开，角色保留，可以由别人接手。", "收回", true)) {
+                                        room.release(s.id)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Buttons {
+                        Btn("添加空位", icon = Icons.Add) { host.addRemoteSeat() }
+                        Btn("关闭房间", Look.Danger) { host.closeRoom() }
+                    }
+                }
+            }
         }
     }
 }

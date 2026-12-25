@@ -157,6 +157,35 @@ object Backup {
         return (body ?: throw IOException("缺少 $FILE")) to assets
     }
 
+    /** 快速判断一个字节数组是不是本软件导出的备份压缩包。 */
+    fun isBackup(file: ByteArray): Boolean {
+        if (file.size < 22) return false
+        return try {
+            ZipInputStream(ByteArrayInputStream(file)).use { zip ->
+                var found = false
+                while (true) {
+                    val e = zip.nextEntry ?: break
+                    if (e.name == FILE) {
+                        val buf = ByteArray(4096)
+                        var read = 0
+                        while (read < buf.size) {
+                            val n = zip.read(buf, read, buf.size - read)
+                            if (n <= 0) break
+                            read += n
+                        }
+                        found = String(buf, 0, read, Charsets.UTF_8).contains("\"$FORMAT\"")
+                        break
+                    }
+                }
+                found
+            }
+        } catch (_: IOException) {
+            false
+        } catch (_: IllegalArgumentException) {
+            false
+        }
+    }
+
     private fun read(file: ByteArray): Pair<Payload, Map<String, ByteArray>> {
         fun bad() = CocException("这不是本软件导出的备份，或文件已损坏")
         try {

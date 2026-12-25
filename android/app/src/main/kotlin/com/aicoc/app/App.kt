@@ -70,8 +70,17 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.aicoc.core.CocException
 import com.aicoc.core.RuleSystem
 import com.aicoc.core.data.AutoBackup
+import com.aicoc.core.data.Backup
 import com.aicoc.core.data.Store
+import com.aicoc.core.engine.BookRole
+import com.aicoc.core.engine.RulePack
+import com.aicoc.core.importer.CardPack
+import com.aicoc.core.importer.Documents
 import com.aicoc.core.importer.Importer
+import com.aicoc.core.importer.Lorebook
+import com.aicoc.core.importer.RpgText
+import com.aicoc.core.importer.Tavern
+import com.aicoc.core.json
 import com.aicoc.core.llm.LlmClient
 import com.aicoc.core.net.RoomLink
 import com.aicoc.core.net.Updater
@@ -344,6 +353,76 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     suspend fun scan(): String? = scanned.await { need().scan() }
 
+    /** 从微信、QQ 或文件管理器打开/分享文件。 */
+    fun importIncomingUri(uri: Uri) {
+        viewModelScope.launch {
+            guard {
+                val f = io { getApplication<Application>().readFile(uri) }
+                importIncoming(f.name, f.data)
+            }
+        }
+    }
+
+    suspend fun importIncoming(name: String, data: ByteArray) {
+        val ext = name.substringAfterLast('.', "").lowercase()
+        // 兼容微信/QQ 去除或改写扩展名的备份压缩包
+        if (ext == "zip" || io { Backup.isBackup(data) }) {
+            if (!io { Backup.isBackup(data) }) throw CocException("这不是本软件导出的备份文件")
+            if (!confirm("导入备份？", "确定导入备份文件“$name”？导入不会覆盖现有内容。", "导入")) return
+            val r = io { Backup.import(services.store, data) }
+            say("导入完成：新增 ${r.added}，相同跳过 ${r.skipped}${if (r.copied > 0) "，内容不同另存副本 ${r.copied}" else ""}")
+            return
+        }
+        if (ext == "xlsx" || ext == "xlsm" || ext == "st") {
+            val r = io { importer.card(name, data) }
+            open(ReviewScreen.imported(this, r, RpgText.guess(r.text)))
+            return
+        }
+        if (ext == "png") {
+            if (!Tavern.isPng(data)) throw CocException("这张图片不是酒馆角色卡，如需发手书请在跑团页“主持 → 发手书”使用")
+            val r = io { importer.card(name, data).also { it.draft.avatar = makeAvatar(data) } }
+            open(ReviewScreen.imported(this, r, RpgText.guess(r.text)))
+            return
+        }
+        if (ext == "json") {
+            val el = try {
+                json.parseToJsonElement(Documents.decode(data))
+            } catch (_: IllegalArgumentException) {
+                throw CocException("JSON 文件格式不正确")
+            }
+            if (CardPack.matches(el) || Tavern.isCard(el)) {
+                val r = io { importer.card(name, data) }
+                open(ReviewScreen.imported(this, r, RpgText.guess(r.text)))
+                return
+            }
+            if (RulePack.matches(el) || Lorebook.isLorebook(el)) {
+                val role = if (RulePack.matches(el)) BookRole.Rules else BookRole.Story
+                val book = io { importer.book(name, data, role).also(services.store::save) }
+                say("已导入“${book.title}”")
+                open(BookScreen(this, book.id, book.title))
+                return
+            }
+        }
+        var kind = if (stack.lastOrNull() is CharactersScreen) "card" else "module"
+        val ok = confirm("导入文件", "选择“$name”的用途：", "导入") {
+            Segments(listOf("card" to "角色卡", "module" to "模组", "story" to "故事书", "rules" to "规则书"), kind) { kind = it }
+        }
+        if (!ok) return
+        if (kind == "card") {
+            val r = io { importer.card(name, data) }
+            open(ReviewScreen.imported(this, r, RpgText.guess(r.text)))
+        } else {
+            val role = when (kind) {
+                "story" -> BookRole.Story
+                "rules" -> BookRole.Rules
+                else -> BookRole.Module
+            }
+            val book = io { importer.book(name, data, role).also(services.store::save) }
+            say("已导入“${book.title}”")
+            open(BookScreen(this, book.id, book.title))
+        }
+    }
+
     override fun onCleared() = stack.toList().asReversed().forEach(::drop)
 }
 
@@ -389,7 +468,7 @@ class MainActivity : ComponentActivity() {
                 ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt("对准房主屏幕上的二维码").setBeepEnabled(false).setOrientationLocked(false),
             )
         }
-        if (savedInstanceState == null) link(intent)
+        if (savedInstanceState == null) handleIntent(intent)
         setContent {
             val prefs by app.services.prefs.collectAsState()
             val dark = isDark(prefs)
@@ -423,7 +502,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        link(intent)
+        handleIntent(intent)
     }
 
     override fun onDestroy() {
@@ -431,11 +510,28 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    /** 链接只用来填表，仍要用户自己点“加入”。 */
-    private fun link(intent: Intent) {
-        if (intent.action != Intent.ACTION_VIEW) return
-        val room = intent.dataString?.let(RoomLink::parse)
-        if (room == null) app.say("这个房间链接不正确") else app.open(JoinScreen(app, room))
+    /** 链接只用来填表，仍要用户自己点“加入”；文件按类型路由到备份、角色卡或资料库。 */
+    private fun handleIntent(intent: Intent) {
+        when (intent.action) {
+            Intent.ACTION_VIEW -> {
+                val uri = intent.data ?: return
+                if (uri.scheme == "aicoc" && uri.host == "join") {
+                    val room = intent.dataString?.let(RoomLink::parse)
+                    if (room == null) app.say("这个房间链接不正确") else app.open(JoinScreen(app, room))
+                } else {
+                    app.importIncomingUri(uri)
+                }
+            }
+            Intent.ACTION_SEND -> {
+                val uri = if (android.os.Build.VERSION.SDK_INT >= 33) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                } ?: return
+                app.importIncomingUri(uri)
+            }
+        }
     }
 }
 

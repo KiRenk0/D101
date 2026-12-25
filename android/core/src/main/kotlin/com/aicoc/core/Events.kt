@@ -77,6 +77,7 @@ data class Seat(
 
     companion object {
         const val KP = "kp"
+        const val SPECTATOR = "spectator"
     }
 }
 

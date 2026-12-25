@@ -109,6 +109,9 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
     val progress by derivedStateOf { tick.let { t.progress } }
     val lastError by derivedStateOf { tick.let { t.lastError } }
     val gates by derivedStateOf { tick.let { t.gates.filter { g -> g.seatId in t.mine } } }
+    val readySeats by derivedStateOf { tick.let { t.readySeats } }
+    val readyTargets by derivedStateOf { tick.let { t.readyTargets } }
+    val isSpectator by derivedStateOf { tick.let { t.isSpectator } }
     private var wasBusy = false
     private var lastGateIds = emptySet<String>()
     private val offline by derivedStateOf { tick.let { t.offline } }
@@ -185,12 +188,22 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
             }
         }
         scope.launch {
-            snapshotFlow { Triple(busy, progress?.phase, progress?.step) }.collect { (now, phase, step) ->
-                val detail = if (!now) "" else buildString {
-                    if ((step ?: 0) > 1) append("第 $step 步 · ")
-                    append(phase ?: "正在构思…")
+            snapshotFlow {
+                val roomOpen = tick.let { host?.room != null }
+                val seated = tick.let { host?.room?.seatedCount ?: 0 }
+                val port = tick.let { host?.roomPort ?: 0 }
+                Triple(busy || roomOpen, busy, Triple(progress?.phase, progress?.step, seated to port))
+            }.collect { (active, isBusy, info) ->
+                val (phase, step, roomMeta) = info
+                val detail = when {
+                    isBusy -> buildString {
+                        if ((step ?: 0) > 1) append("第 $step 步 · ")
+                        append(phase ?: "正在构思…")
+                    }
+                    active -> "房间已开启 · ${roomMeta.first} 人在线（端口 ${roomMeta.second}）"
+                    else -> ""
                 }
-                app.setGenerating(now, title, detail)
+                app.setGenerating(active, title, detail)
             }
         }
     }
@@ -198,6 +211,7 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
     override val title get() = view.state.scene?.title ?: t.title
     override val subtitle get() = view.state.scene?.let { s -> listOfNotNull(s.time, t.title).filter { it.isNotEmpty() }.joinToString(" · ") } ?: "尚未开场"
     override val messageGap: Dp get() = 52.dp
+    override suspend fun canLeave(): Boolean = host?.room == null || app.confirm("离开并关闭房间？", "其他玩家会断开连接，进度已经保存。", "离开")
     override fun closed() {
         app.setGenerating(false)
         composer.save()
@@ -207,6 +221,10 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
 
     @Composable
     override fun Actions(row: RowScope) {
+        host?.let { h ->
+            val r = tick.let { h.room }
+            IconBtn(Icons.Group, if (r != null) "房间 ${r.seatedCount} 人" else "开房") { app.open(RoomScreen(app, h, scope)) }
+        }
         IconBtn(Icons.Search, "搜索") {
             searching = !searching
             if (searching) tab = "talk"
@@ -216,6 +234,7 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
             "更多",
             buildList {
                 host?.let { h ->
+                    add("局域网房间" to { app.open(RoomScreen(app, h, scope)) })
                     add("上次讲到" to { app.open(RecapScreen(app, h)) })
                     add("用量统计" to { app.open(UsageScreen(app, h)) })
                     add("本局设置" to { app.open(GameSettingsScreen(app, h)) })
@@ -284,6 +303,21 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
     @Composable
     private fun Banner() {
         val h = host
+        if (isSpectator) {
+            Note(Modifier.padding(12.dp, 4.dp)) { Text("旁观中（仅看公开内容，不能操作）") }
+        }
+        if (h != null) {
+            val joins = tick.let { h.joins.toList() }
+            for (j in joins) {
+                Note(Modifier.padding(12.dp, 4.dp)) {
+                    Text("${j.name}（${j.address}）请求加入这一局。")
+                    Buttons {
+                        PlainBtn("同意", Look.Primary) { j.reply(true) }
+                        PlainBtn("拒绝", Look.Text) { j.reply(false) }
+                    }
+                }
+            }
+        }
         if (h != null && !recapDismissed && recapDays >= 2 && view.log.isNotEmpty()) {
             Note(Modifier.padding(12.dp, 4.dp)) {
                 Text("距离上次游玩已过 $recapDays 天，要看看“上次讲到”吗？")

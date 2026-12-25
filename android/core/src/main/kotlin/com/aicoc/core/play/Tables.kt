@@ -25,19 +25,29 @@ import com.aicoc.core.llm.LlmProfile
 import com.aicoc.core.llm.SecretStore
 import com.aicoc.core.llm.TokenUsage
 import com.aicoc.core.net.AdvanceMsg
+import com.aicoc.core.net.BeaconInfo
 import com.aicoc.core.net.CheckExtra
 import com.aicoc.core.net.CheckMsg
+import com.aicoc.core.net.Discovery
 import com.aicoc.core.net.GateInfo
 import com.aicoc.core.net.GateKind
+import com.aicoc.core.net.GuestMsg
 import com.aicoc.core.net.GuestStatus
 import com.aicoc.core.net.JoinInfo
 import com.aicoc.core.net.PushMsg
 import com.aicoc.core.net.RollMsg
+import com.aicoc.core.net.RoomBeacon
 import com.aicoc.core.net.RoomGuest
+import com.aicoc.core.net.RoomHost
+import com.aicoc.core.net.RoomHostOptions
+import com.aicoc.core.net.RoomSave
+import com.aicoc.core.net.RoomServer
 import com.aicoc.core.net.SayMsg
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import java.security.SecureRandom
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -181,6 +191,10 @@ abstract class Table {
 
     /** 本机控制的座位 */
     abstract val mine: List<String>
+    open val isSpectator: Boolean get() = false
+    open val readySeats: List<String> get() = emptyList()
+    open val readyTargets: List<String> get() = emptyList()
+    open suspend fun setReady(seatId: String, ready: Boolean) {}
     abstract val busy: Boolean
     open val offline: Boolean get() = false
     val isKp: Boolean get() = Seat.KP in mine
@@ -222,12 +236,25 @@ abstract class Table {
     abstract fun close()
 }
 
-/** 本机主持（AI 或真人 KP）的一局。手机目前不能开房，局域网座位按离线处理。 */
+/** @param reply true 为同意 */
+data class JoinRequest(val clientId: String, val name: String, val address: String, val reply: (Boolean) -> Unit)
+
+/** 本机主持（AI 或真人 KP）的一局，可开启局域网房间。 */
 class HostTable private constructor(private val s: Services, game: Game, library: Library, log: List<GameEvent>, campaign: Campaign?) : Table(), Gates {
     var game: Game = game
         private set
     var library: Library = library
         private set
+    private var server: RoomServer? = null
+    private var beacon: RoomBeacon? = null
+    private var roomScope: CoroutineScope? = null
+    private val readySet = linkedSetOf<String>()
+    var room: RoomHost? = null
+        private set
+    var roomSave: RoomSave? = null
+        private set
+    val roomPort: Int get() = server?.port ?: 0
+    val joins: MutableList<JoinRequest> = mutableListOf()
     private val waiting = mutableListOf<Pair<GateInfo, CompletableDeferred<Boolean>>>()
     private val limits = mutableMapOf<Role, Limits>()
     private var working = false
@@ -297,9 +324,13 @@ class HostTable private constructor(private val s: Services, game: Game, library
                 )
             },
             limits = { limits[it] ?: Limits(32000, 4000) },
-            onChanged = { bump() },
+            onChanged = {
+                room?.sync()
+                bump()
+            },
             onDraft = {
                 draft = it
+                room?.draftChanged(it)
                 bump(logChanged = false)
             },
             onProgress = {
@@ -356,6 +387,35 @@ class HostTable private constructor(private val s: Services, game: Game, library
     override val busy: Boolean get() = working || session.busy
     override val gates: List<GateInfo> get() = waiting.map { it.first }
     override val mine: List<String> get() = session.state.seats.filter { it.control == Control.Local }.map { it.id }
+    override val readySeats: List<String> get() = readySet.toList()
+    override val readyTargets: List<String>
+        get() = session.state.investigators
+            .filter { it.control != Control.Ai && (it.control != Control.Remote || room?.online(it.id) == true) }
+            .map { it.id }
+
+    private fun clearReady() {
+        if (readySet.isEmpty()) return
+        readySet.clear()
+        room?.readyChanged(emptyList())
+    }
+
+    private fun pruneReady() {
+        val valid = readyTargets.toSet()
+        if (readySet.removeAll { it !in valid }) room?.readyChanged(readySeats)
+    }
+
+    override suspend fun setReady(seatId: String, ready: Boolean) {
+        if (seatId == Seat.SPECTATOR || seatId == Seat.KP) throw CocException("不能为该座位切换准备状态")
+        val changed = if (ready) readySet.add(seatId) else readySet.remove(seatId)
+        if (changed) {
+            room?.readyChanged(readySeats)
+            bump(logChanged = false)
+        }
+        if (aiKp && !busy) {
+            val targets = readyTargets
+            if (targets.size >= 2 && targets.all { it in readySet }) run()
+        }
+    }
 
     override var unsent: Unsent?
         get() = s.store.setting<Unsent>("unsent:${game.id}")
@@ -451,6 +511,7 @@ class HostTable private constructor(private val s: Services, game: Game, library
     // ---------- 掷骰等待 ----------
 
     private suspend fun gate(seat: Seat, kind: GateKind, text: String, cost: Int? = null): Boolean {
+        if (seat.control == Control.Remote) return room?.ask(GateInfo(newId(), seat.id, kind, text, cost)) ?: (kind == GateKind.Roll)
         if (seat.control != Control.Local || !s.prefs.value.manualRoll) return kind == GateKind.Roll
         val entry = GateInfo(newId(), seat.id, kind, text, cost) to CompletableDeferred<Boolean>()
         waiting += entry
@@ -483,10 +544,12 @@ class HostTable private constructor(private val s: Services, game: Game, library
     /** 占用整桌直到完成，期间其他人不能推进。 */
     private suspend fun work(run: suspend () -> Unit) {
         if (busy) throw CocException("上一轮还在进行中")
+        clearReady()
         working = true
         lastErrorNow = null
         retryAction = null
         lastModel = null
+        room?.busyChanged(true)
         bump(logChanged = false)
         try {
             for (role in Role.entries) limits[role] = s.profileFor(role, game).let { Limits(it.contextTokens, minOf(it.maxTokens, it.contextTokens / 3)) }
@@ -505,6 +568,7 @@ class HostTable private constructor(private val s: Services, game: Game, library
             flushUsage()
             progressNow = null
             working = false
+            room?.busyChanged(false)
             bump(logChanged = false)
         }
     }
@@ -650,6 +714,7 @@ class HostTable private constructor(private val s: Services, game: Game, library
         if (control != Control.Remote && character == null) throw CocException("请先选择角色卡")
         if (character != null && character.system != game.system) throw CocException("这一局用的是${RpgSystem.label(game.system)}，请换一张对应的角色卡")
         if (character != null && seats.any { it.id != seatId && it.character?.name == character.name }) throw CocException("已经有名叫“${character.name}”的角色了，请换一张卡或改名")
+        if (old.control == Control.Remote && control != Control.Remote) room?.release(seatId)
         val label = name.trim().ifEmpty { if (control == Control.Ai) "AI" else old.name }
         session.setSeat(old.copy(control = control, name = label, character = character))
     }
@@ -657,7 +722,116 @@ class HostTable private constructor(private val s: Services, game: Game, library
     suspend fun removeSeat(seatId: String) {
         if (seatId == Seat.KP) throw CocException("不能移除 KP 座位")
         val old = session.state.seats.find { it.id == seatId } ?: throw CocException("找不到这个座位")
+        room?.release(seatId)
         session.setSeat(old, removed = true)
+    }
+
+    /** 添加一个留给局域网玩家的空位。 */
+    suspend fun addRemoteSeat() = addSeat(Control.Remote, "", null)
+
+    // ---------- 房间 ----------
+
+    fun openRoom(
+        port: Int,
+        scope: CoroutineScope,
+        discoveryPort: Int = Discovery.DEFAULT_PORT,
+        beaconTargets: List<String> = emptyList(),
+    ) {
+        if (server != null) return
+        roomScope = scope
+        val key = "room:${game.id}"
+        val save = s.store.setting<RoomSave>(key) ?: RoomSave(SecureRandom().nextInt(1_000_000).toString().padStart(6, '0'))
+        val srv = RoomServer(
+            port,
+            scope,
+            onConnect = { id, addr -> room?.connect(id, addr) },
+            onMessage = { id, data -> scope.launch { room?.message(id, data) } },
+            onDisconnect = { id -> room?.disconnect(id) },
+        )
+        server = srv
+        s.store.setSetting(key, save)
+        roomSave = save
+        room = RoomHost(
+            RoomHostOptions(
+                save = save,
+                saveChanged = { s.store.setSetting(key, save) },
+                send = { id, data -> server?.send(id, data) },
+                kick = { id -> server?.kick(id) },
+                title = { game.title },
+                system = game.system,
+                check = { defaultCheck },
+                baseSeats = { game.seats },
+                seats = { session.state.seats },
+                log = { session.log },
+                busy = { busy },
+                ready = { readySeats },
+                onReady = { seatId, ready -> setReady(seatId, ready) },
+                approve = { id, name, address ->
+                    val done = CompletableDeferred<Boolean>()
+                    joins += JoinRequest(id, name, address) { ok ->
+                        if (done.complete(ok)) {
+                            joins.removeAll { it.clientId == id }
+                            bump(logChanged = false)
+                        }
+                    }
+                    bump(logChanged = false)
+                    done.await()
+                },
+                assign = { seatId, name, character ->
+                    val seats = session.state.seats
+                    if (character != null && character.system != game.system) throw CocException("这一局用的是${RpgSystem.label(game.system)}，请换一张对应的角色卡")
+                    if (character != null && seats.any { it.id != seatId && it.character?.name == character.name }) throw CocException("已经有名叫“${character.name}”的角色了，请换一张卡或改名")
+                    val seat = seats.first { it.id == seatId }
+                    session.setSeat(seat.copy(name = name, character = character ?: seat.character))
+                },
+                act = { seatId, msg -> guestAct(seatId, msg) },
+                changed = {
+                    joins.filter { room?.isConnected(it.clientId) != true }.toList().forEach { it.reply(false) }
+                    pruneReady()
+                    bump(logChanged = false)
+                },
+            ),
+        )
+        beacon = RoomBeacon(
+            info = {
+                val cur = server ?: return@RoomBeacon null
+                val r = room ?: return@RoomBeacon null
+                BeaconInfo(game.title, game.system, cur.port, r.seatedCount, r.openSeats().size)
+            },
+            scope = scope,
+            discoveryPort = discoveryPort,
+            extraTargets = beaconTargets,
+        )
+        bump(logChanged = false)
+    }
+
+    private suspend fun guestAct(seatId: String, msg: GuestMsg) {
+        when (msg) {
+            is SayMsg -> say(seatId, msg.channel, msg.text, msg.secret)
+            is CheckMsg -> check(seatId, msg.skill, msg.extra)
+            is RollMsg -> roll(msg.expr)
+            is AdvanceMsg -> if (aiKp) advance() else throw CocException("由 KP 决定何时推进")
+            is PushMsg -> {
+                val ok = session.state.events.filterIsInstance<CheckEvent>().any { it.checkId == msg.checkId && it.seatId == seatId && it.vis !is Visibility.Kp }
+                if (!ok) throw CocException("只能对自己的检定孤注一掷")
+                push(msg.checkId, msg.how)
+            }
+            else -> Unit
+        }
+    }
+
+    fun closeRoom() {
+        beacon?.close()
+        beacon = null
+        val srv = server
+        server = null
+        room = null
+        roomSave = null
+        roomScope = null
+        pruneReady()
+        joins.toList().forEach { it.reply(false) }
+        srv?.close()
+        bump(logChanged = false)
     }
 
     override suspend fun check(seatId: String, skill: String, extra: CheckExtra?) {
@@ -688,7 +862,10 @@ class HostTable private constructor(private val s: Services, game: Game, library
         if (autoRun) run()
     }
 
-    override fun close() = stop()
+    override fun close() {
+        stop()
+        closeRoom()
+    }
 }
 
 /** 加入别人的房间。 */
@@ -709,7 +886,11 @@ class GuestTable(private val s: Services, info: JoinInfo, scope: CoroutineScope,
     override val title: String get() = guest.title
     override val system: RuleSystem get() = guest.system
     override val defaultCheck: CheckExtra? get() = guest.check
-    override val mine: List<String> get() = listOf(guest.seatId)
+    override val isSpectator: Boolean get() = guest.seatId == Seat.SPECTATOR
+    override val mine: List<String> get() = if (isSpectator) emptyList() else listOf(guest.seatId)
+    override val readySeats: List<String> get() = guest.ready
+    override val readyTargets: List<String> get() = view.state.investigators.filter { it.control != Control.Ai }.map { it.id }
+    override suspend fun setReady(seatId: String, ready: Boolean) = guest.setReady(ready)
     override val busy: Boolean get() = guest.busy
     override val offline: Boolean get() = guest.status == GuestStatus.Offline
     override val gates: List<GateInfo> get() = guest.gates
