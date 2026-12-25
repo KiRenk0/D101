@@ -67,10 +67,13 @@ public struct LlmProfile: Codable, Equatable, Sendable, Identifiable {
     public func estimateCost(_ u: TokenUsage) -> Double? {
         if priceInput == nil && priceOutput == nil && priceCache == nil { return nil }
         let normalInput = max(0, u.input - u.cacheRead)
-        let cost = Double(normalInput) * (priceInput ?? 0.0)
-            + Double(u.cacheRead) * (priceCache ?? priceInput ?? 0.0)
-            + Double(u.output) * (priceOutput ?? 0.0)
-        return cost / 1_000_000.0
+        let inPrice: Double = priceInput ?? 0.0
+        let cachePrice: Double = priceCache ?? priceInput ?? 0.0
+        let outPrice: Double = priceOutput ?? 0.0
+        let inCost: Double = Double(normalInput) * inPrice
+        let cacheCost: Double = Double(u.cacheRead) * cachePrice
+        let outCost: Double = Double(u.output) * outPrice
+        return (inCost + cacheCost + outCost) / 1_000_000.0
     }
 }
 
