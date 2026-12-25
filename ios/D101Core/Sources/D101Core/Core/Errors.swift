@@ -15,15 +15,15 @@ public struct CocError: Error, LocalizedError, Equatable, CustomStringConvertibl
 /// 空白字符集合（与 JVM/Android 的 WS 常量一致，含全角空格与 BOM）。
 public enum CocChars {
     public static let wsClass = "\\s\\u00a0\\u3000\\ufeff"
-    public static let wsSet: Set<Character> = {
-        var set = Set<Character>()
+    public static let wsSet: Set<Swift.Character> = {
+        var set = Set<Swift.Character>()
         for scalar in [" ", "\t", "\n", "\r", "\u{000B}", "\u{000C}", "\u{00A0}", "\u{3000}", "\u{FEFF}"] {
-            set.insert(Character(scalar))
+            set.insert(Swift.Character(scalar))
         }
         return set
     }()
 
-    public static func isWhitespace(_ ch: Character) -> Bool {
+    public static func isWhitespace(_ ch: Swift.Character) -> Bool {
         ch.isWhitespace || wsSet.contains(ch)
     }
 

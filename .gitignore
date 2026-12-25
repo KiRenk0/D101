@@ -12,3 +12,7 @@ windows/**/obj/
 /build/
 /HANDOFF.md
 /docs/cards/
+ios/D101Core/Sources/D101Core/Resources/data/
+ios/D101App/D101.xcodeproj/
+ios/D101App/build/
+ios/D101App/*.ipa

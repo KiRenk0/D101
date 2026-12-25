@@ -120,7 +120,8 @@ public enum Prompts {
     }
 
     public static func describeCheck(_ r: CheckResult) -> String {
-        "目标 \(r.target)，掷出 \(r.roll.value)，\(Rules.name(r.level))"
+        let mod = r.roll.bonus == 0 ? "" : "，\(r.roll.bonus > 0 ? "奖励" : "惩罚")骰\(abs(r.roll.bonus))"
+        return "目标 \(r.target)（\(Rules.name(r.difficulty))\(mod)），掷出 \(r.roll.value)，\(Rules.name(r.level))，\(r.success ? "通过" : "未通过")"
     }
 
     private static func ammoText(_ seat: Seat, _ s: Status) -> String {
@@ -290,7 +291,7 @@ public enum Prompts {
     static func combatLine(_ c: Combat, system: RuleSystem, kp: Bool) -> String {
         guard c.order.indices.contains(c.turn) else { return "战斗第 \(c.round) 轮" }
         let head = "战斗第 \(c.round) 轮，轮到 \(c.order[c.turn].name)"
-        let npcs = c.order.filter { $0.seatId == null }
+        let npcs = c.order.filter { $0.seatId == nil }
         if npcs.isEmpty { return head }
         let armorLabel: String
         switch system {

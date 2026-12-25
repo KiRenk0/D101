@@ -72,7 +72,7 @@ public enum Dice {
         case num(Int)
         case thr(Int, Int)
         case neg(Node)
-        case bin(Character, Node, Node)
+        case bin(Swift.Character, Node, Node)
     }
 
     private static let timesRx = Rx.make("[×xX]")
@@ -112,7 +112,7 @@ public enum Dice {
 
     private final class Parser {
         let source: String
-        let chars: [Character]
+        let chars: [Swift.Character]
         var i = 0
         var dice = 0
 
@@ -121,7 +121,7 @@ public enum Dice {
             self.chars = Array(Dice.normalize(source))
         }
 
-        var cur: Character { i < chars.count ? chars[i] : "\0" }
+        var cur: Swift.Character { i < chars.count ? chars[i] : "\0" }
 
         func parse() throws -> Node {
             if chars.isEmpty || chars.count > 100 { throw Dice.bad(source) }
@@ -189,7 +189,7 @@ public enum Dice {
         }
     }
 
-    private static func checkedApply(_ op: Character, _ a: Int, _ b: Int, expr: String) throws -> Int {
+    private static func checkedApply(_ op: Swift.Character, _ a: Int, _ b: Int, expr: String) throws -> Int {
         // 对齐 JVM 32 位 Int 溢出判定
         let a32 = Int32(truncatingIfNeeded: a)
         let b32 = Int32(truncatingIfNeeded: b)

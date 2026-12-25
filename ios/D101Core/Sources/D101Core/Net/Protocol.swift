@@ -1,0 +1,263 @@
+import Foundation
+
+public let roomProtocolVersion = 4
+
+public struct CheckExtra: Codable, Equatable, Sendable {
+    public var advantage: Int
+    public var luck: Int
+    public var dice: String?
+    public var low: Bool
+
+    public init(advantage: Int = 0, luck: Int = 0, dice: String? = nil, low: Bool = false) {
+        self.advantage = advantage; self.luck = luck; self.dice = dice; self.low = low
+    }
+
+    enum CodingKeys: String, CodingKey { case advantage, luck, dice, low }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        advantage = try c.decodeIfPresent(Int.self, forKey: .advantage) ?? 0
+        luck = try c.decodeIfPresent(Int.self, forKey: .luck) ?? 0
+        dice = try c.decodeIfPresent(String.self, forKey: .dice)
+        low = try c.decodeIfPresent(Bool.self, forKey: .low) ?? false
+    }
+}
+
+public enum GateKind: String, Codable, Equatable, Sendable {
+    case roll, luck
+}
+
+public struct GateInfo: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let seatId: String
+    public let kind: GateKind
+    public let text: String
+    public let cost: Int?
+
+    public init(id: String, seatId: String, kind: GateKind, text: String, cost: Int? = nil) {
+        self.id = id; self.seatId = seatId; self.kind = kind; self.text = text; self.cost = cost
+    }
+}
+
+public struct SeatCard: Codable, Equatable, Sendable {
+    public let name: String
+    public let occupation: String
+}
+
+public struct OpenSeat: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let name: String
+    public let character: SeatCard?
+}
+
+public struct Draft: Codable, Equatable, Sendable {
+    public let seatId: String
+    public let text: String
+    public let isPrivate: Bool
+
+    public init(seatId: String, text: String, isPrivate: Bool = false) {
+        self.seatId = seatId; self.text = text; self.isPrivate = isPrivate
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case seatId, text
+        case isPrivate = "private"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        seatId = try c.decode(String.self, forKey: .seatId)
+        text = try c.decode(String.self, forKey: .text)
+        isPrivate = try c.decodeIfPresent(Bool.self, forKey: .isPrivate) ?? false
+    }
+}
+
+public enum GuestMsg: Codable, Equatable, Sendable {
+    case join(v: Int, code: String, name: String, token: String?, lastSeq: Int)
+    case seat(seatId: String, character: Character?)
+    case say(channel: Channel, text: String, secret: Bool)
+    case check(skill: String, extra: CheckExtra?)
+    case roll(expr: String)
+    case push(checkId: String, how: String)
+    case gate(id: String, ok: Bool)
+    case advance
+    case spectate
+    case ready(Bool)
+
+    private enum Keys: String, CodingKey {
+        case t, v, code, name, token, lastSeq, seatId, character, channel, text, secret, skill, extra, expr, checkId, how, id, ok, ready
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        let t = try c.decode(String.self, forKey: .t)
+        switch t {
+        case "join":
+            self = .join(
+                v: try c.decode(Int.self, forKey: .v),
+                code: try c.decode(String.self, forKey: .code),
+                name: try c.decode(String.self, forKey: .name),
+                token: try c.decodeIfPresent(String.self, forKey: .token),
+                lastSeq: try c.decodeIfPresent(Int.self, forKey: .lastSeq) ?? 0
+            )
+        case "seat":
+            self = .seat(seatId: try c.decode(String.self, forKey: .seatId), character: try c.decodeIfPresent(Character.self, forKey: .character))
+        case "say":
+            self = .say(channel: try c.decode(Channel.self, forKey: .channel), text: try c.decode(String.self, forKey: .text), secret: try c.decodeIfPresent(Bool.self, forKey: .secret) ?? false)
+        case "check":
+            self = .check(skill: try c.decode(String.self, forKey: .skill), extra: try c.decodeIfPresent(CheckExtra.self, forKey: .extra))
+        case "roll":
+            self = .roll(expr: try c.decode(String.self, forKey: .expr))
+        case "push":
+            self = .push(checkId: try c.decode(String.self, forKey: .checkId), how: try c.decode(String.self, forKey: .how))
+        case "gate":
+            self = .gate(id: try c.decode(String.self, forKey: .id), ok: try c.decode(Bool.self, forKey: .ok))
+        case "advance":
+            self = .advance
+        case "spectate":
+            self = .spectate
+        case "ready":
+            self = .ready(try c.decode(Bool.self, forKey: .ready))
+        default:
+            throw DecodingError.dataCorruptedError(forKey: .t, in: c, debugDescription: "未知的 GuestMsg 类型：\(t)")
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        switch self {
+        case .join(let v, let code, let name, let token, let lastSeq):
+            try c.encode("join", forKey: .t); try c.encode(v, forKey: .v); try c.encode(code, forKey: .code)
+            try c.encode(name, forKey: .name); try c.encodeIfPresent(token, forKey: .token); try c.encode(lastSeq, forKey: .lastSeq)
+        case .seat(let seatId, let ch):
+            try c.encode("seat", forKey: .t); try c.encode(seatId, forKey: .seatId); try c.encodeIfPresent(ch, forKey: .character)
+        case .say(let ch, let text, let secret):
+            try c.encode("say", forKey: .t); try c.encode(ch, forKey: .channel); try c.encode(text, forKey: .text); try c.encode(secret, forKey: .secret)
+        case .check(let skill, let extra):
+            try c.encode("check", forKey: .t); try c.encode(skill, forKey: .skill); try c.encodeIfPresent(extra, forKey: .extra)
+        case .roll(let expr):
+            try c.encode("roll", forKey: .t); try c.encode(expr, forKey: .expr)
+        case .push(let cid, let how):
+            try c.encode("push", forKey: .t); try c.encode(cid, forKey: .checkId); try c.encode(how, forKey: .how)
+        case .gate(let id, let ok):
+            try c.encode("gate", forKey: .t); try c.encode(id, forKey: .id); try c.encode(ok, forKey: .ok)
+        case .advance:
+            try c.encode("advance", forKey: .t)
+        case .spectate:
+            try c.encode("spectate", forKey: .t)
+        case .ready(let r):
+            try c.encode("ready", forKey: .t); try c.encode(r, forKey: .ready)
+        }
+    }
+}
+
+public enum HostMsg: Codable, Equatable, Sendable {
+    case wait
+    case denied(reason: String)
+    case lobby(title: String, seats: [OpenSeat], system: RuleSystem)
+    case welcome(title: String, seatId: String, token: String, seats: [Seat], from: Int, events: [GameEvent], busy: Bool, system: RuleSystem, check: CheckExtra?, ready: [String])
+    case events([GameEvent])
+    case draft(Draft?)
+    case busy(Bool)
+    case gate(GateInfo)
+    case gateDone(id: String)
+    case ready([String])
+    case error(text: String)
+
+    private enum Keys: String, CodingKey {
+        case t, reason, title, seats, system, seatId, token, from, events, busy, check, ready, draft, gate, id, text
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        let t = try c.decode(String.self, forKey: .t)
+        switch t {
+        case "wait": self = .wait
+        case "denied": self = .denied(reason: try c.decode(String.self, forKey: .reason))
+        case "lobby":
+            self = .lobby(
+                title: try c.decode(String.self, forKey: .title),
+                seats: try c.decode([OpenSeat].self, forKey: .seats),
+                system: try c.decodeIfPresent(RuleSystem.self, forKey: .system) ?? .coc7
+            )
+        case "welcome":
+            self = .welcome(
+                title: try c.decode(String.self, forKey: .title),
+                seatId: try c.decode(String.self, forKey: .seatId),
+                token: try c.decode(String.self, forKey: .token),
+                seats: try c.decode([Seat].self, forKey: .seats),
+                from: try c.decode(Int.self, forKey: .from),
+                events: try c.decode([GameEvent].self, forKey: .events),
+                busy: try c.decodeIfPresent(Bool.self, forKey: .busy) ?? false,
+                system: try c.decodeIfPresent(RuleSystem.self, forKey: .system) ?? .coc7,
+                check: try c.decodeIfPresent(CheckExtra.self, forKey: .check),
+                ready: try c.decodeIfPresent([String].self, forKey: .ready) ?? []
+            )
+        case "events": self = .events(try c.decode([GameEvent].self, forKey: .events))
+        case "draft": self = .draft(try c.decodeIfPresent(Draft.self, forKey: .draft))
+        case "busy": self = .busy(try c.decode(Bool.self, forKey: .busy))
+        case "gate": self = .gate(try c.decode(GateInfo.self, forKey: .gate))
+        case "gateDone": self = .gateDone(id: try c.decode(String.self, forKey: .id))
+        case "ready": self = .ready(try c.decode([String].self, forKey: .ready))
+        case "error": self = .error(text: try c.decode(String.self, forKey: .text))
+        default:
+            throw DecodingError.dataCorruptedError(forKey: .t, in: c, debugDescription: "未知的 HostMsg 类型：\(t)")
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        switch self {
+        case .wait: try c.encode("wait", forKey: .t)
+        case .denied(let reason): try c.encode("denied", forKey: .t); try c.encode(reason, forKey: .reason)
+        case .lobby(let title, let seats, let system):
+            try c.encode("lobby", forKey: .t); try c.encode(title, forKey: .title); try c.encode(seats, forKey: .seats); try c.encode(system, forKey: .system)
+        case .welcome(let title, let seatId, let token, let seats, let from, let events, let busy, let system, let check, let ready):
+            try c.encode("welcome", forKey: .t); try c.encode(title, forKey: .title); try c.encode(seatId, forKey: .seatId)
+            try c.encode(token, forKey: .token); try c.encode(seats, forKey: .seats); try c.encode(from, forKey: .from)
+            try c.encode(events, forKey: .events); try c.encode(busy, forKey: .busy); try c.encode(system, forKey: .system)
+            try c.encodeIfPresent(check, forKey: .check); try c.encode(ready, forKey: .ready)
+        case .events(let list): try c.encode("events", forKey: .t); try c.encode(list, forKey: .events)
+        case .draft(let d): try c.encode("draft", forKey: .t); try c.encodeIfPresent(d, forKey: .draft)
+        case .busy(let b): try c.encode("busy", forKey: .t); try c.encode(b, forKey: .busy)
+        case .gate(let g): try c.encode("gate", forKey: .t); try c.encode(g, forKey: .gate)
+        case .gateDone(let id): try c.encode("gateDone", forKey: .t); try c.encode(id, forKey: .id)
+        case .ready(let r): try c.encode("ready", forKey: .t); try c.encode(r, forKey: .ready)
+        case .error(let text): try c.encode("error", forKey: .t); try c.encode(text, forKey: .text)
+        }
+    }
+}
+
+public struct RoomLink: Equatable, Sendable {
+    public let host: String
+    public let port: Int
+    public let code: String
+
+    public init(host: String, port: Int, code: String) {
+        self.host = host; self.port = port; self.code = code
+    }
+
+    public var urlString: String {
+        var comps = URLComponents()
+        comps.scheme = "aicoc"
+        comps.host = "join"
+        comps.queryItems = [
+            URLQueryItem(name: "host", value: host),
+            URLQueryItem(name: "port", value: String(port)),
+            URLQueryItem(name: "code", value: code),
+        ]
+        return comps.string ?? "aicoc://join?host=\(host)&port=\(port)&code=\(code)"
+    }
+
+    private static let hostNameRx = Rx.make("[A-Za-z0-9_.-]+")
+
+    public static func parse(_ s: String) -> RoomLink? {
+        guard let comps = URLComponents(string: s.trimmingCharacters(in: .whitespacesAndNewlines)),
+              comps.scheme?.lowercased() == "aicoc",
+              comps.host?.lowercased() == "join" else { return nil }
+        let items = comps.queryItems ?? []
+        func val(_ k: String) -> String? { items.first(where: { $0.name == k })?.value }
+        guard let host = val("host"), Rx.matches(hostNameRx, host),
+              let portStr = val("port"), let port = Int(portStr), (1...65535).contains(port) else { return nil }
+        return RoomLink(host: host, port: port, code: val("code") ?? "")
+    }
+}

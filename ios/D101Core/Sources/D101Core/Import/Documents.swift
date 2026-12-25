@@ -89,29 +89,10 @@ public enum Documents {
             guard let xml = files["word/document.xml"] else {
                 throw CocError("缺少正文")
             }
-            let skip: Set<String> = ["Fallback", "del", "pPr", "rPr"]
-            var skipping = 0
-            var out = ""
-            var curText = ""
-            try XmlStreamParser.parse(xml, onStart: { name, _ in
-                if skip.contains(name) { skipping += 1 }
-                if skipping > 0 { return }
-                switch name {
-                case "t": curText = ""
-                case "tab": out.append("\t")
-                case "br", "cr": out.append("\n")
-                default: break
-                }
-            }, onEnd: { name, _ in
-                // 在下方使用独立缓冲，此处不用
-                if skip.contains(name) { skipping -= 1 }
-                if skipping > 0 { return }
-                if name == "p" { out.append("\n\n") }
-                _ = curText
-            })
-            // 精确收集 w:t 内容
-            out = ""
-            skipping = 0
+            let prefix = String(data: xml.prefix(2048), encoding: .utf8) ?? ""
+            if prefix.range(of: "<!DOCTYPE", options: .caseInsensitive) != nil {
+                throw CocError("不允许 DTD")
+            }
             let delegate = DocxHandler()
             let parser = XMLParser(data: xml)
             parser.shouldResolveExternalEntities = false

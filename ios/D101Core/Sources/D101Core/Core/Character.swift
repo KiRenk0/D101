@@ -302,7 +302,7 @@ public struct Status: Codable, Equatable, Sendable {
             switch s {
             case .ok: return "正常"
             case .temporary: return "临时疯狂"
-            case .indefinite: return "不定性疯狂"
+            case .indefinite: return "不定期疯狂"
             case .permanent: return "永久疯狂"
             }
         }

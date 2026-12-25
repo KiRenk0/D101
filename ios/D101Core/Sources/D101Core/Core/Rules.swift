@@ -396,7 +396,12 @@ public enum Rules {
         let j = judge(roll.value, skill: san)
         let fumble = j.level == .fumble
         let lossRoll: DiceResult? = fumble ? nil : try Dice.roll(j.success ? parsed.success : parsed.fail, rng: rng)
-        let rawAmount = lossRoll?.total ?? (try Dice.range(parsed.fail).max)
+        let rawAmount: Int
+        if let lr = lossRoll {
+            rawAmount = lr.total
+        } else {
+            rawAmount = try Dice.range(parsed.fail).max
+        }
         let amount = min(san, max(0, rawAmount))
         let after = san - amount
         return SanResult(
