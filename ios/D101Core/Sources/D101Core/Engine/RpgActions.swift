@@ -135,7 +135,12 @@ enum RpgActions {
         let me = seat.displayName
         let cp = ctx.system == .cpred
         let theirs = cp ? try a.int("npc_base", 0, 40) : try a.int("npc_modifier", -20, 30)
-        let active = !cp || (try a.choice("attacker", fallback: "character", "character", "npc") == "character")
+        let active: Bool
+        if cp {
+            active = try a.choice("attacker", fallback: "character", "character", "npc") == "character"
+        } else {
+            active = true
+        }
         let mine = try await doRoll(ctx, seat: seat, o: RollOpts(
             mode: try a.int("advantage", -1, 1, fallback: 0),
             luck: cp ? try a.int("luck", 0, 10, fallback: 0) : 0,

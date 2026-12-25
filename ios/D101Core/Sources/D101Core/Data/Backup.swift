@@ -116,7 +116,7 @@ public enum Backup {
         let chars = gameId == nil ? store.characterRows().map { CharacterRow(id: $0.value.id, character: $0.value, updatedAt: $0.updated) } : []
         let books = store.books().filter { gameId == nil || neededBooks.contains($0.id) }
         let camps = store.campaigns().filter { gameId == nil || neededCamps.contains($0.id) }
-        let profiles = gameId == nil ? store.profiles().map { var c = $0; c.hasKey = false; return c } : []
+        let profiles: [LlmProfile] = gameId == nil ? store.profiles().map { var c = $0; c.hasKey = false; return c } : []
         let payload = Payload(format: format, version: 2, characters: chars, books: books, campaigns: camps, games: games, events: eventObjs, profiles: profiles, notes: notes, worldNotes: worlds)
         let jsonBytes = try JsonCodec.encode(payload)
         var entries = [ZipUtil.Entry(name: fileName, data: jsonBytes)]

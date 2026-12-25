@@ -40,8 +40,8 @@ public final class SessionOptions {
         gates: Gates? = nil,
         rng: @escaping Rng = Dice.crypto,
         onChanged: @escaping () -> Void = {},
-        onDraft: @escaping (Draft?) -> Void = {},
-        onProgress: @escaping (TurnProgress?) -> Void = {},
+        onDraft: @escaping (Draft?) -> Void = { _ in },
+        onProgress: @escaping (TurnProgress?) -> Void = { _ in },
         system: RuleSystem = .coc7,
         campaignContext: String = ""
     ) {

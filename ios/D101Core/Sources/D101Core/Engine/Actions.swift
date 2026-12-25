@@ -672,7 +672,7 @@ public enum Actions {
         let sanity: Sanity? = r.permanent ? .permanent : ((r.indefinite && st.sanity != .permanent) ? .indefinite : nil)
         try await ctx.emit([
             .san(seatId: seat.id, reason: reason, expr: loss, result: r),
-            .status(seatId: seat.id, set: StatusPatch(san: r.after, sanLostToday: st.sanLostToday + r.loss, sanity: sanity), note: r.loss == 0 ? "" : "理智 \(r.before) → \(r.after)"),
+            .status(seatId: seat.id, set: StatusPatch(san: r.after, sanity: sanity, sanLostToday: st.sanLostToday + r.loss), note: r.loss == 0 ? "" : "理智 \(r.before) → \(r.after)"),
         ])
         var notes = ["\(me) 理智检定：掷出 \(r.roll.value)，\(r.fumble ? "大失败" : (r.success ? "成功" : "失败"))，损失 \(r.loss) 点，理智 \(r.before) → \(r.after)"]
         if r.permanent {
