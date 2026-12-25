@@ -363,7 +363,87 @@ internal static class Tests
         Check("可以切换发言角色", s.Store.Log("share").OfType<MessageEvent>().Last() is { By: "p2" });
         await Shot("shared");
         await Click("返回");
+        await V05Flow(s);
         await Systems(s);
+    }
+
+    /// <summary>0.5 开局后还能改：复制 .st、修正数值、本局设置、座位管理、前情摘要剧透提示、换个说法、复制与导出。</summary>
+    private static async Task V05Flow(Services s)
+    {
+        await Click("角色卡");
+        await Click("阿秋");
+        await Click("复制 .st");
+        Check("角色卡可复制 .st 文字", Clipboard.GetText().StartsWith(".st ", StringComparison.Ordinal));
+        await Click("返回");
+
+        await Click("跑团");
+        await Click("新开一局");
+        await Choose("角色卡", "沈砚秋（记者）");
+        await Click("开始");
+        await Click("开始故事");
+        await UntilText("雾更浓了");
+
+        // 修正数值
+        var shenCard = s.Store.Characters().Single(c => c.Name == "沈砚秋");
+        await Click("角色");
+        await Click("修正数值");
+        await Fill($"生命（上限 {shenCard.Derived.HpMax}）", "5");
+        await Fill("备注（可选）", "测试修正");
+        await Click("应用修正");
+        await UntilText("（手动修正）");
+        var gid = s.Store.Games()[0].Id;
+        Check("修正数值写入手动修正记录", s.Store.Log(gid).OfType<StatusEvent>().Any(e => e.Note.Contains("（手动修正）") && e.Note.Contains("测试修正")));
+        await Shot("v05-correct");
+
+        // 本局设置
+        await Click("本局设置");
+        await Fill("存档名称", "改后标题");
+        await Fill("给 AI 的额外要求", "多写海风");
+        await Click("保存");
+        await Until(() => s.Store.Game(gid) is { Title: "改后标题", House: "多写海风" }, "本局设置已保存");
+
+        // 前情摘要（玩家先看剧透提示）
+        await Click("前情摘要");
+        await UntilText("可能包含剧透");
+        await Shot("v05-summary-warn");
+        await Click("仍要查看");
+        await Fill("前情摘要", "手动记下的前情");
+        await Click("保存");
+        await Until(() => s.Store.Log(gid).OfType<SummaryEvent>().Any(e => e.Text == "手动记下的前情"), "前情摘要已保存");
+
+        // 换个说法（先确保当前一轮有检定）
+        await Click("角色");
+        await Click("侦查 65");
+        await Click("发起检定");
+        await PlayOut();
+        await Send("看看脚印");
+        await PlayOut();
+        await Until(() => Has("换个说法"), "出现换个说法按钮");
+        var checkBefore = s.Store.Log(gid).OfType<CheckEvent>().Count();
+        await Click("换个说法");
+        await Until(() => s.Store.Log(gid).OfType<RetractEvent>().Any(), "换个说法已撤回旧叙述");
+        await UntilText("雾更浓了");
+        Check("换个说法保留原有检定", s.Store.Log(gid).OfType<CheckEvent>().Count() == checkBefore);
+
+        // 导出记录对话框
+        await Click("导出记录");
+        await UntilText("Markdown（.md）");
+        await Shot("v05-export");
+        await Click("取消");
+
+        // 座位管理：切 KP 身份并加人/离场
+        await Click("座位");
+        await Click("真人主持");
+        await Until(() => Has("主持"), "切换真人主持后出现主持栏");
+        await Shot("v05-seats");
+        await Click("添加座位");
+        await Choose("角色卡", "顾长风");
+        await Click("添加");
+        await UntilText("顾长风");
+        await Click("AI 主持");
+        await Until(() => !Has("主持"), "切回 AI 主持后隐藏主持栏");
+
+        await Click("返回");
     }
 
     /// <summary>检查更新：启动时自动检查、提醒与忽略、下载校验、便携版说明。安装程序用替身。</summary>

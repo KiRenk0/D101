@@ -562,4 +562,110 @@ class DataTest {
         assertNull(FontFile.name(font(*names).copyOf(60)))
         for (f in listOf("simkai.ttf", "msyh.ttc").map { java.io.File("C:/Windows/Fonts", it) }.filter { it.isFile }) assertTrue(FontFile.name(f.readBytes())!!.isNotBlank())
     }
+
+    @Test
+    fun correctStatusMarksManualAndSkipsAutoChecks() = runBlocking {
+        val store = memoryStore()
+        val s = Services(store, MemorySecrets(), okhttp3.OkHttpClient(), MockLlm { _, _ -> Reply("好。") }.client(MemorySecrets()))
+        val card = Character.create("陈默").copy(id = "c1", hp = 12, san = 60, mp = 10, luck = 50, items = listOf("钥匙", "钥匙", "绷带"))
+        store.save(Game("g", "局", listOf(Seat(Seat.KP, "KP", Control.Local), Seat("p1", "我", Control.Local, card))))
+        val t = HostTable.open(s, "g")
+        val before = t.session.state.status.getValue("p1")
+        val target = before.copy(hp = 2, san = 55, luck = 40, conditions = listOf("虚弱"), items = listOf("钥匙", "火柴"))
+        t.session.correctStatus("p1", target, "AI 扣错")
+        val ev = t.session.state.events.filterIsInstance<StatusEvent>().single()
+        has("（手动修正）", ev.note)
+        has("AI 扣错", ev.note)
+        val after = t.session.state.status.getValue("p1")
+        assertEquals(listOf(2, 55, 40, false, LifeState.Ok), listOf(after.hp, after.san, after.luck, after.majorWound, after.life))
+        assertEquals(listOf("虚弱"), after.conditions)
+        assertEquals(listOf("钥匙", "火柴"), after.items)
+        assertTrue(t.session.state.events.filterIsInstance<CheckEvent>().isEmpty())
+        t.session.correctStatus("p1", after)
+        assertEquals(1, t.session.state.events.filterIsInstance<StatusEvent>().size)
+    }
+
+    @Test
+    fun updateGameSummarySeatsAndRewrite() = runBlocking {
+        var step = 0
+        val mock = MockLlm { r, _ ->
+            if (r.lastRole == "tool") return@MockLlm Reply("第一版叙述。")
+            if (++step == 1) Reply("准备检定。", listOf("request_check" to """{"investigator":"沈砚秋","skill":"侦查"}"""))
+            else Reply("换种说法后的叙述。")
+        }
+        val store = memoryStore()
+        store.installSamples()
+        val s = Services(store, MemorySecrets(), okhttp3.OkHttpClient(), mock.client(MemorySecrets()))
+        s.setPrefs(Prefs(manualRoll = false))
+        store.save(com.aicoc.core.llm.LlmProfile("m2", "新模型", baseUrl = "http://mock/v1", model = "model-new"))
+        store.save(Book("rb1", BookRole.Rules, BookKind.Text, "房规书", text = "# 检定\n掷 2D6"))
+        val c1 = store.characters().first { it.name == "沈砚秋" }
+        val c2 = store.characters().first { it.name == "顾长风" }
+        store.save(Game("g", "原局名", listOf(Seat(Seat.KP, "KP", Control.Ai), Seat("p1", "我", Control.Local, c1))))
+        val t = HostTable.open(s, "g")
+        t.updateGame(t.game.copy(title = "改后局名", house = "多描写雨声", bookIds = listOf("rb1"), models = mapOf("kp" to "m2")))
+        t.session.setSummary("旧线索已锁定灯塔。")
+        assertEquals("改后局名", t.title)
+        assertEquals("旧线索已锁定灯塔。", t.session.state.summary!!.text)
+        assertTrue(GameLog.visible(t.session.log, "p1").none { it is SummaryEvent })
+
+        t.say("p1", Channel.Action, "我查看地板", false)
+        assertTrue(t.canRewrite)
+        assertTrue(t.turnHasMechanics)
+        val rollBefore = t.session.state.events.filterIsInstance<CheckEvent>().single().result.roll.value
+        t.rewrite()
+        assertEquals(rollBefore, t.session.state.events.filterIsInstance<CheckEvent>().single().result.roll.value)
+        val lastBody = mock.requests.last().body
+        has("多描写雨声", lastBody)
+        has("房规书", lastBody)
+        has("旧线索已锁定灯塔。", lastBody)
+        has("model-new", lastBody)
+        lacks("request_check", lastBody)
+        assertTrue(texts(t.view.state.events).contains("换种说法后的叙述。"))
+        assertFalse(texts(t.view.state.events).contains("第一版叙述。"))
+
+        // 座位管理不复用已删除的编号
+        t.addSeat(Control.Ai, "队友", c2)
+        val p2 = t.session.state.seats.single { it.character?.id == c2.id }
+        assertEquals("p2", p2.id)
+        t.setKpControl(Control.Local)
+        assertTrue(t.isKp)
+        t.removeSeat(p2.id)
+        t.addSeat(Control.Ai, "新队友", c2)
+        assertEquals("p3", t.session.state.seats.single { it.character?.id == c2.id }.id)
+    }
+
+    @Test
+    fun transcriptAndCardPackRoundTrip() {
+        val c = Character.create("沈砚秋").copy(id = "orig", skills = mapOf("侦查" to 70, "聆听" to 55), settled = listOf(SettledGame("g1", Status.initial(Character.create("沈砚秋")))))
+        val imp = Importer { _, _ -> emptyList() }.card("shen.json", com.aicoc.core.importer.CardPack.write(c))
+        val direct = imp.direct!!
+        assertEquals("沈砚秋", direct.name)
+        assertNull(direct.settled)
+        assertFalse(imp.needsAi)
+        assertEquals(70, direct.skills["侦查"])
+        val st = com.aicoc.core.importer.CardPack.toSt(c)
+        assertTrue(st.startsWith(".st 沈砚秋--"))
+        val parsed = com.aicoc.core.importer.Drafts.toCharacter(com.aicoc.core.importer.TextCard.parse(st))
+        assertEquals("沈砚秋", parsed.name)
+        assertEquals(70, parsed.skills["侦查"])
+
+        val seats = listOf(Seat(Seat.KP, "KP", Control.Ai), Seat("p1", "我", Control.Local, c))
+        val log = listOf(
+            GameLog.stamp(0, SceneEvent("码头", "<b>雾气</b>"), Seat.KP),
+            GameLog.stamp(1, MessageEvent(Channel.Narration, "KP", "公开叙述 *斜体*"), Seat.KP),
+            GameLog.stamp(2, MessageEvent(Channel.Narration, "KP", "SECRET_KP", Visibility.Kp), Seat.KP, Visibility.Kp),
+        )
+        val mdPub = com.aicoc.core.data.Transcript.toMarkdown("测试局", RuleSystem.Coc7, seats, log)
+        has("公开叙述", mdPub)
+        lacks("SECRET_KP", mdPub)
+        val mdAll = com.aicoc.core.data.Transcript.toMarkdown("测试局", RuleSystem.Coc7, seats, log, includePrivate = true)
+        has("SECRET_KP", mdAll)
+        has("仅 KP 可见", mdAll)
+        val html = com.aicoc.core.data.Transcript.toHtml("测试局", RuleSystem.Coc7, seats, log)
+        has("&lt;b&gt;雾气&lt;/b&gt;", html)
+        has("<em>斜体</em>", html)
+        lacks("SECRET_KP", html)
+        assertEquals("公开叙述 *斜体*", com.aicoc.core.data.Transcript.plain(log[1], seats))
+    }
 }

@@ -36,7 +36,11 @@ public sealed class SheetPanel : SidePanel
         View = Pad(Ui.Col(12, _who, _top, _search, _bottom));
     }
 
-    private List<Seat> Seats(View v) => [.. v.State.Seats.Where(s => s.Character is not null && (_t.IsKp || _t.Mine.Contains(s.Id)))];
+    private List<Seat> Seats(View v)
+    {
+        var all = v.State.Seats.Where(s => s.Character is not null && (_t is HostTable || _t.IsKp || _t.Mine.Contains(s.Id))).ToList();
+        return [.. all.OrderBy(s => _t.Mine.Contains(s.Id) ? 0 : 1)];
+    }
     private Seat? Current(View v) => Seats(v) is { Count: > 0 } all ? all.Find(s => s.Id == _seat) ?? all[0] : null;
 
     private async Task Roll(Seat seat, string skill)
@@ -77,6 +81,7 @@ public sealed class SheetPanel : SidePanel
         if (c.Rpg is not null)
         {
             RpgSheetView.Top(_top, _t, seat, st);
+            if (_t is HostTable ht) _top.With(Ui.Btn("修正数值", () => PlayDialogs.CorrectStatus(ht, seat), icon: Icon.Edit24).Enabled(!_t.Busy));
             ShowSkills(v);
             return;
         }
@@ -89,6 +94,7 @@ public sealed class SheetPanel : SidePanel
                 .. Attrs.All.Select(k => Stat(seat, Rules.Name(k), c.Attrs[k], $"{c.Attrs[k] / 2}/{c.Attrs[k] / 5}")),
             ]),
             Ui.Muted($"移动 {d.Mov}　体格 {d.Build}　伤害加值 {d.Db}{(Prompts.Flags(st).Any() ? $"\n{string.Join('、', Prompts.Flags(st))}" : "")}"));
+        if (_t is HostTable h) _top.With(Ui.Btn("修正数值", () => PlayDialogs.CorrectStatus(h, seat), icon: Icon.Edit24).Enabled(!_t.Busy));
         ShowSkills(v);
     }
 
@@ -149,48 +155,124 @@ public sealed class CluesPanel : SidePanel
 
 public sealed class ModulePanel : SidePanel
 {
+    private readonly HostTable _t;
+    private readonly VStack _index = new() { Spacing = 6, Margin = new(0, 8, 0, 8) };
+    private readonly UiTextBox _text, _search;
+    private string _shown = "", _libSig = "";
+
     public override UIElement View { get; }
 
     public ModulePanel(HostTable t)
     {
-        var m = t.Library.Module;
-        var rules = t.Library.Rules.Select(r => r.Book).ToList();
-        var shown = m?.Text ?? "这一局没有模组。";
-        var text = Ui.Input(shown, _ => { }, multiline: true).Name("模组正文").Story();
-        text.IsReadOnly = true;
-        text.MaxHeight = double.PositiveInfinity;
-        text.VerticalAlignment = VerticalAlignment.Stretch;
-        var index = new VStack { Spacing = 6, Margin = new(0, 8, 0, 8) };
-        var search = Ui.Input("", q =>
-        {
-            var on = q.Trim().Length > 0;
-            index.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
-            text.Text = !on ? shown
-                : string.Join("\n\n———\n\n", new[] { t.Library.SearchModule(q, 6), t.Library.SearchRules(q, 4), t.Library.SearchLore(q, 3) }.Where(x => x.Length > 0)) is { Length: > 0 } r ? r : "没有找到";
-        }, rules.Count > 0 ? "在模组、规则书和资料里查找" : "在模组和资料里查找").Name("查找模组");
-        if (rules.Count > 0)
-            index.Children.Add(Ui.Field("显示", Ui.Select(rules.Select(b => new Option(b.Id, $"规则书《{b.Title}》")).Prepend(new("", "模组")), "", v =>
-            {
-                shown = rules.Find(b => b.Id == v) is not { } b ? m?.Text ?? "这一局没有模组。"
-                    : string.Join("\n\n", new[] { b.Sheet?.ToText() ?? "", string.Join("\n\n", Library.RuleChunks(b).Select(c => c.Heading.Length > 0 ? $"# {c.Heading}\n{c.Text}" : c.Text)) }.Where(x => x.Length > 0));
-                text.Text = shown;
-            })));
-        if (m?.Index is { } x)
-            foreach (var (label, items) in new[] { ("场景", x.Scenes), ("人物", x.Npcs), ("线索", x.Clues) })
-                if (items.Count > 0) index.Children.Add(Ui.LazyFold($"{label}（{items.Count}）", () => Ui.Col(6, items.Select(UIElement? (i) => Ui.Col(0, Ui.Row(Ui.Btn(i.Name, () => search.Text = i.Name)), Ui.Muted(i.Note))))));
+        _t = t;
+        _text = Ui.Input("", _ => { }, multiline: true).Name("模组正文").Story();
+        _text.IsReadOnly = true;
+        _text.MaxHeight = double.PositiveInfinity;
+        _text.VerticalAlignment = VerticalAlignment.Stretch;
+        _search = Ui.Input("", q => ShowSearch(q), "在模组和资料里查找").Name("查找模组");
         var g = new Grid { Margin = new(14, 4, 14, 14) };
         g.RowDefinitions.Add(new() { Height = GridLength.Auto });
         g.RowDefinitions.Add(new() { Height = GridLength.Auto });
         g.RowDefinitions.Add(new());
-        foreach (var (e, row) in new (UIElement, int)[] { (search, 0), (index, 1), (text, 2) })
+        foreach (var (e, row) in new (UIElement, int)[] { (_search, 0), (_index, 1), (_text, 2) })
         {
             Grid.SetRow(e, row);
             g.Children.Add(e);
         }
         View = g;
+        Rebuild();
     }
 
-    public override void Update(View v) { }
+    private void Rebuild()
+    {
+        var m = _t.Library.Module;
+        var rules = _t.Library.Rules.Select(r => r.Book).ToList();
+        _libSig = $"{m?.Id}|{string.Join(',', rules.Select(r => r.Id))}";
+        _shown = m?.Text ?? "这一局没有模组。";
+        _search.PlaceholderText = rules.Count > 0 ? "在模组、规则书和资料里查找" : "在模组和资料里查找";
+        _index.Children.Clear();
+        if (rules.Count > 0)
+            _index.Children.Add(Ui.Field("显示", Ui.Select(rules.Select(b => new Option(b.Id, $"规则书《{b.Title}》")).Prepend(new("", "模组")), "", v =>
+            {
+                _shown = rules.Find(b => b.Id == v) is not { } b ? m?.Text ?? "这一局没有模组。"
+                    : string.Join("\n\n", new[] { b.Sheet?.ToText() ?? "", string.Join("\n\n", Library.RuleChunks(b).Select(c => c.Heading.Length > 0 ? $"# {c.Heading}\n{c.Text}" : c.Text)) }.Where(x => x.Length > 0));
+                _text.Text = _shown;
+            })));
+        if (m?.Index is { } x)
+            foreach (var (label, items) in new[] { ("场景", x.Scenes), ("人物", x.Npcs), ("线索", x.Clues) })
+                if (items.Count > 0) _index.Children.Add(Ui.LazyFold($"{label}（{items.Count}）", () => Ui.Col(6, items.Select(UIElement? (i) => Ui.Col(0, Ui.Row(Ui.Btn(i.Name, () => _search.Text = i.Name)), Ui.Muted(i.Note))))));
+        ShowSearch(_search.Text);
+    }
+
+    private void ShowSearch(string q)
+    {
+        var on = q.Trim().Length > 0;
+        _index.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+        _text.Text = !on ? _shown
+            : string.Join("\n\n———\n\n", new[] { _t.Library.SearchModule(q, 6), _t.Library.SearchRules(q, 4), _t.Library.SearchLore(q, 3) }.Where(x => x.Length > 0)) is { Length: > 0 } r ? r : "没有找到";
+    }
+
+    public override void Update(View v)
+    {
+        var sig = $"{_t.Library.Module?.Id}|{string.Join(',', _t.Library.Rules.Select(r => r.Book.Id))}";
+        if (sig != _libSig) Rebuild();
+    }
+}
+
+/// <summary>座位管理：换卡、添加、离场、在 AI 与真人之间切换。</summary>
+public sealed class SeatsPanel : SidePanel
+{
+    private readonly HostTable _t;
+    private readonly VStack _body = new() { Spacing = 10 };
+    public override UIElement View { get; }
+
+    public SeatsPanel(HostTable t)
+    {
+        _t = t;
+        View = Pad(_body);
+    }
+
+    public override void Update(View v)
+    {
+        _body.Children.Clear();
+        var s = _t.Session.State;
+        var kp = s.Seats.Find(x => x.Id == Seat.KpId);
+        var kpCtrl = kp?.Control == SeatControl.Ai ? "Ai" : "Local";
+        _body.Children.Add(Ui.Panel("主持人（KP）", null,
+            Ui.Segments([new("Ai", "AI 主持"), new("Local", "真人主持")], kpCtrl, val =>
+            {
+                _ = Ui.Attempt(() => _t.SetKpControl(Enum.Parse<SeatControl>(val)));
+            }),
+            Ui.Muted("切换后下一轮生效。", 12)));
+
+        var players = s.Seats.Where(x => x.Id != Seat.KpId).ToList();
+        _body.Children.Add(Ui.Row(Ui.Text($"角色座位（{players.Count}/8）", 14, true).Grow(120),
+            Ui.Btn("添加座位", () => PlayDialogs.AddSeat(_t), icon: Icon.Add24).Enabled(!_t.Busy && players.Count < 8)));
+
+        foreach (var seat in players)
+        {
+            var ctrlLabel = seat.Control switch { SeatControl.Ai => "AI", SeatControl.Remote => "局域网玩家", _ => "本机玩家" };
+            var flags = seat.Character is not null && s.Status.TryGetValue(seat.Id, out var st) ? string.Join(" · ", Prompts.Flags(st)) : "";
+            UIElement head = seat.Character is { } c
+                ? Ui.Row(Ui.Avatar(c, 36), Ui.Col(2, Ui.Text(c.Name, 14, true), Ui.Muted($"{ctrlLabel} · {seat.Name}", 12), flags.Length > 0 ? Ui.Text(flags, 12, color: "Danger") : null).Grow(100))
+                : Ui.Col(2, Ui.Text(seat.Name, 14, true), Ui.Muted($"{ctrlLabel} · 等待自带角色卡", 12));
+            var controls = Ui.Row(
+                Ui.Segments([new("Local", "本机"), new("Ai", "AI"), new("Remote", "局域网")], seat.Control.ToString(), val =>
+                {
+                    var next = Enum.Parse<SeatControl>(val);
+                    if (next == seat.Control) return;
+                    _ = Ui.Attempt(() => _t.UpdateSeat(seat.Id, next, seat.Name, seat.Character));
+                }),
+                Ui.Btn(seat.Character is null ? "选卡" : "换卡", () => PlayDialogs.EditSeat(_t, seat)).Enabled(!_t.Busy),
+                Ui.Btn("改称呼", () => PlayDialogs.RenameSeat(_t, seat)).Enabled(!_t.Busy),
+                Ui.Btn("离场", async () =>
+                {
+                    if (!await Shell.Current.Confirm($"让“{seat.DisplayName}”离场？", "这个座位会从当前行动队列移除，已经发生的历史记录保留。", "离场", true)) return;
+                    await _t.RemoveSeat(seat.Id);
+                }, Look.Danger).Enabled(!_t.Busy));
+            _body.Children.Add(Ui.Box(Ui.Col(8, head, controls), "Panel2", null, 12, 6));
+        }
+    }
 }
 
 /// <summary>只有真人 KP 能看到的 AI 助理。</summary>
@@ -346,9 +428,10 @@ public sealed class KpToolsPanel : SidePanel
     private readonly Dictionary<string, string> _values = [];
     private readonly VStack _form = new() { Spacing = 10 };
     private readonly Flow _flow = new();
-    private readonly Form[] _forms;
+    private readonly ContentControl _tabsHost = new() { Focusable = false };
+    private Form[] _forms;
     private Form _now;
-    private string _sig = "";
+    private string _sig = "", _libSig = "";
 
     private readonly TextBlock _flowTitle = Ui.Text("流程", 14, true);
 
@@ -357,14 +440,22 @@ public sealed class KpToolsPanel : SidePanel
     public KpToolsPanel(HostTable t)
     {
         _t = t;
-        _forms = t.System switch { RuleSystem.Dnd5e => DndForms, RuleSystem.Cpred => CpForms, RuleSystem.Custom => Free(t.Library.Check), _ => CocForms };
+        _forms = FormsFor(t);
         _now = _forms[0];
-        View = Pad(Ui.Col(14, Ui.Segments(_forms.Select(f => new Option(f.Name, f.Label)), _now.Name, n =>
+        RebuildTabs();
+        View = Pad(Ui.Col(14, _tabsHost, _form, _flowTitle, _flow));
+        Build();
+    }
+
+    private static Form[] FormsFor(HostTable t) => t.System switch { RuleSystem.Dnd5e => DndForms, RuleSystem.Cpred => CpForms, RuleSystem.Custom => Free(t.Library.Check), _ => CocForms };
+    private void RebuildTabs()
+    {
+        _libSig = string.Join(',', _t.Library.Rules.Select(r => r.Book.Id));
+        _tabsHost.Content = Ui.Segments(_forms.Select(f => new Option(f.Name, f.Label)), _now.Name, n =>
         {
             _now = _forms.First(f => f.Name == n);
             Build();
-        }), _form, _flowTitle, _flow));
-        Build();
+        });
     }
 
     private List<Seat> People => [.. Core.Engine.Actions.Investigators(_t.Session.State)];
@@ -373,6 +464,14 @@ public sealed class KpToolsPanel : SidePanel
 
     public override void Update(View v)
     {
+        var libSig = string.Join(',', _t.Library.Rules.Select(r => r.Book.Id));
+        if (_t.System == RuleSystem.Custom && libSig != _libSig)
+        {
+            _forms = FormsFor(_t);
+            _now = Array.Find(_forms, f => f.Name == _now.Name) ?? _forms[0];
+            RebuildTabs();
+            Build();
+        }
         var sig = string.Join(',', People.Select(p => p.Id + p.DisplayName));
         if (sig != _sig) Build();
         _sig = sig;
@@ -552,5 +651,188 @@ internal static class PlayDialogs
                 return Ui.Line(Ui.Col(4, Ui.Head(x.DisplayName, 15), stats, result), settle);
             }),
         ]));
+    }
+
+    public static async Task CorrectStatus(HostTable t, Seat seat)
+    {
+        var c = seat.Character!;
+        var before = t.Session.State.Status[seat.Id];
+        var coc = c.Rpg is null;
+        var cp = c.System == RuleSystem.Cpred;
+        int hp = before.Hp, mp = before.Mp, san = before.San, luck = before.Luck;
+        var major = before.MajorWound;
+        var life = before.Life;
+        var sanity = before.Sanity;
+        var conditions = string.Join('、', before.Conditions);
+        var items = string.Join('、', before.Items);
+        var tempHp = before.Rpg?.TempHp ?? 0;
+        var armor = cp ? RpgRules.ArmorOf(c, before) : 0;
+        var headArmor = cp ? RpgRules.ArmorOf(c, before, true) : 0;
+        var res = new Dictionary<string, int>(before.Rpg?.Resources ?? []);
+        var reason = "";
+
+        var fields = new Columns { MinColumn = 130, Spacing = 10 };
+        fields.Children.Add(Ui.Field($"生命（上限 {c.Derived.HpMax}）", Ui.Number(hp, v => hp = v, 0, 999)));
+        if (coc)
+        {
+            fields.Children.Add(Ui.Field($"理智（上限 {c.SanMax}）", Ui.Number(san, v => san = v, 0, 99)));
+            fields.Children.Add(Ui.Field($"魔法（上限 {c.Derived.MpMax}）", Ui.Number(mp, v => mp = v, 0, 999)));
+            fields.Children.Add(Ui.Field("幸运", Ui.Number(luck, v => luck = v, 0, 99)));
+        }
+        else if (cp)
+        {
+            fields.Children.Add(Ui.Field("幸运", Ui.Number(luck, v => luck = v, 0, 99)));
+            fields.Children.Add(Ui.Field($"躯干护甲（上限 {c.Rpg!.Armor}）", Ui.Number(armor, v => armor = v, 0, Math.Max(0, c.Rpg.Armor))));
+            fields.Children.Add(Ui.Field($"头部护甲（上限 {c.Rpg.HeadArmor}）", Ui.Number(headArmor, v => headArmor = v, 0, Math.Max(0, c.Rpg.HeadArmor))));
+        }
+        else if (c.System == RuleSystem.Dnd5e)
+            fields.Children.Add(Ui.Field("临时生命", Ui.Number(tempHp, v => tempHp = v, 0, 999)));
+
+        fields.Children.Add(Ui.Field("存活状态", Ui.Select([new("Ok", "正常"), new("Unconscious", "昏迷"), new("Dying", "濒死"), new("Dead", "死亡")], life.ToString(), v => life = Enum.Parse<LifeState>(v))));
+        if (coc)
+            fields.Children.Add(Ui.Field("神智状态", Ui.Select([new("Ok", "正常"), new("Temporary", "临时疯狂"), new("Indefinite", "不定期疯狂"), new("Permanent", "永久疯狂")], sanity.ToString(), v => sanity = Enum.Parse<Sanity>(v))));
+        if (c.Rpg is { } rpg)
+            foreach (var def in rpg.Resources)
+            {
+                var k = def.Name;
+                fields.Children.Add(Ui.Field($"{k}（上限 {def.Max}）", Ui.Number(res.GetValueOrDefault(k, def.Cur), v => res[k] = v, 0, Math.Max(0, def.Max))));
+            }
+
+        var body = Ui.Col(12,
+            Ui.Muted("记录里会注明这是手动修正，不会自动触发重伤或昏迷检定。"),
+            fields,
+            coc || cp ? Ui.Check("重伤", major, v => major = v) : null,
+            Ui.Field("异常状态", Ui.Input(conditions, v => conditions = v, "用逗号分隔，留空为无", 400)),
+            Ui.Field("携带物品", Ui.Input(items, v => items = v, "用逗号分隔，留空为无", 1000, true)),
+            Ui.Field("备注（可选）", Ui.Input(reason, v => reason = v, "例如：AI 少算了治疗", 200)));
+
+        await Shell.Current.Dialog($"修正 {seat.DisplayName} 的数值", body, "应用修正", async () =>
+        {
+            static List<string> SplitList(string raw) => [.. raw.Split(',', '，', '、', '\n').Select(x => x.Trim()).Where(x => x.Length > 0)];
+            var nextRpg = c.Rpg is { } r ? (before.Rpg ?? new()) with
+            {
+                TempHp = tempHp,
+                ArmorLost = cp ? Math.Clamp(r.Armor - armor, 0, Math.Max(0, r.Armor)) : before.Rpg?.ArmorLost ?? 0,
+                HeadArmorLost = cp ? Math.Clamp(r.HeadArmor - headArmor, 0, Math.Max(0, r.HeadArmor)) : before.Rpg?.HeadArmorLost ?? 0,
+                Resources = res,
+            } : null;
+            var target = before with
+            {
+                Hp = hp, Mp = mp, San = san, Luck = luck, MajorWound = major, Life = life, Sanity = sanity,
+                Conditions = SplitList(conditions), Items = SplitList(items), Rpg = nextRpg,
+            };
+            await t.Session.CorrectStatus(seat.Id, target, reason);
+            Shell.Current.Toast("已修正");
+        }, 560, "取消");
+    }
+
+    public static async Task Settings(HostTable t)
+    {
+        var g = t.Game;
+        var title = g.Title;
+        var module = g.ModuleId ?? "";
+        var house = g.House;
+        var selected = new HashSet<string>(g.BookIds);
+        var models = new Dictionary<string, string>(g.Models);
+        var books = Program.Services.Store.Books().Where(b => b.System is null || b.System == g.System).ToList();
+        var profiles = Program.Services.Store.Profiles();
+        var stories = books.Where(b => b.Role == BookRole.Story).ToList();
+        var rules = books.Where(b => b.Role == BookRole.Rules).ToList();
+        VStack? Choose(string label, List<Book> of) => of.Count == 0 ? null
+            : Ui.Col(6, [Ui.Text(label, 14, true), .. of.Select(b => Ui.Check(b.Title, selected.Contains(b.Id), v => _ = v ? selected.Add(b.Id) : selected.Remove(b.Id)))]);
+
+        Option[] ModelOpts() => [new("", "按设置"), .. profiles.Select(p => new Option(p.Id, p.Name))];
+        UIElement ModelField(string role, string label) => Ui.Field(label, Ui.Select(ModelOpts(), models.GetValueOrDefault(role, ""), v =>
+        {
+            if (v.Length > 0) models[role] = v;
+            else models.Remove(role);
+        }));
+
+        await Shell.Current.Dialog("本局设置", Ui.Col(12,
+            Ui.Muted("修改后从下一轮开始生效，不会改动已经发生的记录。"),
+            Ui.Field("存档名称", Ui.Input(title, v => title = v, max: 60)),
+            profiles.Count > 0 ? Ui.Fields(ModelField("kp", "KP 模型"), ModelField("player", "AI 队友模型"), ModelField("summary", "摘要模型")) : null,
+            Ui.Field("模组", Ui.Select(books.Where(b => b.Role == BookRole.Module).Select(b => new Option(b.Id, b.Title)).Prepend(new("", "无")), module, v => module = v)),
+            Choose("规则书", rules),
+            Choose("故事书", stories),
+            Ui.Field("给 AI 的额外要求", Ui.Input(house, v => house = v, max: 4000, multiline: true))),
+            "保存", () =>
+            {
+                t.UpdateGame(g with { Title = title, ModuleId = module.Length > 0 ? module : null, BookIds = [.. selected], Models = models, House = house });
+                Shell.Current.Toast("本局设置已保存，下一轮起生效");
+                return Task.CompletedTask;
+            }, 600, "取消");
+    }
+
+    public static async Task Summary(HostTable t)
+    {
+        if (!t.IsKp && !await Shell.Current.Confirm("可能包含剧透", "前情摘要包含 KP 视角的信息，可能剧透模组内幕和隐藏线索。确定要查看吗？", "仍要查看")) return;
+        var cur = t.Session.State.Summary;
+        var text = cur?.Text ?? "";
+        var box = Ui.Input(text, v => text = v, "还没有生成前情摘要，可以在这里手动编写。", 20000, true).Name("前情摘要").Story();
+        box.MinHeight = 200;
+        await Shell.Current.Dialog("前情摘要", Ui.Col(10,
+            Ui.Muted(cur is { UpToSeq: > 0 } ? $"已压缩到第 {cur.UpToSeq} 条记录。修改后仅 KP 可见，下一轮 AI 将使用新的摘要。" : "当前还没有自动生成前情摘要，也可以手动补充。"),
+            box), "保存", async () =>
+        {
+            await t.Session.SetSummary(text);
+            Shell.Current.Toast("前情摘要已保存");
+        }, 640, "关闭");
+    }
+
+    public static async Task Export(Table t)
+    {
+        var fmt = "md";
+        var includePrivate = false;
+        await Shell.Current.Dialog("导出记录", Ui.Col(12,
+            Ui.Field("格式", Ui.Segments([new("md", "Markdown（.md）"), new("html", "网页（.html）")], fmt, v => fmt = v)),
+            Ui.Check("包含私密内容", includePrivate, v => includePrivate = v),
+            Ui.Muted("默认不包含私密内容。网页文件可直接在浏览器里打开和打印。")),
+            "导出", () =>
+            {
+                var v = t.View;
+                var ext = fmt == "html" ? "html" : "md";
+                var text = fmt == "html"
+                    ? AiCoc.Core.Data.Transcript.ToHtml(t.Title, t.System, v.State.Seats, v.Log, includePrivate)
+                    : AiCoc.Core.Data.Transcript.ToMarkdown(t.Title, t.System, v.State.Seats, v.Log, includePrivate);
+                var filter = fmt == "html" ? "网页文件|*.html" : "Markdown 文件|*.md";
+                if (Ui.SaveFile($"{t.Title}.{ext}", System.Text.Encoding.UTF8.GetBytes(text), filter)) Shell.Current.Toast("记录已导出");
+                return Task.CompletedTask;
+            }, 460, "取消");
+    }
+
+    public static async Task AddSeat(HostTable t)
+    {
+        var cards = Program.Services.Store.Characters().Where(c => c.System == t.System).ToList();
+        var control = SeatControl.Ai;
+        var cardId = cards.FirstOrDefault()?.Id ?? "";
+        var name = "";
+        await Shell.Current.Dialog("添加座位", Ui.Col(12,
+            Ui.Field("由谁扮演", Ui.Segments([new("Ai", "AI"), new("Local", "本机玩家"), new("Remote", "局域网玩家")], control.ToString(), v => control = Enum.Parse<SeatControl>(v))),
+            Ui.Field("角色卡", Ui.Select(cards.Select(c => new Option(c.Id, c.Name)).Prepend(new("", control == SeatControl.Remote ? "由加入者自带" : "请选择")), cardId, v => cardId = v)),
+            Ui.Field("玩家称呼（可选）", Ui.Input(name, v => name = v, max: 40))),
+            "添加", async () => await t.AddSeat(control, name, cards.Find(c => c.Id == cardId)), 480, "取消");
+    }
+
+    public static async Task EditSeat(HostTable t, Seat seat)
+    {
+        var cards = Program.Services.Store.Characters().Where(c => c.System == t.System).ToList();
+        var cardId = seat.Character?.Id ?? cards.FirstOrDefault()?.Id ?? "";
+        await Shell.Current.Dialog($"为 {seat.DisplayName} 更换角色卡", Ui.Col(12,
+            seat.Character is not null ? Ui.Muted("换卡后新角色会按新卡的初始状态入场。如需保留旧角色本局的变化，请先在“结团”里结算。") : null,
+            Ui.Field("角色卡", Ui.Select(cards.Select(c => new Option(c.Id, c.Occupation.Length > 0 ? $"{c.Name}（{c.Occupation}）" : c.Name)).Prepend(new("", "请选择")), cardId, v => cardId = v))),
+            "确定", async () =>
+            {
+                var card = cards.Find(c => c.Id == cardId) ?? throw new CocException("请先选择角色卡");
+                await t.UpdateSeat(seat.Id, seat.Control, seat.Name, card);
+                Shell.Current.Toast("已更换角色卡");
+            }, 480, "取消");
+    }
+
+    public static async Task RenameSeat(HostTable t, Seat seat)
+    {
+        var name = seat.Name;
+        await Shell.Current.Dialog("修改称呼", Ui.Col(12, Ui.Field("玩家称呼", Ui.Input(name, v => name = v, max: 40))),
+            "保存", async () => await t.UpdateSeat(seat.Id, seat.Control, name, seat.Character), 420, "取消");
     }
 }

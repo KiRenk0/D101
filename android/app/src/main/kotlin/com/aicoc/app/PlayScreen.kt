@@ -111,17 +111,25 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
     private var stick by mutableStateOf(true)
     private val composer = Composer(this) { stick = true }
     private val sheet = SheetPanel(this)
+    private val toolsPanel = host?.let { KpTools(this, it) }
+    private val seatsPanel = host?.let { SeatsPanel(this, it) }
+    private val modulePanel = host?.let { ModulePanel(this, it) }
+    private val helperPanel = host?.let { HelperPanel(this, it) }
 
     private class SideTab(val id: String, val label: String, val body: @Composable () -> Unit)
 
-    private val side: List<SideTab> = buildList {
-        val tools = host?.takeIf { t.isKp }
-        if (tools != null) KpTools(this@PlayScreen, tools).let { add(SideTab("tools", "主持") { it.View() }) }
-        add(SideTab("sheet", "角色") { sheet.View() })
-        add(SideTab("clues", "线索") { CluesPanel(this@PlayScreen) })
-        if (tools != null) {
-            ModulePanel(this@PlayScreen, tools).let { add(SideTab("module", "模组") { it.View() }) }
-            HelperPanel(this@PlayScreen, tools).let { add(SideTab("helper", "助理") { it.View() }) }
+    private val isKp by derivedStateOf { tick.let { t.isKp } }
+
+    private val side by derivedStateOf {
+        buildList {
+            if (isKp && toolsPanel != null) add(SideTab("tools", "主持") { toolsPanel.View() })
+            add(SideTab("sheet", "角色") { sheet.View() })
+            add(SideTab("clues", "线索") { CluesPanel(this@PlayScreen) })
+            if (seatsPanel != null) add(SideTab("seats", "座位") { seatsPanel.View() })
+            if (isKp && modulePanel != null && helperPanel != null) {
+                add(SideTab("module", "模组") { modulePanel.View() })
+                add(SideTab("helper", "助理") { helperPanel.View() })
+            }
         }
     }
     private var tab by mutableStateOf("talk")
@@ -142,7 +150,40 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
     }
 
     @Composable
-    override fun Actions(row: RowScope) = IconBtn(Icons.Flag, "结团") { app.open(EndScreen(app, this)) }
+    override fun Actions(row: RowScope) {
+        IconBtn(Icons.Flag, "结团") { app.open(EndScreen(app, this)) }
+        MoreMenu(
+            "更多",
+            buildList {
+                host?.let { h ->
+                    add("本局设置" to { app.open(GameSettingsScreen(app, h)) })
+                    add("前情摘要" to {
+                        if (!t.isKp && !app.confirm("可能包含剧透", "前情摘要包含 KP 视角的信息，可能剧透模组内幕和隐藏线索。确定要查看吗？", "仍要查看")) return@to
+                        app.open(SummaryScreen(app, h))
+                    })
+                }
+                add("导出记录" to { exportLog() })
+            },
+        )
+    }
+
+    private suspend fun exportLog() {
+        var fmt = "md"
+        var includePrivate = false
+        val ok = app.confirm("导出记录", "默认不包含私密内容。网页文件可直接在浏览器里打开和打印。", "导出") {
+            Segments(listOf("md" to "Markdown（.md）", "html" to "网页（.html）"), fmt) { fmt = it }
+            CheckRow("包含私密内容", includePrivate, Modifier.fillMaxWidth()) { includePrivate = it }
+        }
+        if (!ok) return
+        val v = view
+        val ext = if (fmt == "html") "html" else "md"
+        val text = if (fmt == "html") {
+            com.aicoc.core.data.Transcript.toHtml(t.title, t.system, v.state.seats, v.log, includePrivate)
+        } else {
+            com.aicoc.core.data.Transcript.toMarkdown(t.title, t.system, v.state.seats, v.log, includePrivate)
+        }
+        if (app.saveFile("${t.title}.$ext", text.toByteArray(Charsets.UTF_8))) app.say("记录已导出")
+    }
 
     @Composable
     override fun Content(pad: PaddingValues) {
@@ -159,13 +200,16 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
                 Column(Modifier.weight(1f)) { Talk() }
                 VerticalDivider()
                 Column(Modifier.width(380.dp)) {
-                    if (tab == "talk") tab = side[0].id
+                    val active = if (tab == "talk" || side.none { it.id == tab }) side[0].id else tab
+                    if (active != tab) tab = active
                     Tabs(side.map { it.id to it.label })
-                    side.find { it.id == tab }?.body?.invoke()
+                    side.find { it.id == active }?.body?.invoke()
                 }
             } else {
+                val active = if (tab != "talk" && side.none { it.id == tab }) "talk" else tab
+                if (active != tab) tab = active
                 Tabs(listOf("talk" to "对话") + side.map { it.id to it.label })
-                if (tab == "talk") Talk() else side.find { it.id == tab }?.body?.invoke()
+                if (active == "talk") Talk() else side.find { it.id == active }?.body?.invoke()
             }
         }
     }
@@ -352,7 +396,8 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
             return
         }
         var menu by remember { mutableStateOf(false) }
-        Box(Modifier.fillMaxWidth().then(if (host == null) Modifier else Modifier.combinedClickable(onLongClickLabel = "撤回", onLongClick = { menu = true }) {})) {
+        val copyText = com.aicoc.core.data.Transcript.plain(ev, s.seats)
+        Box(Modifier.fillMaxWidth().combinedClickable(onLongClickLabel = "操作", onLongClick = { menu = true }) {}) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 EventBody(row, s, ::who)
                 if (ev.vis != Visibility.Public) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -361,12 +406,17 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
                 }
             }
             DropdownMenu(menu, { menu = false }) {
-                DropdownMenuItem({ Text("撤回到这里之前") }, {
+                if (copyText.isNotEmpty()) DropdownMenuItem({ Text("复制文字") }, {
+                    menu = false
+                    app.copyText(copyText)
+                    app.say("已复制")
+                })
+                if (host != null) DropdownMenuItem({ Text("撤回到这里之前") }, {
                     menu = false
                     val own = (ev as? MessageEvent)?.takeIf { it.by in t.mine }
                     task {
                         if (!app.confirm("撤回到这里之前？", "这一条以及之后的所有内容都会作废，包括掷骰和伤害。${if (own == null) "" else "你的原文会放回输入框，可以改了再发。"}", "撤回", true)) return@task
-                        host!!.session.retractFrom(ev.seq)
+                        host.session.retractFrom(ev.seq)
                         if (own != null) composer.takeBack(own)
                     }
                 })

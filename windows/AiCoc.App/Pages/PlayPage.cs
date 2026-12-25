@@ -18,12 +18,16 @@ public sealed class PlayPage : PageView
     private readonly VStack _entries = new() { Spacing = 12 };
     private readonly VStack _tail = new() { Spacing = 12 };
     private readonly ScrollViewer _scroll;
+    private readonly UiButton _toBottom;
+    private readonly Flow _tabs = new() { Spacing = 4, Margin = new(14, 12, 14, 8) };
     private readonly ContentControl _side = new() { Focusable = false };
     private readonly List<(string Id, string Label, SidePanel Panel)> _panels = [];
     private readonly List<string> _keys = [];
     private readonly HashSet<string> _opened = [];
     private readonly Composer _composer;
-    private SidePanel _panel;
+    private SidePanel _panel = null!;
+    private string _activeTab = "";
+    private bool? _wasKp;
     private TextBlock? _draftText;
     private string? _pushing;
     private int _count = PageSize;
@@ -38,26 +42,65 @@ public sealed class PlayPage : PageView
         _log.Children.Add(_tail);
         _scroll = Ui.Scroll(_log);
         _scroll.Padding = new(20, 12, 20, 16);
+        _toBottom = Ui.Btn("回到最新", () =>
+        {
+            _stick = true;
+            _scroll.ScrollToEnd();
+            UpdateToBottom();
+        }, Look.Primary, Icon.ArrowDown24);
+        _toBottom.HorizontalAlignment = HorizontalAlignment.Center;
+        _toBottom.VerticalAlignment = VerticalAlignment.Bottom;
+        _toBottom.Margin = new(0, 0, 0, 14);
+        _toBottom.Visibility = Visibility.Collapsed;
         _scroll.ScrollChanged += (_, e) =>
         {
             if (e.ExtentHeightChange == 0 && e.ViewportHeightChange == 0) _stick = _scroll.VerticalOffset >= _scroll.ScrollableHeight - 60;
             else if (_stick) _scroll.ScrollToEnd();
+            UpdateToBottom();
         };
-        _composer = new(table, () => _stick = true);
+        _composer = new(table, () =>
+        {
+            _stick = true;
+            UpdateToBottom();
+        });
 
-        if (_host is not null && table.IsKp) _panels.Add(("tools", "主持", new KpToolsPanel(_host)));
-        _panels.Add(("sheet", "角色", new SheetPanel(table)));
-        _panels.Add(("clues", "线索", new CluesPanel(table)));
-        if (_host is not null && table.IsKp)
+        RebuildPanels();
+        Content = Layout();
+        _t.Changed += Schedule;
+        _t.Notice += Notice;
+    }
+
+    private void UpdateToBottom() => _toBottom.Visibility = !_stick && _scroll.ScrollableHeight > 60 ? Visibility.Visible : Visibility.Collapsed;
+
+    private void RebuildPanels()
+    {
+        var isKp = _t.IsKp;
+        if (_wasKp == isKp && _panels.Count > 0) return;
+        _wasKp = isKp;
+        _panels.Clear();
+        if (_host is not null && isKp) _panels.Add(("tools", "主持", new KpToolsPanel(_host)));
+        _panels.Add(("sheet", "角色", new SheetPanel(_t)));
+        _panels.Add(("clues", "线索", new CluesPanel(_t)));
+        if (_host is not null) _panels.Add(("seats", "座位", new SeatsPanel(_host)));
+        if (_host is not null && isKp)
         {
             _panels.Add(("module", "模组", new ModulePanel(_host)));
             _panels.Add(("helper", "助理", new HelperPanel(_host)));
         }
-        _panel = _panels[0].Panel;
+        var picked = _panels.Find(p => p.Id == _activeTab);
+        if (picked.Panel is null) picked = _panels[0];
+        _activeTab = picked.Id;
+        _panel = picked.Panel;
+        _panel.Update(_t.View);
         _side.Content = _panel.View;
-        Content = Layout();
-        _t.Changed += Schedule;
-        _t.Notice += Notice;
+        _tabs.Children.Clear();
+        _tabs.Children.Add(Ui.Segments(_panels.Select(p => new Option(p.Id, p.Label)), _activeTab, id =>
+        {
+            _activeTab = id;
+            _panel = _panels.Find(p => p.Id == id).Panel;
+            _panel.Update(_t.View);
+            _side.Content = _panel.View;
+        }));
     }
 
     public override string Title => _t.View.State.Scene?.Title ?? _t.Title;
@@ -67,7 +110,13 @@ public sealed class PlayPage : PageView
     {
         get
         {
-            if (_host is not null) yield return Ui.Btn(_host.Room is { } r ? $"房间 {r.SeatedCount} 人" : "开房", () => PlayDialogs.Room(_host), icon: Icon.PeopleTeam24);
+            if (_host is not null)
+            {
+                yield return Ui.Btn("本局设置", () => PlayDialogs.Settings(_host), icon: Icon.Settings24);
+                yield return Ui.Btn("前情摘要", () => PlayDialogs.Summary(_host), icon: Icon.DocumentText24);
+                yield return Ui.Btn(_host.Room is { } r ? $"房间 {r.SeatedCount} 人" : "开房", () => PlayDialogs.Room(_host), icon: Icon.PeopleTeam24);
+            }
+            yield return Ui.Btn("导出记录", () => PlayDialogs.Export(_t), icon: Icon.ArrowUpload24);
             yield return Ui.Btn("结团", () => PlayDialogs.End(_t), icon: Icon.Flag24);
         }
     }
@@ -101,23 +150,20 @@ public sealed class PlayPage : PageView
         }
         Border Pane(UIElement child, Thickness line) => new Border { Child = child, BorderThickness = line }.Res(Border.BackgroundProperty, "Panel").Res(Border.BorderBrushProperty, "Line");
 
-        var tabs = Ui.Segments(_panels.Select(p => new Option(p.Id, p.Label)), _panels[0].Id, id =>
-        {
-            _panel = _panels.Find(p => p.Id == id).Panel;
-            _panel.Update(_t.View);
-            _side.Content = _panel.View;
-        });
-        tabs.Margin = new(14, 12, 14, 8);
         var side = new DockPanel();
-        DockPanel.SetDock(tabs, Dock.Top);
-        side.Children.Add(tabs);
+        DockPanel.SetDock(_tabs, Dock.Top);
+        side.Children.Add(_tabs);
         side.Children.Add(_side);
+
+        var logHost = new Grid();
+        logHost.Children.Add(_scroll);
+        logHost.Children.Add(_toBottom);
 
         var talk = new DockPanel();
         var input = Pane(_composer.View, new(0, 1, 0, 0));
         DockPanel.SetDock(input, Dock.Bottom);
         talk.Children.Add(input);
-        talk.Children.Add(_scroll);
+        talk.Children.Add(logHost);
 
         Put(_banner, 0, 0, 3);
         Put(Pane(Ui.Scroll(_party), new(0, 1, 1, 0)), 1, 0);
@@ -141,11 +187,14 @@ public sealed class PlayPage : PageView
         _pending = false;
         if (_closed) return;
         var v = _t.View;
+        RebuildPanels();
         UpdateBanner();
         UpdateLog(v);
         UpdateTail(v);
         _composer.Update(v);
-        var sig = $"{v.Log.Count}|{_t.Busy}|{v.State.Seats.Count}";
+        var seatSig = string.Join(',', v.State.Seats.Select(x => $"{x.Id}:{x.DisplayName}:{x.Control}"));
+        var libSig = _host is null ? "" : $"{_host.Game.ModuleId}|{string.Join(',', _host.Game.BookIds)}|{_host.Game.House.Length}";
+        var sig = $"{v.Log.Count}|{_t.Busy}|{_t.IsKp}|{seatSig}|{libSig}";
         if (sig != _stateSig)
         {
             _stateSig = sig;
@@ -228,7 +277,7 @@ public sealed class PlayPage : PageView
         var more = items.Count > _count;
         if (more) items = items[^_count..];
         bool CanPush(CheckEvent c) => c.SeatId is { } id && id != Seat.KpId && _t.Mine.Contains(id) && !c.Final && !c.Pushed && !c.Vis.IsKp && c.SkillName != "幸运" && checks[c.CheckId].Last().Id == c.Id && Rules.CanPush(c.Result) && !_t.Busy;
-        var next = items.Select(e => ($"{e.Id}|{(e is CheckEvent c && CanPush(c) ? _pushing == c.Id ? 2 : 1 : 0)}|{_opened.Contains(e.Id)}", Event: (GameEvent?)e)).ToList();
+        var next = items.Select(e => ($"{e.Id}|{(e is CheckEvent c && CanPush(c) ? _pushing == c.Id ? 2 : 1 : 0)}|{_opened.Contains(e.Id)}|{_t.IsKp}", Event: (GameEvent?)e)).ToList();
         if (more) next.Insert(0, ("more", null));
 
         // 只重建从第一处不同开始的部分
@@ -315,27 +364,35 @@ public sealed class PlayPage : PageView
         };
         if (!ev.Vis.IsPublic)
             body = Ui.Col(4, body, Ui.Row(Ui.Text(ev.Vis.IsKp ? "仅 KP 可见" : $"仅 {only} 可见", 12, color: "Mark"), shared ? Ui.Btn("收起", () => Reveal(ev.Id, false)) : null));
-        if (_host is null) return body;
 
-        // 鼠标移上来时显示撤回按钮
-        var own = ev as MessageEvent is { } said && _t.Mine.Contains(said.By) ? said : null;
-        var undo = Ui.IconBtn(Icon.ArrowUndo24, "撤回到这里之前", async () =>
+        // 鼠标移上来时显示复制与撤回按钮
+        var copyText = AiCoc.Core.Data.Transcript.Plain(ev, s.Seats);
+        var actions = new Flow { Spacing = 2, VerticalAlignment = VerticalAlignment.Top, Opacity = 0.3 };
+        if (copyText.Length > 0)
+            actions.Children.Add(Ui.IconBtn(Icon.Copy24, "复制这条内容", () =>
+            {
+                Clipboard.SetText(copyText);
+                Shell.Toast("已复制");
+                return Task.CompletedTask;
+            }));
+        if (_host is not null)
         {
-            if (!await Shell.Confirm("撤回到这里之前？", $"这一条以及之后的所有内容都会作废，包括掷骰和伤害。{(own is null ? "" : "你的原文会放回输入框，可以改了再发。")}", "撤回", true)) return;
-            await _host.Session.RetractFrom(ev.Seq);
-            if (own is not null) _composer.TakeBack(own);
-        });
-        undo.HorizontalAlignment = HorizontalAlignment.Right;
-        undo.VerticalAlignment = VerticalAlignment.Top;
-        undo.Opacity = 0.3;
+            var own = ev as MessageEvent is { } said && _t.Mine.Contains(said.By) ? said : null;
+            actions.Children.Add(Ui.IconBtn(Icon.ArrowUndo24, "撤回到这里之前", async () =>
+            {
+                if (!await Shell.Confirm("撤回到这里之前？", $"这一条以及之后的所有内容都会作废，包括掷骰和伤害。{(own is null ? "" : "你的原文会放回输入框，可以改了再发。")}", "撤回", true)) return;
+                await _host.Session.RetractFrom(ev.Seq);
+                if (own is not null) _composer.TakeBack(own);
+            }));
+        }
         var g = new Grid { Background = Brushes.Transparent };
         g.ColumnDefinitions.Add(new());
         g.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         g.Children.Add(body);
-        Grid.SetColumn(undo, 1);
-        g.Children.Add(undo);
-        g.MouseEnter += (_, _) => undo.Opacity = 1;
-        g.MouseLeave += (_, _) => undo.Opacity = 0.3;
+        Grid.SetColumn(actions, 1);
+        g.Children.Add(actions);
+        g.MouseEnter += (_, _) => actions.Opacity = 1;
+        g.MouseLeave += (_, _) => actions.Opacity = 0.3;
         return g;
     }
 
@@ -514,7 +571,7 @@ internal sealed class Composer
         var aiKp = s.Seats.Find(x => x.Id == Seat.KpId)?.Control == SeatControl.Ai;
         var last = s.Events.OfType<MessageEvent>().LastOrDefault();
         var mates = _host?.Mates.Count ?? 0;
-        var sig = $"{me?.Id}|{_mode}|{string.Join(',', s.Seats.Select(x => x.Id + x.DisplayName + x.Control))}|{_t.Busy}|{last is null}|{last?.By}|{mates}";
+        var sig = $"{me?.Id}|{_mode}|{string.Join(',', s.Seats.Select(x => x.Id + x.DisplayName + x.Control))}|{_t.Busy}|{last is null}|{last?.By}|{mates}|{_host?.CanRewrite}|{_host?.TurnHasMechanics}";
         if (sig == _sig) return;
         _sig = sig;
         _tools.Children.Clear();
@@ -561,7 +618,18 @@ internal sealed class Composer
             if (_host is not null) Add(Ui.Btn("停止", _host.Stop, Look.Danger, Icon.Stop24));
             return;
         }
-        if (_host is not null && aiKp && last?.By == Seat.KpId) Add(Ui.Btn("重新生成", _host.Regenerate, icon: Icon.ArrowClockwise24));
+        if (_host is not null && aiKp && _host.CanRewrite)
+        {
+            var rewrite = Ui.Btn("换个说法", _host.Rewrite, icon: Icon.Edit24);
+            rewrite.ToolTip = "保留刚才的骰子和数值，只重写叙述";
+            Add(rewrite);
+        }
+        if (_host is not null && aiKp && last?.By == Seat.KpId)
+            Add(Ui.Btn("整轮重来", async () =>
+            {
+                if (_host.TurnHasMechanics && !await Shell.Current.Confirm("整轮重来？", "这一轮的检定、掷骰和状态变化都会作废并重新生成。如果只想改文字，请用“换个说法”。", "整轮重来", true)) return;
+                await _host.Regenerate();
+            }, icon: Icon.ArrowClockwise24));
         if (aiKp && last is not null) Add(Ui.Btn("KP 继续", _t.Advance, icon: Icon.Play24).Tip("不发言，直接让 KP 继续"));
         if (_host is not null && kp && mates > 0) Add(Ui.Btn("AI 全体行动", _host.Advance));
     }

@@ -32,6 +32,8 @@ public sealed class Session(SessionOptions o)
     private readonly List<GameEvent> _log = [.. o.Log];
     private readonly Rng _rng = o.Rng ?? Dice.Crypto;
     private readonly SemaphoreSlim _writing = new(1);
+    private Library _library = o.Library;
+    private string _house = o.House;
     private GameState? _state;
     private CancellationTokenSource? _running;
 
@@ -63,9 +65,17 @@ public sealed class Session(SessionOptions o)
     private ActionContext Context(CancellationToken ct = default) => new()
     {
         System = o.System, State = () => State, Emit = items => Emit(items), Rng = _rng, Gates = o.Gates, Ct = ct,
-        LookupModule = q => o.Library.SearchModule(q, 5), LookupLore = q => o.Library.SearchLore(q, 5),
-        LookupRules = q => o.Library.SearchRules(q, 5), Check = o.Library.Check,
+        LookupModule = q => _library.SearchModule(q, 5), LookupLore = q => _library.SearchLore(q, 5),
+        LookupRules = q => _library.SearchRules(q, 5), Check = _library.Check,
     };
+
+    /// <summary>开局后更换模组、故事书、规则书或额外要求，下一轮起生效。</summary>
+    public void UpdateConfig(Library library, string house)
+    {
+        _library = library;
+        _house = house;
+        Changed?.Invoke();
+    }
 
     // ---------- 真人操作 ----------
 
@@ -95,7 +105,27 @@ public sealed class Session(SessionOptions o)
     }
 
     public Task RetractFrom(int seq) => Busy ? throw new CocException("请先停止正在进行的生成") : Emit([new RetractEvent(seq)]);
-    public Task SetSeat(Seat seat, bool removed = false) => Emit([new SeatEvent(seat) { Removed = removed }]);
+    public Task SetSeat(Seat seat, bool removed = false) => Busy ? throw new CocException("请先停止正在进行的生成") : Emit([new SeatEvent(seat) { Removed = removed }]);
+
+    /// <summary>房主手动修正数值，不触发伤害或昏迷检定。</summary>
+    public async Task CorrectStatus(string seatId, Status target, string reason = "")
+    {
+        if (Busy) throw new CocException("请先停止正在进行的生成");
+        var seat = Actions.FindSeat(State, seatId);
+        var before = State.Status[seat.Id];
+        if (Status.Diff(seat.Character!, before, target, reason) is not { } diff) return;
+        await Emit([new StatusEvent(seat.Id, diff.Patch, diff.Note)]);
+    }
+
+    /// <summary>查看或修改前情摘要。强制仅 KP 可见，不会发给其他设备。</summary>
+    public async Task SetSummary(string text)
+    {
+        if (Busy) throw new CocException("请先停止正在进行的生成");
+        var trimmed = text.Trim();
+        var cur = State.Summary;
+        if (cur is null && trimmed.Length == 0) return;
+        await Emit([new SummaryEvent(trimmed.Length == 0 ? 0 : cur?.UpToSeq ?? 0, trimmed)]);
+    }
 
     // ---------- AI ----------
 
@@ -143,15 +173,16 @@ public sealed class Session(SessionOptions o)
     private static ChatRequest Extend(ChatRequest r, List<ChatMessage> added, IReadOnlyList<ToolDef> tools) => new(r.System, [.. r.Messages, .. added], tools);
 
     /// <summary>AI KP 推进一轮：叙述与工具调用交替，直到把行动权交回玩家。返回叙述是否被长度上限截断。</summary>
-    public Task<bool> KpTurn(string? hint = null) => Turn(async ct =>
+    public Task<bool> KpTurn(string? hint = null, bool allowTools = true) => Turn(async ct =>
     {
         await Summarize(ct);
-        var request = Prompts.Kp(State, o.Library, o.House, o.Limits(Role.Kp), hint, o.System);
+        var request = Prompts.Kp(State, _library, _house, o.Limits(Role.Kp), hint, o.System);
+        var tools = allowTools ? Actions.ToolsFor(o.System, _library.Rules.Count > 0) : [];
         var added = new List<ChatMessage>();
         bool spoke = false, truncated = false;
         for (var step = 0; step < MaxSteps; step++)
         {
-            var r = await Stream(Role.Kp, Extend(request, added, Actions.ToolsFor(o.System, o.Library.Rules.Count > 0)), Seat.KpId, ct, t => Narrate(t));
+            var r = await Stream(Role.Kp, Extend(request, added, tools), Seat.KpId, ct, t => Narrate(t));
             if (r.Text.Trim().Length > 0)
             {
                 await Narrate(r.Text);
@@ -159,7 +190,7 @@ public sealed class Session(SessionOptions o)
             }
             DraftChanged?.Invoke(null);
             truncated = r.Stop == StopReason.Length;
-            if (r.ToolCalls.Count == 0) break;
+            if (!allowTools || r.ToolCalls.Count == 0) break;
             added.Add(new AssistantMessage(r.Text, r.ToolCalls, r.Native));
             foreach (var c in r.ToolCalls)
             {
@@ -191,14 +222,14 @@ public sealed class Session(SessionOptions o)
         return true;
     });
 
-    private ToolDef[] LookupTools => [.. Actions.ToolsFor(RuleSystem.Coc7, o.Library.Rules.Count > 0).Where(t => t.Name.StartsWith("lookup_", StringComparison.Ordinal))];
+    private ToolDef[] LookupTools => [.. Actions.ToolsFor(RuleSystem.Coc7, _library.Rules.Count > 0).Where(t => t.Name.StartsWith("lookup_", StringComparison.Ordinal))];
 
     /// <summary>真人 KP 向助理提问，只有 KP 可见。</summary>
     public Task Ask(string question) => Turn(async ct =>
     {
         var q = question.Trim();
         if (q.Length == 0) return true;
-        var request = Prompts.Assistant(State, o.Library, o.House, o.Limits(Role.Kp), q, o.System);
+        var request = Prompts.Assistant(State, _library, _house, o.Limits(Role.Kp), q, o.System);
         await Emit([new AssistantEvent("user", q)]);
         Task Save(string t) => Emit([new AssistantEvent("assistant", t)]);
         var added = new List<ChatMessage>();
@@ -233,7 +264,7 @@ public sealed class Session(SessionOptions o)
     private async Task Summarize(CancellationToken ct)
     {
         var s = State;
-        var budget = Prompts.HistoryBudget(s, o.Library, o.House, o.Limits(Role.Kp), o.System);
+        var budget = Prompts.HistoryBudget(s, _library, _house, o.Limits(Role.Kp), o.System);
         var pending = Prompts.Unsummarized(s);
         var sizes = pending.Select(e => Retrieval.EstimateTokens(Prompts.EventText(e, s.Seats)) + 4).ToArray();
         if (sizes.Sum() <= budget * 0.8) return;

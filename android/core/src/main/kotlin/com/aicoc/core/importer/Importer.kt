@@ -1,6 +1,7 @@
 package com.aicoc.core.importer
 
 import com.aicoc.core.CardSource
+import com.aicoc.core.Character
 import com.aicoc.core.CocException
 import com.aicoc.core.engine.Book
 import com.aicoc.core.engine.BookKind
@@ -14,8 +15,9 @@ import kotlinx.serialization.json.JsonElement
 /**
  * @param text 提取到的原文，可交给 AI 整理
  * @param needsAi 识别不足，建议用 AI 整理
+ * @param direct 由本软件导出的单张角色卡，直接进入核对页
  */
-data class CardImport(val draft: CardDraft, val text: String, val lore: List<LoreEntry>, val needsAi: Boolean)
+data class CardImport(val draft: CardDraft, val text: String, val lore: List<LoreEntry>, val needsAi: Boolean, val direct: Character? = null)
 
 /** 逐页提取 PDF 文字。由各平台提供；有密码或已损坏时抛出 CocException。 */
 fun interface PdfReader {
@@ -64,7 +66,12 @@ class Importer(private val pdf: PdfReader) {
             return CardImport(d, sheets.joinToString("\n\n") { it.toText() }, emptyList(), d.attrs.size < 8)
         }
         if (Tavern.isPng(data) || ext(name) == "json") {
-            val t = Tavern.parse(if (Tavern.isPng(data)) Tavern.readPng(data) else readJson(data))
+            val raw = if (Tavern.isPng(data)) Tavern.readPng(data) else readJson(data)
+            if (!Tavern.isPng(data) && CardPack.matches(raw)) {
+                val c = CardPack.read(raw)
+                return CardImport(CardDraft(name = c.name, source = c.source), "姓名：${c.name}\n${c.backstory}", emptyList(), false, c)
+            }
+            val t = Tavern.parse(raw)
             return CardImport(t.draft, "姓名：${t.draft.name}\n${t.draft.backstory}", t.lore, true)
         }
         val text = documentText(name, data)

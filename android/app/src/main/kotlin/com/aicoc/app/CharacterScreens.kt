@@ -151,7 +151,9 @@ class ReviewScreen(app: AppModel, character: Character, notes: List<String>, pri
     companion object {
         /** 按指定规则解读导入的文件。 */
         private fun read(r: CardImport, s: RuleSystem): Pair<Character, List<String>> =
-            if (s == RuleSystem.Coc7) Drafts.toCharacter(r.draft) to Drafts.review(r.draft) else RpgText.from(s, r).let { it.character to it.warnings }
+            r.direct?.takeIf { it.system == s }?.let { it to emptyList() }
+                ?: if (s == RuleSystem.Coc7) Drafts.toCharacter(r.draft) to Drafts.review(r.draft)
+                else RpgText.from(s, r).let { it.character to it.warnings }
 
         fun imported(app: AppModel, r: CardImport, s: RuleSystem) = read(r, s).let { (c, notes) -> ReviewScreen(app, c, notes, r) }
     }
@@ -198,7 +200,7 @@ class ReviewScreen(app: AppModel, character: Character, notes: List<String>, pri
             }
         }
         if (notes.isNotEmpty()) item("notes") { Notes("请留意", notes) }
-        if (source != null) item("source") { Source(source) }
+        if (source != null && source.direct == null) item("source") { Source(source) }
         with(editor) { view() }
     }
 
@@ -233,6 +235,7 @@ class ReviewScreen(app: AppModel, character: Character, notes: List<String>, pri
 class CharacterScreen(app: AppModel, character: Character) : Screen(app) {
     private val editor = cardEditor(app, character)
     private val id = character.id
+    private val isCoc = character.system == RuleSystem.Coc7
     override var title by mutableStateOf(character.name)
         private set
 
@@ -247,19 +250,30 @@ class CharacterScreen(app: AppModel, character: Character) : Screen(app) {
             title = c.name
             app.say("已保存")
         }
-        MoreMenu("更多", listOf(
-            "复制一张" to {
-                val c = editor.result()
-                io { store.save(c.copy(id = newId(), name = "${c.name}（副本）".take(60))) }
-                app.say("已复制")
+        MoreMenu(
+            "更多",
+            buildList {
+                add("导出 JSON" to {
+                    val c = editor.result()
+                    if (app.saveFile("${c.name}.json", com.aicoc.core.importer.CardPack.write(c))) app.say("角色卡已导出")
+                })
+                if (isCoc) add("复制 .st" to {
+                    app.copyText(com.aicoc.core.importer.CardPack.toSt(editor.result()))
+                    app.say("已复制 .st 文字")
+                })
+                add("复制一张" to {
+                    val c = editor.result()
+                    io { store.save(c.copy(id = newId(), name = "${c.name}（副本）".take(60))) }
+                    app.say("已复制")
+                })
+                add("删除" to {
+                    if (app.confirm("删除“$title”？", "已经开局的存档不受影响。", "删除", true)) {
+                        io { store.deleteCharacter(id) }
+                        app.close(this@CharacterScreen)
+                    }
+                })
             },
-            "删除" to {
-                if (app.confirm("删除“$title”？", "已经开局的存档不受影响。", "删除", true)) {
-                    io { store.deleteCharacter(id) }
-                    app.close(this@CharacterScreen)
-                }
-            },
-        ))
+        )
     }
 
     @Composable

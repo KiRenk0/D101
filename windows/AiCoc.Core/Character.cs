@@ -128,6 +128,96 @@ public sealed record Status
         Life = c.System != RuleSystem.Coc7 && c.Hp == 0 ? LifeState.Unconscious : LifeState.Ok,
         Rpg = c.Rpg is null ? null : new() { Resources = c.Rpg.Resources.ToDictionary(x => x.Name, x => x.Cur) },
     };
+
+    /// <summary>比较手动修正前后的状态，只写入真正改变的字段。没有任何变化时返回 null。</summary>
+    public static (StatusPatch Patch, string Note)? Diff(Character c, Status before, Status after, string reason = "")
+    {
+        var patch = new StatusPatch();
+        var parts = new List<string>();
+        var coc = c.Rpg is null;
+        var cp = c.System == RuleSystem.Cpred;
+
+        int hp = Math.Clamp(after.Hp, 0, 999);
+        if (hp != before.Hp) { patch = patch with { Hp = hp }; parts.Add($"生命 {before.Hp} → {hp}"); }
+
+        if (coc)
+        {
+            int mp = Math.Clamp(after.Mp, 0, 999), san = Math.Clamp(after.San, 0, 99), luck = Math.Clamp(after.Luck, 0, 99);
+            if (mp != before.Mp) { patch = patch with { Mp = mp }; parts.Add($"魔法 {before.Mp} → {mp}"); }
+            if (san != before.San) { patch = patch with { San = san }; parts.Add($"理智 {before.San} → {san}"); }
+            if (luck != before.Luck) { patch = patch with { Luck = luck }; parts.Add($"幸运 {before.Luck} → {luck}"); }
+            if (after.Sanity != before.Sanity)
+            {
+                patch = patch with { Sanity = after.Sanity };
+                parts.Add($"神智 {(before.Sanity == Sanity.Ok ? "正常" : Engine.Prompts.Name(before.Sanity))} → {(after.Sanity == Sanity.Ok ? "正常" : Engine.Prompts.Name(after.Sanity))}");
+            }
+        }
+        else if (cp)
+        {
+            int luck = Math.Clamp(after.Luck, 0, 99);
+            if (luck != before.Luck) { patch = patch with { Luck = luck }; parts.Add($"幸运 {before.Luck} → {luck}"); }
+        }
+
+        if (coc || cp)
+        {
+            if (after.MajorWound != before.MajorWound) { patch = patch with { MajorWound = after.MajorWound }; parts.Add(after.MajorWound ? "标记重伤" : "解除重伤"); }
+        }
+
+        if (after.Life != before.Life)
+        {
+            patch = patch with { Life = after.Life };
+            parts.Add($"状态 {(before.Life == LifeState.Ok ? "正常" : Engine.Prompts.Name(before.Life))} → {(after.Life == LifeState.Ok ? "正常" : Engine.Prompts.Name(after.Life))}");
+        }
+
+        if (!before.Conditions.SequenceEqual(after.Conditions))
+        {
+            patch = patch with { Conditions = [.. after.Conditions] };
+            parts.Add($"异常状态：{(after.Conditions.Count > 0 ? string.Join('、', after.Conditions) : "无")}");
+        }
+
+        if (!before.Items.SequenceEqual(after.Items))
+        {
+            patch = patch with { Items = [.. after.Items] };
+            var added = new List<string>(after.Items);
+            var removed = new List<string>();
+            foreach (var x in before.Items)
+                if (!added.Remove(x)) removed.Add(x);
+            if (added.Count > 0) parts.Add($"获得：{string.Join('、', added)}");
+            if (removed.Count > 0) parts.Add($"失去：{string.Join('、', removed)}");
+            if (added.Count == 0 && removed.Count == 0) parts.Add("调整物品");
+        }
+
+        if (c.Rpg is { } r)
+        {
+            var b = before.Rpg ?? new();
+            var a = after.Rpg ?? new();
+            var tempHp = Math.Clamp(a.TempHp, 0, 999);
+            var armorLost = Math.Clamp(a.ArmorLost, 0, Math.Max(0, r.Armor));
+            var headLost = Math.Clamp(a.HeadArmorLost, 0, Math.Max(0, r.HeadArmor));
+            var res = new Dictionary<string, int>(b.Resources);
+            var resChanged = false;
+            foreach (var def in r.Resources)
+            {
+                var oldV = b.Resources.GetValueOrDefault(def.Name, def.Cur);
+                var newV = Math.Clamp(a.Resources.GetValueOrDefault(def.Name, oldV), 0, Math.Max(0, def.Max));
+                if (newV != oldV)
+                {
+                    res[def.Name] = newV;
+                    resChanged = true;
+                    parts.Add($"{def.Name} {oldV} → {newV}");
+                }
+            }
+            if (tempHp != b.TempHp) parts.Add($"临时生命 {b.TempHp} → {tempHp}");
+            if (armorLost != b.ArmorLost) parts.Add($"躯干护甲 {Math.Max(0, r.Armor - b.ArmorLost)} → {Math.Max(0, r.Armor - armorLost)}");
+            if (headLost != b.HeadArmorLost) parts.Add($"头部护甲 {Math.Max(0, r.HeadArmor - b.HeadArmorLost)} → {Math.Max(0, r.HeadArmor - headLost)}");
+            if (resChanged || tempHp != b.TempHp || armorLost != b.ArmorLost || headLost != b.HeadArmorLost)
+                patch = patch with { Rpg = b with { TempHp = tempHp, ArmorLost = armorLost, HeadArmorLost = headLost, Resources = res } };
+        }
+
+        if (parts.Count == 0) return null;
+        if (reason.Trim() is { Length: > 0 } why) parts.Insert(0, why);
+        return (patch, $"（手动修正）{string.Join('；', parts)}");
+    }
 }
 
 /// <summary>某一局结算时的状态。含理智、物品等私密内容，不能发给别的设备。</summary>

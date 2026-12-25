@@ -326,6 +326,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         return true
     }
 
+    fun copyText(text: String) {
+        val cm = getApplication<Application>().getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("D101", text))
+    }
+
     suspend fun scan(): String? = scanned.await { need().scan() }
 
     override fun onCleared() = stack.toList().asReversed().forEach(::drop)
@@ -344,6 +349,8 @@ class MainActivity : ComponentActivity() {
     private val many = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { app.picked.complete(it) }
     private val save = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { app.savedTo.complete(it) }
     private val saveJson = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { app.savedTo.complete(it) }
+    private val saveMd = registerForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { app.savedTo.complete(it) }
+    private val saveHtml = registerForActivityResult(ActivityResultContracts.CreateDocument("text/html")) { app.savedTo.complete(it) }
     private val scan = registerForActivityResult(ScanContract()) { app.scanned.complete(it.contents) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -351,7 +358,12 @@ class MainActivity : ComponentActivity() {
         app.launcher = object : AppModel.Launcher {
             override fun pick(multiple: Boolean, mime: String) = (if (multiple) many else one).launch(arrayOf(mime))
             // 类型与扩展名不符时，系统会另外补一个扩展名
-            override fun save(name: String) = (if (name.endsWith(".json")) this@MainActivity.saveJson else this@MainActivity.save).launch(name)
+            override fun save(name: String) = when {
+                name.endsWith(".json") -> this@MainActivity.saveJson
+                name.endsWith(".md") -> this@MainActivity.saveMd
+                name.endsWith(".html") -> this@MainActivity.saveHtml
+                else -> this@MainActivity.save
+            }.launch(name)
             override fun scan() = this@MainActivity.scan.launch(
                 ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt("对准房主屏幕上的二维码").setBeepEnabled(false).setOrientationLocked(false),
             )

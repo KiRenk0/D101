@@ -166,7 +166,12 @@ class Composer(private val page: PlayScreen, private val onSend: () -> Unit) {
             onSend()
             t.advance()
         }
-        if (host != null && aiKp && lastBy == Seat.KP) Btn("重新生成", Look.Text, Icons.Refresh) {
+        if (host != null && aiKp && host.canRewrite) Btn("换个说法", Look.Text, Icons.Edit) {
+            onSend()
+            host.rewrite()
+        }
+        if (host != null && aiKp && lastBy == Seat.KP) Btn("整轮重来", Look.Text, Icons.Refresh) {
+            if (host.turnHasMechanics && !page.app.confirm("整轮重来？", "这一轮的检定、掷骰和状态变化都会作废并重新生成。如果只想改文字，请用“换个说法”。", "整轮重来", true)) return@Btn
             onSend()
             host.regenerate()
         }
@@ -232,7 +237,8 @@ class SheetPanel(private val page: PlayScreen) {
     @Composable
     fun View() {
         val state = page.view.state
-        val all = state.seats.filter { it.character != null && (page.t.isKp || it.id in page.t.mine) }
+        val all = state.seats.filter { it.character != null && (page.host != null || page.t.isKp || it.id in page.t.mine) }
+            .sortedBy { if (it.id in page.t.mine) 0 else 1 }
         val s = all.find { it.id == seat } ?: all.firstOrNull() ?: return Muted("没有可以查看的角色卡。", Modifier.padding(16.dp))
         val c = s.character!!
         val st = state.status.getValue(s.id)
@@ -251,7 +257,12 @@ class SheetPanel(private val page: PlayScreen) {
                 }
             }
             val host = page.host
-            if (host != null && page.t.isKp && s.control == Control.Ai) item("mate") { Btn("让${s.displayName}行动", icon = Icons.Play, busy = "思考中…", enabled = !page.busy) { host.mateTurn(s.id) } }
+            if (host != null) item("correct") {
+                Buttons {
+                    if (page.t.isKp && s.control == Control.Ai) Btn("让${s.displayName}行动", icon = Icons.Play, busy = "思考中…", enabled = !page.busy) { host.mateTurn(s.id) }
+                    PlainBtn("修正数值", icon = Icons.Edit, enabled = !page.busy) { page.app.open(CorrectStatusScreen(page.app, host, s.id)) }
+                }
+            }
             if (c.rpg != null) {
                 rpg.top(this, s, c, st)
                 item("search") { Field("查找技能", query, max = 40) { query = it } }
@@ -326,19 +337,23 @@ fun CluesPanel(page: PlayScreen) {
 // ---------- 模组 ----------
 
 class ModulePanel(private val page: PlayScreen, private val host: HostTable) {
-    private val module = host.library.module
-    private val rules = host.library.rules.map { it.book }
     private var showing by mutableStateOf("")
-    private val whole by derivedStateOf {
-        val b = rules.find { it.id == showing } ?: return@derivedStateOf paragraphs(module?.text.orEmpty())
-        paragraphs("${b.sheet?.toText().orEmpty()}\n${Library.ruleChunks(b).joinToString("\n") { if (it.heading.isEmpty()) it.text else "# ${it.heading}\n${it.text}" }}")
-    }
     private var query by mutableStateOf("")
     private var found by mutableStateOf<List<String>?>(null)
 
     @Composable
     fun View() {
-        LaunchedEffect(query) {
+        // 依赖 view 触发，本局设置换模组或规则书后立即刷新
+        val lib = page.view.let { host.library }
+        val module = lib.module
+        val rules = lib.rules.map { it.book }
+        val activeShowing = if (rules.any { it.id == showing }) showing else ""
+        val whole = remember(lib, activeShowing) {
+            val b = rules.find { it.id == activeShowing }
+            if (b == null) paragraphs(module?.text.orEmpty())
+            else paragraphs("${b.sheet?.toText().orEmpty()}\n${Library.ruleChunks(b).joinToString("\n") { if (it.heading.isEmpty()) it.text else "# ${it.heading}\n${it.text}" }}")
+        }
+        LaunchedEffect(query, lib) {
             val q = query.trim()
             if (q.isEmpty()) {
                 found = null
@@ -350,8 +365,8 @@ class ModulePanel(private val page: PlayScreen, private val host: HostTable) {
         Pane {
             item("search") { Field(if (rules.isEmpty()) "在模组和资料里查找" else "在模组、规则书和资料里查找", query, max = 200) { query = it } }
             val hits = found
-            if (hits == null && rules.isNotEmpty()) item("showing") { Pick("显示", listOf("" to "模组") + rules.map { it.id to "规则书《${it.title}》" }, showing) { showing = it } }
-            if (hits == null && showing.isEmpty()) module?.index?.groups?.forEach { (label, items) ->
+            if (hits == null && rules.isNotEmpty()) item("showing") { Pick("显示", listOf("" to "模组") + rules.map { it.id to "规则书《${it.title}》" }, activeShowing) { showing = it } }
+            if (hits == null && activeShowing.isEmpty()) module?.index?.groups?.forEach { (label, items) ->
                 item("g-$label") {
                     Fold("$label（${items.size}）") {
                         for (i in items) Column {
@@ -364,6 +379,76 @@ class ModulePanel(private val page: PlayScreen, private val host: HostTable) {
             val shown = hits ?: whole
             if (shown.isEmpty()) item("none") { Muted(if (hits != null) "没有找到" else "这一局没有模组。") }
             items(shown) { SelectionContainer { Story(it, style = MaterialTheme.typography.bodyMedium) } }
+        }
+    }
+}
+
+// ---------- 座位 ----------
+
+/** 座位管理：换卡、添加、离场、在 AI 与真人之间切换。 */
+class SeatsPanel(private val page: PlayScreen, private val host: HostTable) {
+    @Composable
+    fun View() {
+        val s = page.view.state
+        val kp = s.seat(Seat.KP)
+        val players = s.seats.filter { it.id != Seat.KP }
+        val busy = page.busy
+        Pane {
+            item("kp") {
+                Panel("主持人（KP）") {
+                    Segments(listOf("Ai" to "AI 主持", "Local" to "真人主持"), if (kp?.control == Control.Ai) "Ai" else "Local") { v ->
+                        page.task { host.setKpControl(Control.valueOf(v)) }
+                    }
+                    Muted("切换后下一轮生效。")
+                }
+            }
+            item("head") {
+                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                    Strong("角色座位（${players.size}/8）", Modifier.weight(1f))
+                    PlainBtn("添加座位", icon = Icons.Add, enabled = !busy && players.size < 8) { page.app.open(AddSeatScreen(page.app, host)) }
+                }
+            }
+            items(players, { it.id }) { seat ->
+                val c = seat.character
+                val flags = if (c != null) Prompts.flags(s.status.getValue(seat.id)) else emptyList()
+                val ctrlLabel = when (seat.control) {
+                    Control.Ai -> "AI"
+                    Control.Remote -> "局域网玩家"
+                    Control.Local -> "本机玩家"
+                }
+                Panel {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (c != null) Avatar(c, 40.dp)
+                        Column(Modifier.weight(1f)) {
+                            Text(seat.displayName, style = MaterialTheme.typography.titleMediumEmphasized)
+                            Muted(if (c == null) "$ctrlLabel · 等待自带角色卡" else "$ctrlLabel · ${seat.name}")
+                            if (flags.isNotEmpty()) Text(flags.joinToString(" · "), color = LocalCoc.current.danger, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                    if (seat.control != Control.Remote) Segments(listOf("Local" to "本机玩家", "Ai" to "AI"), seat.control.name) { v ->
+                        val next = Control.valueOf(v)
+                        if (next != seat.control) page.task { host.updateSeat(seat.id, next, seat.name, seat.character) }
+                    }
+                    Buttons {
+                        PlainBtn(if (c == null) "选卡" else "换卡", enabled = !busy) { page.app.open(EditSeatCardScreen(page.app, host, seat)) }
+                        PlainBtn("改称呼", enabled = !busy) {
+                            page.task {
+                                var label = seat.name
+                                if (page.app.confirm("修改称呼", "", "保存") { Field("玩家称呼", label, max = 40) { label = it } }) {
+                                    host.updateSeat(seat.id, seat.control, label, seat.character)
+                                }
+                            }
+                        }
+                        PlainBtn("离场", Look.Danger, enabled = !busy) {
+                            page.task {
+                                if (page.app.confirm("让“${seat.displayName}”离场？", "这个座位会从当前行动队列移除，已经发生的历史记录保留。", "离场", true)) {
+                                    host.removeSeat(seat.id)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

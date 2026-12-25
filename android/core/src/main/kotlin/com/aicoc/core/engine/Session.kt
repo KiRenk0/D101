@@ -53,8 +53,10 @@ class Session(private val o: SessionOptions) {
         const val MAX_STEPS = 12
     }
 
-    private val tools = Actions.toolsFor(o.system, o.library.rules.isNotEmpty())
-    private val lookupTools = tools.filter { it.name.startsWith("lookup_") }
+    private var library = o.library
+    private var house = o.house
+    private fun tools(): List<ToolDef> = Actions.toolsFor(o.system, library.rules.isNotEmpty())
+    private fun lookupTools(): List<ToolDef> = tools().filter { it.name.startsWith("lookup_") }
 
     var log: List<GameEvent> = o.log
         private set
@@ -77,7 +79,14 @@ class Session(private val o: SessionOptions) {
         o.onChanged()
     }
 
-    private val context = ActionContext({ state }, { emit(it) }, o.rng, o.gates, { o.library.searchModule(it, 5) }, { o.library.searchLore(it, 5) }, o.system, { o.library.searchRules(it, 5) }, o.library.check)
+    private fun context(): ActionContext = ActionContext({ state }, { emit(it) }, o.rng, o.gates, { library.searchModule(it, 5) }, { library.searchLore(it, 5) }, o.system, { library.searchRules(it, 5) }, library.check)
+
+    /** 开局后更换模组、故事书、规则书或额外要求，下一轮起生效。 */
+    fun updateConfig(library: Library, house: String) {
+        this.library = library
+        this.house = house
+        o.onChanged()
+    }
 
     // ---------- 真人操作 ----------
 
@@ -98,17 +107,40 @@ class Session(private val o: SessionOptions) {
     }
 
     /** 真人 KP 直接使用与 AI KP 相同的动作。 */
-    suspend fun act(name: String, args: JsonObject): String = Actions.run(context, name, args)
+    suspend fun act(name: String, args: JsonObject): String = Actions.run(context(), name, args)
 
     suspend fun push(checkId: String, how: String): String {
         val seatId = state.events.filterIsInstance<CheckEvent>().lastOrNull { it.checkId == checkId }?.seatId
         if (seatId != null && how.isNotBlank()) say(seatId, Channel.Action, "（孤注一掷）${how.trim()}")
-        return Actions.push(context, checkId)
+        return Actions.push(context(), checkId)
     }
 
     suspend fun retractFrom(seq: Int) {
         if (busy) throw CocException("请先停止正在进行的生成")
         emit(listOf(RetractEvent(seq)))
+    }
+
+    suspend fun setSeat(seat: Seat, removed: Boolean = false) {
+        if (busy) throw CocException("请先停止正在进行的生成")
+        emit(listOf(SeatEvent(seat, removed)))
+    }
+
+    /** 房主手动修正数值，不触发伤害或昏迷检定。 */
+    suspend fun correctStatus(seatId: String, target: Status, reason: String = "") {
+        if (busy) throw CocException("请先停止正在进行的生成")
+        val seat = Actions.findSeat(state, seatId)
+        val before = state.status.getValue(seat.id)
+        val diff = Status.diff(seat.character!!, before, target, reason) ?: return
+        emit(listOf(StatusEvent(seat.id, diff.first, diff.second)))
+    }
+
+    /** 查看或修改前情摘要。强制仅 KP 可见，不会发给其他设备。 */
+    suspend fun setSummary(text: String) {
+        if (busy) throw CocException("请先停止正在进行的生成")
+        val trimmed = text.trim()
+        val cur = state.summary
+        if (cur == null && trimmed.isEmpty()) return
+        emit(listOf(SummaryEvent(if (trimmed.isEmpty()) 0 else cur?.upToSeq ?: 0, trimmed)))
     }
 
     // ---------- AI ----------
@@ -148,34 +180,35 @@ class Session(private val o: SessionOptions) {
         }
     }
 
-    private suspend fun answer(c: ToolCall, allowed: List<ToolDef>): ToolMessage = try {
+    private suspend fun answer(c: ToolCall, allowed: List<ToolDef>, allTools: List<ToolDef>): ToolMessage = try {
         if (c.error != null) throw CocException(c.error)
-        if (allowed !== tools && allowed.none { it.name == c.name }) throw CocException("助理不能使用这个工具")
-        ToolMessage(c.id, c.name, Actions.run(context, c.name, c.args))
+        if (allowed !== allTools && allowed.none { it.name == c.name }) throw CocException("助理不能使用这个工具")
+        ToolMessage(c.id, c.name, Actions.run(context(), c.name, c.args))
     } catch (e: CocException) {
         ToolMessage(c.id, c.name, e.message.orEmpty(), true)
     }
 
     /** AI KP 推进一轮：叙述与工具调用交替，直到把行动权交回玩家。返回叙述是否被长度上限截断。 */
-    suspend fun kpTurn(hint: String? = null): Boolean = turn {
+    suspend fun kpTurn(hint: String? = null, allowTools: Boolean = true): Boolean = turn {
         summarize()
-        val request = Prompts.kp(state, o.library, o.house, o.limits(Role.Kp), hint, o.system)
+        val request = Prompts.kp(state, library, house, o.limits(Role.Kp), hint, o.system)
+        val activeTools = if (allowTools) tools() else emptyList()
         val added = mutableListOf<ChatMessage>()
         var spoke = false
         var truncated = false
         for (step in 0 until MAX_STEPS) {
-            val r = stream(Role.Kp, ChatRequest(request.system, request.messages + added, tools), Seat.KP) { narrate(it) }
+            val r = stream(Role.Kp, ChatRequest(request.system, request.messages + added, activeTools), Seat.KP) { narrate(it) }
             if (r.text.isNotBlank()) {
                 narrate(r.text)
                 spoke = true
             }
             o.onDraft(null)
             truncated = r.stop == StopReason.Length
-            if (r.toolCalls.isEmpty()) break
+            if (!allowTools || r.toolCalls.isEmpty()) break
             added += AssistantMessage(r.text, r.toolCalls, r.native)
             for (c in r.toolCalls) {
                 currentCoroutineContext().ensureActive()
-                added += answer(c, tools)
+                added += answer(c, activeTools, activeTools)
             }
             currentCoroutineContext().ensureActive()
         }
@@ -199,12 +232,14 @@ class Session(private val o: SessionOptions) {
         val q = question.trim()
         if (q.isEmpty()) return
         turn {
-            val request = Prompts.assistant(state, o.library, o.house, o.limits(Role.Kp), q, o.system)
+            val request = Prompts.assistant(state, library, house, o.limits(Role.Kp), q, o.system)
+            val allTools = tools()
+            val lookups = lookupTools()
             emit(listOf(AssistantEvent("user", q)))
             suspend fun save(t: String) = emit(listOf(AssistantEvent("assistant", t.trim())))
             val added = mutableListOf<ChatMessage>()
             for (step in 0 until 5) {
-                val r = stream(Role.Kp, ChatRequest(request.system, request.messages + added, lookupTools), Seat.KP, true) { save(it) }
+                val r = stream(Role.Kp, ChatRequest(request.system, request.messages + added, lookups), Seat.KP, true) { save(it) }
                 if (r.toolCalls.isEmpty()) {
                     if (r.text.isBlank()) throw LlmException(LlmErrorKind.Protocol, "模型没有输出内容，可以重试")
                     save(r.text)
@@ -212,7 +247,7 @@ class Session(private val o: SessionOptions) {
                 }
                 added += AssistantMessage(r.text, r.toolCalls, r.native)
                 // 助理只能查资料，不能改动游戏
-                for (c in r.toolCalls) added += answer(c, lookupTools)
+                for (c in r.toolCalls) added += answer(c, lookups, allTools)
             }
             throw LlmException(LlmErrorKind.Protocol, "助理查阅次数过多仍没有答复，请换个问法")
         }
@@ -221,7 +256,7 @@ class Session(private val o: SessionOptions) {
     /** 对话接近上限时，把较早的部分压缩成摘要。原始记录不删除。 */
     private suspend fun summarize() {
         val s = state
-        val budget = Prompts.historyBudget(s, o.library, o.house, o.limits(Role.Kp), o.system)
+        val budget = Prompts.historyBudget(s, library, house, o.limits(Role.Kp), o.system)
         val pending = Prompts.unsummarized(s)
         val sizes = pending.map { Retrieval.estimateTokens(Prompts.eventText(it, s.seats)) + 4 }
         if (sizes.sum() <= budget * 0.8) return

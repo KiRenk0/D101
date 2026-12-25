@@ -65,3 +65,9 @@ flowchart LR
 | 酒馆角色卡 | `Import/Tavern.cs` |
 | 世界书 | `Import/Lorebook.cs` |
 | Word、PDF 与文字编码 | `Import/Documents.cs`、`Import/Importer.cs` |
+| 单张角色卡导出包（`aicoc-card` / `.st`） | `Import/CardPack.cs` |
+
+## 导出
+
+- **单张角色卡**：导出 `aicoc-card` 版本 1 的 JSON（不含 `settled` 结算记录，导入时自动分配新编号）；COC7 另支持复制 `.st` 文字。
+- **整局记录**：`Data/Transcript` 支持单条纯文本复制，以及导出 Markdown（`.md`）和自包含网页（`.html`），默认排除私密内容。

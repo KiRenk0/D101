@@ -137,6 +137,88 @@ data class Status(
             life = if (c.system != RuleSystem.Coc7 && c.hp == 0) LifeState.Unconscious else LifeState.Ok,
             rpg = c.rpg?.let { r -> RpgState(r.resources.associate { it.name to it.cur }) },
         )
+
+        /** 比较手动修正前后的状态，只写入真正改变的字段。没有任何变化时返回 null。 */
+        fun diff(c: Character, before: Status, after: Status, reason: String = ""): Pair<StatusPatch, String>? {
+            var patch = StatusPatch()
+            val parts = mutableListOf<String>()
+            val coc = c.rpg == null
+            val cp = c.system == RuleSystem.Cpred
+
+            val hp = after.hp.coerceIn(0, 999)
+            if (hp != before.hp) {
+                patch = patch.copy(hp = hp)
+                parts += "生命 ${before.hp} → $hp"
+            }
+            if (coc) {
+                val mp = after.mp.coerceIn(0, 999)
+                val san = after.san.coerceIn(0, 99)
+                val luck = after.luck.coerceIn(0, 99)
+                if (mp != before.mp) { patch = patch.copy(mp = mp); parts += "魔法 ${before.mp} → $mp" }
+                if (san != before.san) { patch = patch.copy(san = san); parts += "理智 ${before.san} → $san" }
+                if (luck != before.luck) { patch = patch.copy(luck = luck); parts += "幸运 ${before.luck} → $luck" }
+                if (after.sanity != before.sanity) {
+                    patch = patch.copy(sanity = after.sanity)
+                    val oldS = if (before.sanity == Sanity.Ok) "正常" else com.aicoc.core.engine.Prompts.name(before.sanity)
+                    val newS = if (after.sanity == Sanity.Ok) "正常" else com.aicoc.core.engine.Prompts.name(after.sanity)
+                    parts += "神智 $oldS → $newS"
+                }
+            } else if (cp) {
+                val luck = after.luck.coerceIn(0, 99)
+                if (luck != before.luck) { patch = patch.copy(luck = luck); parts += "幸运 ${before.luck} → $luck" }
+            }
+            if ((coc || cp) && after.majorWound != before.majorWound) {
+                patch = patch.copy(majorWound = after.majorWound)
+                parts += if (after.majorWound) "标记重伤" else "解除重伤"
+            }
+            if (after.life != before.life) {
+                patch = patch.copy(life = after.life)
+                val oldL = if (before.life == LifeState.Ok) "正常" else com.aicoc.core.engine.Prompts.name(before.life)
+                val newL = if (after.life == LifeState.Ok) "正常" else com.aicoc.core.engine.Prompts.name(after.life)
+                parts += "状态 $oldL → $newL"
+            }
+            if (before.conditions != after.conditions) {
+                patch = patch.copy(conditions = after.conditions.toList())
+                parts += "异常状态：${after.conditions.joinToString("、").ifEmpty { "无" }}"
+            }
+            if (before.items != after.items) {
+                patch = patch.copy(items = after.items.toList())
+                val added = after.items.toMutableList()
+                val removed = mutableListOf<String>()
+                for (x in before.items) if (!added.remove(x)) removed += x
+                if (added.isNotEmpty()) parts += "获得：${added.joinToString("、")}"
+                if (removed.isNotEmpty()) parts += "失去：${removed.joinToString("、")}"
+                if (added.isEmpty() && removed.isEmpty()) parts += "调整物品"
+            }
+            c.rpg?.let { r ->
+                val b = before.rpg ?: RpgState()
+                val a = after.rpg ?: RpgState()
+                val tempHp = a.tempHp.coerceIn(0, 999)
+                val armorLost = a.armorLost.coerceIn(0, maxOf(0, r.armor))
+                val headLost = a.headArmorLost.coerceIn(0, maxOf(0, r.headArmor))
+                val res = LinkedHashMap(b.resources)
+                var resChanged = false
+                for (def in r.resources) {
+                    val oldV = b.resources[def.name] ?: def.cur
+                    val newV = (a.resources[def.name] ?: oldV).coerceIn(0, maxOf(0, def.max))
+                    if (newV != oldV) {
+                        res[def.name] = newV
+                        resChanged = true
+                        parts += "${def.name} $oldV → $newV"
+                    }
+                }
+                if (tempHp != b.tempHp) parts += "临时生命 ${b.tempHp} → $tempHp"
+                if (armorLost != b.armorLost) parts += "躯干护甲 ${maxOf(0, r.armor - b.armorLost)} → ${maxOf(0, r.armor - armorLost)}"
+                if (headLost != b.headArmorLost) parts += "头部护甲 ${maxOf(0, r.headArmor - b.headArmorLost)} → ${maxOf(0, r.headArmor - headLost)}"
+                if (resChanged || tempHp != b.tempHp || armorLost != b.armorLost || headLost != b.headArmorLost) {
+                    patch = patch.copy(rpg = b.copy(tempHp = tempHp, armorLost = armorLost, headArmorLost = headLost, resources = res))
+                }
+            }
+            if (parts.isEmpty()) return null
+            val why = reason.trim()
+            if (why.isNotEmpty()) parts.add(0, why)
+            return patch to "（手动修正）${parts.joinToString("；")}"
+        }
     }
 }
 

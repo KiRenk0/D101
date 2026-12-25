@@ -41,6 +41,7 @@ public sealed class Shell : FluentWindow
     private readonly ContentPresenter _confirms = new();
     private readonly Grid _root = new();
     private readonly List<PageView> _stack = [];
+    private sealed record WindowStateSave(double Left, double Top, double Width, double Height, bool Maximized);
 
     public Shell()
     {
@@ -48,6 +49,7 @@ public sealed class Shell : FluentWindow
         Title = "D101";
         (Width, Height, MinWidth, MinHeight) = (1280, 840, 940, 620);
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        RestoreWindow();
         ExtendsContentIntoTitleBar = true;
         Icon = System.Windows.Media.Imaging.BitmapFrame.Create(new Uri("pack://application:,,,/D101;component/icon.ico"));
         this.Res(FontFamilyProperty, "Body").Res(ForegroundProperty, "Ink");
@@ -108,6 +110,7 @@ public sealed class Shell : FluentWindow
             var ask = _leaving ? Task.FromResult(true) : MayClose();
             if (ask.IsCompleted && ask.Result)
             {
+                SaveWindow();
                 foreach (var p in _stack) p.Closed();
                 return;
             }
@@ -131,6 +134,44 @@ public sealed class Shell : FluentWindow
     }
 
     private bool _asking, _leaving;
+
+    private void RestoreWindow()
+    {
+        var saved = Program.Services.Store.Setting<WindowStateSave>("window");
+        if (saved is null || !double.IsFinite(saved.Width) || !double.IsFinite(saved.Height)) return;
+        var w = Math.Clamp(saved.Width, MinWidth, Math.Max(MinWidth, SystemParameters.VirtualScreenWidth));
+        var h = Math.Clamp(saved.Height, MinHeight, Math.Max(MinHeight, SystemParameters.VirtualScreenHeight));
+        (Width, Height) = (w, h);
+        if (double.IsFinite(saved.Left) && double.IsFinite(saved.Top))
+        {
+            var vl = SystemParameters.VirtualScreenLeft;
+            var vt = SystemParameters.VirtualScreenTop;
+            var vr = vl + SystemParameters.VirtualScreenWidth;
+            var vb = vt + SystemParameters.VirtualScreenHeight;
+            // 确保窗口至少有一部分在可见屏幕上
+            if (saved.Left + 100 <= vr && saved.Left + w - 100 >= vl && saved.Top + 60 <= vb && saved.Top >= vt - 20)
+            {
+                WindowStartupLocation = WindowStartupLocation.Manual;
+                (Left, Top) = (saved.Left, saved.Top);
+            }
+        }
+        if (saved.Maximized) WindowState = WindowState.Maximized;
+    }
+
+    private void SaveWindow()
+    {
+        if (Left <= -10000) return;
+        var b = WindowState == WindowState.Normal ? new Rect(Left, Top, Width, Height) : RestoreBounds;
+        if (b.Width < MinWidth || b.Height < MinHeight || !double.IsFinite(b.Left) || !double.IsFinite(b.Top)) return;
+        try
+        {
+            Program.Services.Store.SetSetting("window", new WindowStateSave(b.Left, b.Top, b.Width, b.Height, WindowState == WindowState.Maximized));
+        }
+        catch (System.Data.Common.DbException e)
+        {
+            Program.LogError(e);
+        }
+    }
 
     /// <summary>与“返回”用同一套确认，从最上面的页面问起。</summary>
     private async Task<bool> MayClose()

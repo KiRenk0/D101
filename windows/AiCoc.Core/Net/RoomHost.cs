@@ -20,7 +20,7 @@ public sealed class RoomHostOptions
     public required Action<string> Kick { get; init; }
     public required Func<string> Title { get; init; }
     public RuleSystem System { get; init; }
-    public CheckExtra? Check { get; init; }
+    public Func<CheckExtra?>? Check { get; init; }
     /// <summary>开局时的座位；其后的变化在日志里</summary>
     public required Func<IReadOnlyList<Seat>> BaseSeats { get; init; }
     public required Func<IReadOnlyList<Seat>> Seats { get; init; }
@@ -184,7 +184,7 @@ public sealed class RoomHost(RoomHostOptions o)
         var top = log.Count > 0 ? log[^1].Seq : 0;
         var from = lastSeq <= top ? lastSeq : 0;
         (c.Stage, c.SeatId, c.Sent) = (Stage.Seated, seatId, top);
-        Send(id, new WelcomeMsg(o.Title(), seatId, c.Token, [.. o.BaseSeats().Select(s => s.PublicFor(seatId))], from, GameLog.ForDevice(log, seatId, from), o.Busy(), o.System, o.Check));
+        Send(id, new WelcomeMsg(o.Title(), seatId, c.Token, [.. o.BaseSeats().Select(s => s.PublicFor(seatId))], from, GameLog.ForDevice(log, seatId, from), o.Busy(), o.System, o.Check?.Invoke()));
         foreach (var g in _gates.Values.Where(g => g.Info.SeatId == seatId)) Send(id, new GateMsg(g.Info));
         o.Changed?.Invoke();
     }

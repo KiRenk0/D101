@@ -161,7 +161,11 @@ abstract class Table {
 }
 
 /** 本机主持（AI 或真人 KP）的一局。手机目前不能开房，局域网座位按离线处理。 */
-class HostTable private constructor(private val s: Services, val game: Game, val library: Library, log: List<GameEvent>) : Table(), Gates {
+class HostTable private constructor(private val s: Services, game: Game, library: Library, log: List<GameEvent>) : Table(), Gates {
+    var game: Game = game
+        private set
+    var library: Library = library
+        private set
     private val waiting = mutableListOf<Pair<GateInfo, CompletableDeferred<Boolean>>>()
     private val limits = mutableMapOf<Role, Limits>()
     private var working = false
@@ -169,8 +173,8 @@ class HostTable private constructor(private val s: Services, val game: Game, val
     val session = Session(
         SessionOptions(
             seats = game.seats, log = log, library = library, house = game.house, gates = this,
-            append = { items, by -> withContext(Dispatchers.IO) { s.store.append(game.id, items, by) } },
-            chat = { role, r, onText -> s.chat(role, r, game, onText) },
+            append = { items, by -> withContext(Dispatchers.IO) { s.store.append(this@HostTable.game.id, items, by) } },
+            chat = { role, r, onText -> s.chat(role, r, this@HostTable.game, onText) },
             limits = { limits[it] ?: Limits(32000, 4000) },
             onChanged = { bump() },
             onDraft = {
@@ -180,6 +184,21 @@ class HostTable private constructor(private val s: Services, val game: Game, val
             system = game.system,
         ),
     )
+
+    /** 开局后修改存档名称、模型、模组、故事书、规则书或额外要求，下一轮起生效。 */
+    suspend fun updateGame(updated: Game) {
+        val title = updated.title.trim()
+        if (title.isEmpty()) throw CocException("请填写存档名称")
+        val next = game.copy(title = title.take(60), moduleId = updated.moduleId, bookIds = updated.bookIds.toList(), models = LinkedHashMap(updated.models), house = updated.house)
+        val lib = withContext(Dispatchers.IO) {
+            s.store.save(next)
+            Library(next.moduleId?.let(s.store::book), next.bookIds.mapNotNull(s.store::book))
+        }
+        game = next
+        library = lib
+        session.updateConfig(lib, next.house)
+        bump()
+    }
 
     companion object {
         suspend fun open(s: Services, gameId: String): HostTable = withContext(Dispatchers.IO) {
@@ -278,13 +297,92 @@ class HostTable private constructor(private val s: Services, val game: Game, val
     suspend fun ask(question: String) = work { session.ask(question) }
     fun stop() = session.stop()
 
+    /** 当前末尾有连续的 KP 叙述，可以“换个说法”而不重掷骰子。 */
+    val canRewrite: Boolean
+        get() = !busy && aiKp && session.state.events.lastOrNull().let { it is MessageEvent && it.by == Seat.KP && it.channel != Channel.Ooc }
+
+    /** KP 最近一轮是否包含骰子、检定、理智、状态、线索、场景或战斗变动。 */
+    val turnHasMechanics: Boolean
+        get() {
+            val events = session.state.events
+            val last = events.lastOrNull { it.by != Seat.KP }?.seq ?: 0
+            return events.any {
+                it.seq > last && (it is RollEvent || it is CheckEvent || it is TestEvent || it is SanEvent || it is StatusEvent || it is ClueEvent || it is SceneEvent || it is CombatEvent)
+            }
+        }
+
+    /** 只重写末尾的 KP 叙述，保留这一轮已经掷出的骰子和状态变化。 */
+    suspend fun rewrite() {
+        if (busy) throw CocException("上一轮还在进行中")
+        val events = session.state.events
+        var i = events.size - 1
+        while (i >= 0 && events[i].let { it is MessageEvent && it.by == Seat.KP && it.channel != Channel.Ooc }) i--
+        if (i == events.size - 1) throw CocException("当前没有可以重写的叙述")
+        session.retractFrom(events[i + 1].seq)
+        work {
+            if (session.kpTurn("请根据以上已经发生的结果，换一种写法重新叙述这一段。不要重复之前已经写过的段落，也不要要求新的检定、掷骰或改动数值。", allowTools = false)) {
+                notify("这段叙述因为长度上限被截断，可以在设置里调大“最大输出”")
+            }
+        }
+    }
+
     /** 丢弃 KP 最近一轮，重新生成。 */
     suspend fun regenerate() {
         if (busy) throw CocException("上一轮还在进行中")
         val events = session.state.events
         val last = events.lastOrNull { it.by != Seat.KP }?.seq ?: 0
         events.firstOrNull { it.seq > last && it !is SeatEvent }?.let { session.retractFrom(it.seq) }
-        work { session.kpTurn() }
+        work {
+            if (session.kpTurn()) notify("这段叙述因为长度上限被截断，可以在设置里调大“最大输出”")
+        }
+    }
+
+    // ---------- 座位管理 ----------
+
+    private fun nextSeatId(): String {
+        val ids = game.seats.map { it.id } + session.log.filterIsInstance<SeatEvent>().map { it.seat.id }
+        val max = ids.mapNotNull { if (it.startsWith('p')) it.substring(1).toIntOrNull() else null }.maxOrNull() ?: 0
+        return "p${max + 1}"
+    }
+
+    suspend fun setKpControl(control: Control) {
+        if (control == Control.Remote) throw CocException("KP 座位不能设为局域网玩家")
+        val kp = session.state.seat(Seat.KP) ?: Seat(Seat.KP, "KP")
+        session.setSeat(kp.copy(control = control))
+    }
+
+    suspend fun addSeat(control: Control, name: String, character: Character?) {
+        val seats = session.state.seats
+        if (seats.count { it.id != Seat.KP } >= 8) throw CocException("最多只能有 8 个角色座位")
+        if (control != Control.Remote && character == null) throw CocException("请先选择角色卡")
+        if (character != null && character.system != game.system) throw CocException("这一局用的是${RpgSystem.label(game.system)}，请换一张对应的角色卡")
+        if (character != null && seats.any { it.character?.name == character.name }) throw CocException("已经有名叫“${character.name}”的角色了，请换一张卡或改名")
+        val id = nextSeatId()
+        val label = name.trim().ifEmpty {
+            when (control) {
+                Control.Ai -> "AI"
+                Control.Remote -> "空位 ${id.substring(1)}"
+                Control.Local -> "玩家"
+            }
+        }
+        session.setSeat(Seat(id, label, control, character))
+    }
+
+    suspend fun updateSeat(seatId: String, control: Control, name: String, character: Character?) {
+        if (seatId == Seat.KP) throw CocException("请用 KP 切换功能修改主持方式")
+        val seats = session.state.seats
+        val old = seats.find { it.id == seatId } ?: throw CocException("找不到这个座位")
+        if (control != Control.Remote && character == null) throw CocException("请先选择角色卡")
+        if (character != null && character.system != game.system) throw CocException("这一局用的是${RpgSystem.label(game.system)}，请换一张对应的角色卡")
+        if (character != null && seats.any { it.id != seatId && it.character?.name == character.name }) throw CocException("已经有名叫“${character.name}”的角色了，请换一张卡或改名")
+        val label = name.trim().ifEmpty { if (control == Control.Ai) "AI" else old.name }
+        session.setSeat(old.copy(control = control, name = label, character = character))
+    }
+
+    suspend fun removeSeat(seatId: String) {
+        if (seatId == Seat.KP) throw CocException("不能移除 KP 座位")
+        val old = session.state.seats.find { it.id == seatId } ?: throw CocException("找不到这个座位")
+        session.setSeat(old, removed = true)
     }
 
     override suspend fun check(seatId: String, skill: String, extra: CheckExtra?) {

@@ -163,8 +163,7 @@ class KpTools(private val page: PlayScreen, private val host: HostTable) {
         val mapPart = Regex("(.+?)[ \\t]*([+-]?[0-9]{1,4})")
     }
 
-    private val forms = KpForms.of(host.system, host.library.check)
-    private var now by mutableStateOf(forms[0])
+    private var nowName by mutableStateOf(KpForms.of(host.system, host.library.check)[0].name)
     private val values = mutableStateMapOf<String, String>()
     private val people get() = page.view.state.investigators
 
@@ -181,9 +180,10 @@ class KpTools(private val page: PlayScreen, private val host: HostTable) {
 
     @Composable
     fun View() {
-        val form = now
+        val forms = page.view.let { KpForms.of(host.system, host.library.check) }
+        val form = forms.find { it.name == nowName } ?: forms[0]
         Pane {
-            item("tabs") { Buttons { for (f in forms) FilterChip(f == form, { now = f }, { Text(f.label) }) } }
+            item("tabs") { Buttons { for (f in forms) FilterChip(f.name == form.name, { nowName = f.name }, { Text(f.label) }) } }
             if (people.isEmpty()) item("none") { Muted("还没有${RpgSystem.pc(host.system)}。") }
             else {
                 items(form.fields, { "${form.name}.${it.key}" }) { Input(form, it) }

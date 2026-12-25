@@ -133,9 +133,9 @@ public sealed class HostTable : Table, IGates
     private RoomServer? _server;
     private bool _working;
 
-    public Game Game { get; }
+    public Game Game { get; private set; }
     public Session Session { get; }
-    public Library Library { get; }
+    public Library Library { get; private set; }
     public RoomHost? Room { get; private set; }
     public RoomSave? RoomSave { get; private set; }
     public int RoomPort => _server?.Port ?? 0;
@@ -145,7 +145,7 @@ public sealed class HostTable : Table, IGates
     {
         _s = s;
         Game = s.Store.Game(gameId) ?? throw new CocException("找不到这个存档");
-        Library = new(Game.ModuleId is { } m ? s.Store.Book(m) : null, [.. Game.BookIds.Select(s.Store.Book).OfType<Book>()]);
+        Library = BuildLibrary(Game);
         Session = new(new()
         {
             System = Game.System, Seats = Game.Seats, Log = s.Store.Log(gameId), Library = Library, House = Game.House, Gates = this,
@@ -164,6 +164,28 @@ public sealed class HostTable : Table, IGates
             if (_context is null || _context == SynchronizationContext.Current) SetDraft(d);
             else _context.Post(_ => SetDraft(d), null);
         };
+    }
+
+    private Library BuildLibrary(Game g) => new(g.ModuleId is { } m ? _s.Store.Book(m) : null, [.. g.BookIds.Select(_s.Store.Book).OfType<Book>()]);
+
+    /// <summary>开局后修改存档名称、模型、模组、故事书、规则书或额外要求，下一轮起生效。</summary>
+    public void UpdateGame(Game updated)
+    {
+        var title = updated.Title.Trim();
+        if (title.Length == 0) throw new CocException("请填写存档名称");
+        var next = Game with
+        {
+            Title = title.Length > 60 ? title[..60] : title,
+            ModuleId = updated.ModuleId,
+            BookIds = [.. updated.BookIds],
+            Models = new(updated.Models),
+            House = updated.House,
+        };
+        _s.Store.Save(next);
+        Game = next;
+        Library = BuildLibrary(next);
+        Session.UpdateConfig(Library, next.House);
+        Bump();
     }
 
     private void SetDraft(Draft? d)
@@ -284,6 +306,36 @@ public sealed class HostTable : Table, IGates
     public Task Ask(string question) => Work(() => Session.Ask(question));
     public void Stop() => Session.Stop();
 
+    /// <summary>当前末尾有连续的 KP 叙述，可以“换个说法”而不重掷骰子。</summary>
+    public bool CanRewrite => !Busy && AiKp && Session.State.Events.LastOrDefault() is MessageEvent { By: Seat.KpId, Channel: not Channel.Ooc };
+
+    /// <summary>KP 最近一轮是否包含骰子、检定、理智、状态、线索、场景或战斗变动。</summary>
+    public bool TurnHasMechanics
+    {
+        get
+        {
+            var events = Session.State.Events;
+            var last = events.LastOrDefault(e => e.By != Seat.KpId)?.Seq ?? 0;
+            return events.Any(e => e.Seq > last && e is RollEvent or CheckEvent or TestEvent or SanEvent or StatusEvent or ClueEvent or SceneEvent or CombatEvent);
+        }
+    }
+
+    /// <summary>只重写末尾的 KP 叙述，保留这一轮已经掷出的骰子和状态变化。</summary>
+    public async Task Rewrite()
+    {
+        if (Busy) throw new CocException("上一轮还在进行中");
+        var events = Session.State.Events;
+        var i = events.Count - 1;
+        while (i >= 0 && events[i] is MessageEvent { By: Seat.KpId, Channel: not Channel.Ooc }) i--;
+        if (i == events.Count - 1) throw new CocException("当前没有可以重写的叙述");
+        await Session.RetractFrom(events[i + 1].Seq);
+        await Work(async () =>
+        {
+            if (await Session.KpTurn("请根据以上已经发生的结果，换一种写法重新叙述这一段。不要重复之前已经写过的段落，也不要要求新的检定、掷骰或改动数值。", allowTools: false))
+                Notify("这段叙述因为长度上限被截断，可以在设置里调大“最大输出”");
+        });
+    }
+
     /// <summary>丢弃 KP 最近一轮，重新生成。</summary>
     public async Task Regenerate()
     {
@@ -291,7 +343,10 @@ public sealed class HostTable : Table, IGates
         var events = Session.State.Events;
         var last = events.LastOrDefault(e => e.By != Seat.KpId)?.Seq ?? 0;
         if (events.FirstOrDefault(e => e.Seq > last && e is not SeatEvent) is { } first) await Session.RetractFrom(first.Seq);
-        await Work(() => Session.KpTurn());
+        await Work(async () =>
+        {
+            if (await Session.KpTurn()) Notify("这段叙述因为长度上限被截断，可以在设置里调大“最大输出”");
+        });
     }
     public override Task Check(string seatId, string skill, CheckExtra? extra = null)
     {
@@ -323,7 +378,7 @@ public sealed class HostTable : Table, IGates
         {
             Save = save, SaveChanged = () => _s.Store.SetSetting(key, save),
             Send = (id, data) => _server?.Send(id, data), Kick = id => _server?.Kick(id),
-            System = Game.System, Check = DefaultCheck, Title = () => Game.Title, BaseSeats = () => Game.Seats, Seats = () => Session.State.Seats, Log = () => Session.Log, Busy = () => Busy,
+            System = Game.System, Check = () => DefaultCheck, Title = () => Game.Title, BaseSeats = () => Game.Seats, Seats = () => Session.State.Seats, Log = () => Session.Log, Busy = () => Busy,
             Approve = (id, name, address) =>
             {
                 var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -369,12 +424,60 @@ public sealed class HostTable : Table, IGates
         }
     }
 
-    /// <summary>添加一个留给局域网玩家的空位。</summary>
-    public Task AddRemoteSeat()
+    /// <summary>生成新的座位编号，不复用曾经离场过的编号。</summary>
+    private string NextSeatId()
     {
-        var n = Session.State.Seats.Select(s => int.TryParse(s.Id.AsSpan(1), out var i) ? i : 0).Max() + 1;
-        return Session.SetSeat(new() { Id = $"p{n}", Name = $"空位 {n}", Control = Control.Remote });
+        var ids = Game.Seats.Select(s => s.Id).Concat(Session.Log.OfType<SeatEvent>().Select(e => e.Seat.Id));
+        var max = ids.Select(id => id.StartsWith('p') && int.TryParse(id.AsSpan(1), out var i) ? i : 0).DefaultIfEmpty(0).Max();
+        return $"p{max + 1}";
     }
+
+    /// <summary>在 AI 主持与真人主持之间切换。</summary>
+    public Task SetKpControl(Control control)
+    {
+        if (control == Control.Remote) throw new CocException("KP 座位不能设为局域网玩家");
+        var kp = Session.State.Seats.Find(s => s.Id == Seat.KpId) ?? new Seat { Id = Seat.KpId, Name = "KP" };
+        return Session.SetSeat(kp with { Control = control });
+    }
+
+    /// <summary>添加一名角色或局域网空位。</summary>
+    public Task AddSeat(Control control, string name, Character? character)
+    {
+        var seats = Session.State.Seats;
+        if (seats.Count(s => s.Id != Seat.KpId) >= 8) throw new CocException("最多只能有 8 个角色座位");
+        if (control != Control.Remote && character is null) throw new CocException("请先选择角色卡");
+        if (character is not null && character.System != Game.System) throw new CocException($"这一局用的是{RpgSystem.Label(Game.System)}，请换一张对应的角色卡");
+        if (character is not null && seats.Any(s => s.Character?.Name == character.Name)) throw new CocException($"已经有名叫“{character.Name}”的角色了，请换一张卡或改名");
+        var id = NextSeatId();
+        var label = name.Trim() is { Length: > 0 } n ? n : control switch { Control.Ai => "AI", Control.Remote => $"空位 {id[1..]}", _ => "玩家" };
+        return Session.SetSeat(new() { Id = id, Name = label, Control = control, Character = character });
+    }
+
+    /// <summary>调整座位的控制方式、称呼或角色卡。</summary>
+    public Task UpdateSeat(string seatId, Control control, string name, Character? character)
+    {
+        if (seatId == Seat.KpId) throw new CocException("请用 KP 切换功能修改主持方式");
+        var seats = Session.State.Seats;
+        var old = seats.Find(s => s.Id == seatId) ?? throw new CocException("找不到这个座位");
+        if (control != Control.Remote && character is null) throw new CocException("请先选择角色卡");
+        if (character is not null && character.System != Game.System) throw new CocException($"这一局用的是{RpgSystem.Label(Game.System)}，请换一张对应的角色卡");
+        if (character is not null && seats.Any(s => s.Id != seatId && s.Character?.Name == character.Name)) throw new CocException($"已经有名叫“{character.Name}”的角色了，请换一张卡或改名");
+        if (old.Control == Control.Remote && control != Control.Remote) Room?.Release(seatId);
+        var label = name.Trim() is { Length: > 0 } n ? n : control == Control.Ai ? "AI" : old.Name;
+        return Session.SetSeat(old with { Control = control, Name = label, Character = character });
+    }
+
+    /// <summary>让一个座位离场。</summary>
+    public Task RemoveSeat(string seatId)
+    {
+        if (seatId == Seat.KpId) throw new CocException("不能移除 KP 座位");
+        var old = Session.State.Seats.Find(s => s.Id == seatId) ?? throw new CocException("找不到这个座位");
+        Room?.Release(seatId);
+        return Session.SetSeat(old, removed: true);
+    }
+
+    /// <summary>添加一个留给局域网玩家的空位。</summary>
+    public Task AddRemoteSeat() => AddSeat(Control.Remote, "", null);
 
     public async Task CloseRoom()
     {

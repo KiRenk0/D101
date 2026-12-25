@@ -8,7 +8,8 @@ namespace AiCoc.Core.Import;
 
 /// <param name="Text">提取到的原文，可交给 AI 整理</param>
 /// <param name="NeedsAi">识别不足，建议用 AI 整理</param>
-public sealed record CardImport(CardDraft Draft, string Text, List<LoreEntry> Lore, bool NeedsAi);
+/// <param name="Direct">由本软件导出的单张角色卡，直接进入核对页</param>
+public sealed record CardImport(CardDraft Draft, string Text, List<LoreEntry> Lore, bool NeedsAi, Character? Direct = null);
 
 /// <summary>按扩展名和内容选择读取方式。</summary>
 public static class Importer
@@ -56,7 +57,13 @@ public static class Importer
         }
         if (Tavern.IsPng(data) || Ext(name) == ".json")
         {
-            var t = Tavern.Parse(Tavern.IsPng(data) ? Tavern.ReadPng(data) : ReadJson(data));
+            var raw = Tavern.IsPng(data) ? Tavern.ReadPng(data) : ReadJson(data);
+            if (!Tavern.IsPng(data) && CardPack.Is(raw))
+            {
+                var c = CardPack.Read(raw);
+                return new(new() { Name = c.Name, Source = c.Source }, $"姓名：{c.Name}\n{c.Backstory}", [], false, c);
+            }
+            var t = Tavern.Parse(raw);
             return new(t.Draft, $"姓名：{t.Draft.Name}\n{t.Draft.Backstory}", t.Lore, true);
         }
         var text = DocumentText(name, data);

@@ -92,6 +92,7 @@ public sealed class ReviewPage(Character character, List<string> notes, CardImpo
     /// <summary>按指定规则解读导入的文件。</summary>
     private static (Character Character, List<string> Notes) Read(CardImport r, RuleSystem system)
     {
+        if (r.Direct is { } c && c.System == system) return (c, []);
         if (system == RuleSystem.Coc7) return (Drafts.ToCharacter(r.Draft), Drafts.Review(r.Draft));
         var x = RpgText.From(system, r);
         return (x.Character, x.Warnings);
@@ -131,7 +132,7 @@ public sealed class ReviewPage(Character character, List<string> notes, CardImpo
         Content = Ui.Col(16, blank ? RpgUi.Pick(_character.System, s => Shell.Replace(CreatePages.For(s))) : null,
             rules.Count == 0 ? null : Ui.Panel("规则书", null, Ui.Fields(Ui.Field("按规则书建卡", Ui.Select(rules.Select(b => new Option(b.Id, b.Title)).Prepend(new("", "不使用")), _book, v => _ = Ui.Attempt(() => UseBook(rules.Find(b => b.Id == v)))))),
                 Ui.Muted("属性、技能、资源和生命会按书里的要点填好，再自行调整。")),
-            Ui.Notes("请留意", _notes), source is null ? null : Source(source), _editor.View);
+            Ui.Notes("请留意", _notes), source is null || source.Direct is not null ? null : Source(source), _editor.View);
     }
 
     private async Task UseBook(Book? b)
@@ -190,30 +191,44 @@ public sealed class CharacterPage(string id) : PageView
 
     public override string Title => _c.Name;
     public override string Section => "characters";
-    public override IEnumerable<UIElement> Actions =>
-    [
-        Ui.Btn("复制", () =>
+    public override IEnumerable<UIElement> Actions
+    {
+        get
         {
-            var name = $"{_c.Name}（副本）";
-            S.Store.Save(_c with { Id = Guid.NewGuid().ToString(), Name = name.Length > 60 ? name[..60] : name });
-            Shell.Toast("已复制");
-        }, icon: Icon.Copy24),
-        Ui.Btn("删除", async () =>
-        {
-            if (!await Shell.Confirm($"删除“{_c.Name}”？", "已经开局的存档不受影响。", "删除", true)) return;
-            S.Store.DeleteCharacter(id);
-            _editor!.Saved();
-            await Shell.Back();
-        }, icon: Icon.Delete24),
-        Ui.Btn("保存", () =>
-        {
-            _c = _editor!.Result();
-            S.Store.Save(_c);
-            _editor.Saved();
-            Shell.UpdateHeader();
-            Shell.Toast("已保存");
-        }, Look.Primary, Icon.Save24),
-    ];
+            yield return Ui.Btn("导出 JSON", () =>
+            {
+                var c = _editor!.Result();
+                if (Ui.SaveFile($"{c.Name}.json", CardPack.Write(c), "角色卡文件|*.json")) Shell.Toast("角色卡已导出");
+            }, icon: Icon.ArrowUpload24);
+            if (_c.System == RuleSystem.Coc7)
+                yield return Ui.Btn("复制 .st", () =>
+                {
+                    Clipboard.SetText(CardPack.ToSt(_editor!.Result()));
+                    Shell.Toast("已复制 .st 文字");
+                }, icon: Icon.Copy24);
+            yield return Ui.Btn("复制", () =>
+            {
+                var name = $"{_c.Name}（副本）";
+                S.Store.Save(_c with { Id = Guid.NewGuid().ToString(), Name = name.Length > 60 ? name[..60] : name });
+                Shell.Toast("已复制");
+            }, icon: Icon.Copy24);
+            yield return Ui.Btn("删除", async () =>
+            {
+                if (!await Shell.Confirm($"删除“{_c.Name}”？", "已经开局的存档不受影响。", "删除", true)) return;
+                S.Store.DeleteCharacter(id);
+                _editor!.Saved();
+                await Shell.Back();
+            }, icon: Icon.Delete24);
+            yield return Ui.Btn("保存", () =>
+            {
+                _c = _editor!.Result();
+                S.Store.Save(_c);
+                _editor.Saved();
+                Shell.UpdateHeader();
+                Shell.Toast("已保存");
+            }, Look.Primary, Icon.Save24);
+        }
+    }
 
     public override async Task<bool> CanLeave() => _editor is not { Dirty: true } || await Shell.Confirm("放弃未保存的修改？", ok: "放弃", danger: true);
 

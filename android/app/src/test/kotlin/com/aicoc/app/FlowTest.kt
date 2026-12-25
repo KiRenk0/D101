@@ -311,7 +311,7 @@ class FlowTest {
         shot("sheet")
         tap("对话")
 
-        tap("重新生成")
+        tap("换个说法")
         see("雾更浓了")
         find(hasText("我检查码头的木板")).performTouchInput { longClick() }
         tap("撤回到这里之前")
@@ -771,5 +771,80 @@ class FlowTest {
         tap("开始故事")
         see("雾已经漫过了栈桥")
         shot("tablet-play")
+    }
+
+    /** 0.5 开局后还能改：复制 .st、修正数值、本局设置、座位管理、前情摘要剧透提示、换个说法、长按复制。 */
+    @Test fun v05() {
+        seed()
+        tap("角色卡")
+        tap("沈砚秋")
+        tap("更多")
+        tap("复制 .st")
+        wait("剪贴板有 .st") {
+            val cm = ui.activity.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            cm.primaryClip?.getItemAt(0)?.text?.toString()?.startsWith(".st ") == true
+        }
+        tap("返回")
+
+        tap("跑团")
+        tap("新开一局")
+        pick("角色卡", "沈砚秋（记者）")
+        tap("开始")
+        tap("开始故事")
+        see("雾已经漫过了栈桥")
+
+        // 长按复制
+        ui.onAllNodes(hasText("雾已经漫过了栈桥", substring = true)).onFirst().performTouchInput { longClick() }
+        wait("复制菜单") { count(hasText("复制文字")) > 0 }
+        tap("复制文字")
+        wait("剪贴板已复制叙述") {
+            val cm = ui.activity.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            cm.primaryClip?.getItemAt(0)?.text?.toString()?.contains("雾已经漫过了栈桥") == true
+        }
+
+        // 换个说法（此时末尾是 KP 叙述；第 2 次脚本回复含工具调用，但换个说法禁用工具所以只输出叙述）
+        wait("出现换个说法按钮") { count(hasText("换个说法")) > 0 }
+        tap("换个说法")
+        see("你蹲下身，提灯凑近木板。")
+        assertTrue(store.log(store.games()[0].id).none { it is CheckEvent })
+
+        // 修正数值
+        tap("角色")
+        tap("修正数值")
+        val gid = store.games()[0].id
+        type("备注（可选）", "测试修正")
+        type("异常状态", "受惊")
+        tap("保存")
+        wait("手动修正写入") { store.log(gid).any { it is com.aicoc.core.StatusEvent && "（手动修正）" in it.note } }
+        shot("v05-correct")
+
+        // 本局设置
+        tap("更多")
+        tap("本局设置")
+        type("存档名称", "改后标题")
+        type("给 AI 的额外要求", "多写海风")
+        tap("保存")
+        wait("本局设置已保存") { store.game(gid)?.let { it.title == "改后标题" && it.house == "多写海风" } == true }
+
+        // 前情摘要剧透确认
+        tap("更多")
+        tap("前情摘要")
+        see("可能包含剧透")
+        tap("仍要查看")
+        type("摘要内容", "手动记下的前情")
+        tap("保存")
+        wait("前情摘要已保存") { store.log(gid).any { it is com.aicoc.core.SummaryEvent && it.text == "手动记下的前情" } }
+
+        // 座位管理
+        tap("座位")
+        tap("真人主持")
+        wait("出现主持标签") { count(hasText("主持") and hasClickAction()) > 0 }
+        shot("v05-seats")
+        tap("添加座位")
+        pick("角色卡", "顾长风（私家侦探）")
+        tap("添加")
+        see("顾长风")
+        tap("AI 主持")
+        wait("隐藏主持标签") { count(hasText("主持") and hasClickAction()) == 0 }
     }
 }

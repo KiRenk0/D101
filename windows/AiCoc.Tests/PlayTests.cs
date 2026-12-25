@@ -448,4 +448,149 @@ public class PlayTests : IDisposable
         Assert.Single(host.Room.OpenSeats());
         await host.CloseRoom();
     });
+
+    [Fact]
+    public Task CorrectStatusMarksManualAndSkipsAutoChecks() => Pump.Run(async () =>
+    {
+        var s = NewServices(new MockLlm((_, _) => new("好。")));
+        var card = Character.Create("陈默") with { Id = "c1", Hp = 12, San = 60, Mp = 10, Luck = 50, Items = ["钥匙", "钥匙", "绷带"] };
+        s.Store.Save(NewGame("g", new() { Id = Seat.KpId, Name = "KP", Control = Control.Local }, new() { Id = "p1", Name = "我", Character = card }));
+        using var t = new HostTable(s, "g");
+        var before = t.Session.State.Status["p1"];
+        var target = before with { Hp = 2, San = 55, Luck = 40, Conditions = ["虚弱"], Items = ["钥匙", "火柴"] };
+        await t.Session.CorrectStatus("p1", target, "AI 扣错");
+        var ev = t.Session.State.Events.OfType<StatusEvent>().Single();
+        Assert.Contains("（手动修正）", ev.Note);
+        Assert.Contains("AI 扣错", ev.Note);
+        var after = t.Session.State.Status["p1"];
+        Assert.Equal(2, after.Hp);
+        Assert.Equal(55, after.San);
+        Assert.Equal(40, after.Luck);
+        Assert.False(after.MajorWound);
+        Assert.Equal(LifeState.Ok, after.Life);
+        Assert.Equal(["虚弱"], after.Conditions);
+        Assert.Equal(["钥匙", "火柴"], after.Items);
+        Assert.Empty(t.Session.State.Events.OfType<CheckEvent>());
+        // 没有变化时不写事件
+        await t.Session.CorrectStatus("p1", after);
+        Assert.Single(t.Session.State.Events.OfType<StatusEvent>());
+    });
+
+    [Fact]
+    public Task UpdateGameAndSummaryTakeEffectNextTurn() => Pump.Run(async () =>
+    {
+        var mock = new MockLlm((r, n) => new("已收到。"));
+        var s = NewServices(mock);
+        s.Store.Save(new LlmProfile { Id = "m2", Name = "新模型", BaseUrl = "http://mock/v1", Model = "model-new" });
+        var rulesBook = new Book { Id = "rb1", Role = BookRole.Rules, Kind = BookKind.Text, Title = "房规书", Text = "# 检定\n掷 2D6" };
+        s.Store.Save(rulesBook);
+        var card = Sample(s, "沈砚秋");
+        s.Store.Save(NewGame("g", Ai, new() { Id = "p1", Name = "我", Character = card }));
+        using var t = new HostTable(s, "g");
+        t.UpdateGame(t.Game with { Title = "改后局名", House = "多描写雨声", BookIds = ["rb1"], Models = new() { ["kp"] = "m2" } });
+        await t.Session.SetSummary("旧线索已锁定灯塔。");
+        Assert.Equal("改后局名", t.Title);
+        Assert.Equal("旧线索已锁定灯塔。", t.Session.State.Summary!.Text);
+        // 摘要强制仅 KP 可见，不会发往其他设备
+        Assert.DoesNotContain(GameLog.ForDevice(t.Session.Log, "p1"), e => e is SummaryEvent);
+        await t.Session.KpTurn();
+        var req = mock.Requests.Last();
+        Assert.Contains("多描写雨声", req.Body);
+        Assert.Contains("房规书", req.Body);
+        Assert.Contains("旧线索已锁定灯塔。", req.Body);
+        Assert.Contains("model-new", req.Body);
+        // 修改摘要保留 UpToSeq
+        var seq = t.Session.State.Events.Last().Seq;
+        await t.Session.SetSummary("修正后摘要");
+        Assert.Equal("修正后摘要", t.Session.State.Summary!.Text);
+        Assert.Equal(0, t.Session.State.Summary.UpToSeq);
+        Assert.True(seq >= 0);
+    });
+
+    [Fact]
+    public Task SeatManagementNeverReusesIdsAndSwitchesControl() => Pump.Run(async () =>
+    {
+        var s = NewServices(new MockLlm((_, _) => new("好。")));
+        var c1 = Sample(s, "沈砚秋");
+        var c2 = Sample(s, "顾长风");
+        var c3 = Character.Create("林远") with { Id = "c3" };
+        s.Store.Save(NewGame("g", Ai, new() { Id = "p1", Name = "我", Character = c1 }));
+        using var t = new HostTable(s, "g");
+        await t.AddSeat(Control.Ai, "队友", c2);
+        var p2 = t.Session.State.Seats.Single(x => x.Character?.Id == c2.Id);
+        Assert.Equal("p2", p2.Id);
+        await t.UpdateSeat(p2.Id, Control.Local, "小王", c3);
+        Assert.Equal("林远", t.Session.State.Seats.Single(x => x.Id == p2.Id).DisplayName);
+        Assert.Equal(Control.Local, t.Session.State.Seats.Single(x => x.Id == p2.Id).Control);
+        await t.SetKpControl(Control.Local);
+        Assert.True(t.IsKp);
+        await t.RemoveSeat(p2.Id);
+        Assert.DoesNotContain(t.Session.State.Seats, x => x.Id == p2.Id);
+        await t.AddSeat(Control.Ai, "新队友", c2);
+        Assert.Equal("p3", t.Session.State.Seats.Single(x => x.Character?.Id == c2.Id).Id);
+    });
+
+    [Fact]
+    public Task RewriteKeepsDiceAndDisablesTools() => Pump.Run(async () =>
+    {
+        var step = 0;
+        var mock = new MockLlm((r, n) =>
+        {
+            if ((string?)r.Json["messages"]!.AsArray()[^1]!["role"] == "tool") return new("第一版叙述。");
+            return ++step == 1
+                ? new("准备检定。", [("request_check", """{"investigator":"沈砚秋","skill":"侦查"}""")])
+                : new("换种说法后的叙述。");
+        });
+        var s = NewServices(mock);
+        s.SetPrefs(s.Prefs with { ManualRoll = false });
+        s.Store.Save(NewGame("g", Ai, new() { Id = "p1", Name = "我", Character = Sample(s, "沈砚秋") }));
+        using var t = new HostTable(s, "g");
+        await t.Say("p1", Channel.Action, "我查看地板", false);
+        Assert.True(t.CanRewrite);
+        Assert.True(t.TurnHasMechanics);
+        var checkBefore = t.Session.State.Events.OfType<CheckEvent>().Single().Result.Roll.Value;
+        await t.Rewrite();
+        Assert.Equal(checkBefore, t.Session.State.Events.OfType<CheckEvent>().Single().Result.Roll.Value);
+        Assert.Contains("换种说法后的叙述。", Texts(t.View.State.Events));
+        Assert.DoesNotContain("第一版叙述。", Texts(t.View.State.Events));
+        Assert.DoesNotContain("request_check", mock.Requests.Last().Body);
+    });
+
+    [Fact]
+    public void TranscriptAndCardPackRoundTrip()
+    {
+        var c = Character.Create("沈砚秋") with { Id = "orig", Skills = new() { ["侦查"] = 70, ["聆听"] = 55 }, Settled = [new("g1", Status.Initial(Character.Create("沈砚秋")))] };
+        var jsonBytes = CardPack.Write(c);
+        var imported = Importer.Card("shen.json", jsonBytes);
+        Assert.NotNull(imported.Direct);
+        Assert.False(imported.NeedsAi);
+        Assert.NotEqual("orig", imported.Direct!.Id);
+        Assert.Null(imported.Direct.Settled);
+        Assert.Equal(70, imported.Direct.Skills["侦查"]);
+
+        var st = CardPack.ToSt(c);
+        Assert.StartsWith(".st 沈砚秋--", st);
+        var parsed = Drafts.ToCharacter(TextCard.Parse(st));
+        Assert.Equal("沈砚秋", parsed.Name);
+        Assert.Equal(70, parsed.Skills["侦查"]);
+
+        var seats = new List<Seat> { new() { Id = Seat.KpId, Name = "KP", Control = Control.Ai }, new() { Id = "p1", Name = "我", Character = c } };
+        var log = new List<GameEvent>
+        {
+            GameLog.Stamp(0, new SceneEvent("码头", "<b>雾气</b>"), Seat.KpId),
+            GameLog.Stamp(1, new MessageEvent(Channel.Narration, "KP", "公开叙述 *斜体*"), Seat.KpId),
+            GameLog.Stamp(2, new MessageEvent(Channel.Narration, "KP", "SECRET_KP"), Seat.KpId, Visibility.Kp),
+        };
+        var mdPub = Transcript.ToMarkdown("测试局", RuleSystem.Coc7, seats, log);
+        Assert.Contains("公开叙述", mdPub);
+        Assert.DoesNotContain("SECRET_KP", mdPub);
+        var mdAll = Transcript.ToMarkdown("测试局", RuleSystem.Coc7, seats, log, includePrivate: true);
+        Assert.Contains("SECRET_KP", mdAll);
+        Assert.Contains("仅 KP 可见", mdAll);
+        var html = Transcript.ToHtml("测试局", RuleSystem.Coc7, seats, log);
+        Assert.Contains("&lt;b&gt;雾气&lt;/b&gt;", html);
+        Assert.Contains("<em>斜体</em>", html);
+        Assert.DoesNotContain("SECRET_KP", html);
+        Assert.Equal("公开叙述 *斜体*", Transcript.Plain(log[1], seats));
+    }
 }
