@@ -32,7 +32,7 @@
 /// 测试前要先把密钥存进钥匙串，请求时由底层取用
 - (OD *)ready {
     [self.view endEditing:YES];
-    NSString *url = jstr(_p, @"baseUrl").trimmed, *k = _secret.trimmed;
+    NSString *url = AddressText(jstr(_p, @"baseUrl")), *k = _secret.trimmed;
     if (![url matches:@"(?i)https?://[^/\\s]+.*"]) Fail(@"接口地址须以 http:// 或 https:// 开头");
     _p[@"baseUrl"] = url;
     _p[@"model"] = jstr(_p, @"model").trimmed;

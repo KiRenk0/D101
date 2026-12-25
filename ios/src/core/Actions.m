@@ -217,7 +217,7 @@ static NSString *sanCheck(ActionContext *x, NSDictionary *a) {
     NSString *sanity = permanent ? @"permanent" : indefinite && !IS(st[@"sanity"], "permanent") ? @"indefinite" : nil;
     int before = jint(r, @"before"), after = jint(r, @"after"), lost = jint(r, @"loss");
     x.emit(@[Event(@"san", @"seatId", seat[@"id"], @"reason", reason, @"expr", loss, @"result", r, @"vis", @"public", nil),
-        change(seat, Obj(@"san", @(after), @"sanLostToday", @(jint(st, @"sanLostToday") + lost), @"sanity", sanity, nil), F(@"理智 %d → %d", before, after))]);
+        change(seat, Obj(@"san", @(after), @"sanLostToday", @(jint(st, @"sanLostToday") + lost), @"sanity", sanity, nil), lost ? F(@"理智 %d → %d", before, after) : @"")]);
     NSMutableArray *notes = [@[F(@"%@ 理智检定：掷出 %d，%@，损失 %d 点，理智 %d → %d", me, jint(r[@"roll"], @"value"), jbool(r, @"fumble") ? @"大失败" : jbool(r, @"success") ? @"成功" : @"失败", lost, before, after)] mutableCopy];
     if (permanent) [notes addObject:F(@"%@理智归零，陷入永久疯狂，不再受玩家控制", me)];
     else {
@@ -239,7 +239,7 @@ static NSString *hurt(ActionContext *x, NSDictionary *seat, int amount, int armo
     if (IS(st[@"life"], "dead")) Fail(@"%@已经死亡", me);
     OD *r = ApplyDamage(jint(st, @"hp"), jint(DerivedOf(cardOf(seat)), @"hpMax"), jbool(st, @"majorWound"), amount, armor);
     NSString *life = r[@"life"];
-    NSMutableArray *notes = [@[F(@"%@受到 %d 点伤害，生命 %d → %d", me, jint(r, @"damage"), jint(st, @"hp"), jint(r, @"hp"))] mutableCopy];
+    NSMutableArray *notes = [@[F(@"受到 %d 点伤害，生命 %d → %d", jint(r, @"damage"), jint(st, @"hp"), jint(r, @"hp"))] mutableCopy];
     if (jbool(r, @"newMajorWound")) [notes addObject:@"受到重伤"];
     if (!IS(life, "ok")) [notes addObject:IS(life, "unconscious") ? @"陷入昏迷" : IS(life, "dying") ? @"濒死，需尽快急救" : @"当场死亡"];
     OD *e = change(seat, Obj(@"hp", r[@"hp"], @"majorWound", r[@"majorWound"], @"life", life, nil), noteOf([@[reason] arrayByAddingObjectsFromArray:notes]));
@@ -249,7 +249,7 @@ static NSString *hurt(ActionContext *x, NSDictionary *seat, int amount, int armo
         if (!ok) x.emit(@[change(seat, Obj(@"life", @"unconscious", nil), @"因重伤昏迷")]);
         [notes addObject:ok ? @"体质检定成功，仍保持清醒" : @"体质检定失败，昏迷"];
     }
-    return Join(notes, @"，");
+    return [me stringByAppendingString:Join(notes, @"，")];
 }
 
 static NSString *applyDamage(ActionContext *x, NSDictionary *a) {
@@ -269,7 +269,7 @@ static NSString *updateStatus(ActionContext *x, NSDictionary *a) {
     BOOL heal = aBool(a, @"heal_major_wound", NO), recover = aBool(a, @"recover_sanity", NO);
     NSString *reason = aStr(a, @"reason", @"");
     NSMutableArray *notes = [NSMutableArray new];
-    if (hp < 0) [notes addObject:hurt(x, seat, -hp, 0, reason, nil)];
+    if (hp < 0) [notes addObject:[hurt(x, seat, -hp, 0, reason, nil) substringFromIndex:me.length]];
     OD *d = DerivedOf(card), *st = statusOf(x, seat), *set = [OD new], *skills = jmap(st, @"skills");
     NSNumber *(^shift)(NSString *, int, int, int) = ^NSNumber *(NSString *label, int from, int by, int max) {
         int to = Clamp(from + by, 0, MAX(max, 0));

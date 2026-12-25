@@ -150,11 +150,11 @@ static void openGame(NSString *game, Page *from, BOOL replace) {
 }
 - (void)join {
     [self.view endEditing:YES];
-    NSArray *m = [_addr.trimmed fullGroups:@"(?:ws://)?([A-Za-z0-9_.-]+)(?::([0-9]{1,5}))?/?"];
+    NSArray *m = [AddressText(_addr) fullGroups:@"(?:ws://)?([A-Za-z0-9_.-]+)(?::([0-9]{1,5}))?/?"];
     int port = [m[2] length] ? [m[2] intValue] : ROOM_PORT;
     if (!m || port < 1 || port > 65535) Fail(@"房间地址的格式类似 192.168.1.5:%d", ROOM_PORT);
     if (_name.blank || _code.blank) Fail(@"请填写称呼和房间码");
-    OD *info = Obj(@"host", m[1], @"port", @(port), @"code", _code.trimmed, @"name", _name.trimmed, nil);
+    OD *info = Obj(@"host", m[1], @"port", @(port), @"code", AddressText(_code), @"name", _name.trimmed, nil);
     // 同一个房间沿用上次的身份，直接回到原座位
     if (jtext(_last, @"token") && [_last[@"host"] isEqual:info[@"host"]] && jint(_last, @"port") == port && [_last[@"code"] isEqual:info[@"code"]]) info[@"token"] = _last[@"token"];
     GuestTable *t = _table = [[GuestTable alloc] initWithServices:Shared info:info];

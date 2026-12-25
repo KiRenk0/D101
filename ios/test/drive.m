@@ -1,5 +1,5 @@
 // 真机界面测试用：读取 /tmp/aicoc-drive/cmd 里的命令并执行，结果写到 out。只编进测试版，正式版不含。
-//   tap 文字 | at x y | type 文字 | drag x1 y1 x2 y2 | swipe 文字 | shot 名称 | dump | wait 秒 | alert 序号
+//   tap 文字 | at x y | type 文字 | clear | drag x1 y1 x2 y2 | swipe 文字 | shot 名称 | dump | wait 秒 | alert 序号
 #import "../src/ui/Kit.h"
 #import <mach/mach.h>
 #import <execinfo.h>
@@ -230,6 +230,10 @@ static void run(NSString *line) {
         [(id<UIKeyInput>)f insertText:[arg swap:@"\\n" to:@"\n"]];
         // 程序插入的文字不会通知 UITextView 的代理
         if ([f isKindOfClass:[UITextView class]] && [((UITextView *)f).delegate respondsToSelector:@selector(textViewDidChange:)]) [((UITextView *)f).delegate textViewDidChange:(UITextView *)f];
+    } else if ([cmd isEqual:@"clear"]) {
+        UIView *f = nil;
+        for (UIWindow *w in [UIApplication sharedApplication].windows) f = f ?: first(w);
+        while ([f conformsToProtocol:@protocol(UIKeyInput)] && [(id<UIKeyInput>)f hasText]) [(id<UIKeyInput>)f deleteBackward];
     } else if ([cmd isEqual:@"keys"]) {
         [[UIApplication sharedApplication].delegate.window endEditing:YES];
         spin(0.4);

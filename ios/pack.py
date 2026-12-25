@@ -1,5 +1,5 @@
 """把编译好的程序打包成 .app 和 .deb。用法：python ios/pack.py [app|drive]。drive 为带界面测试工具的版本，不放进 release。"""
-import gzip, hashlib, io, plistlib, sys, tarfile, time, types
+import gzip, hashlib, io, plistlib, sys, tarfile, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -7,12 +7,9 @@ ROOT = HERE.parent
 OUT = ROOT / '.tools/ios/out'
 from PIL import Image  # noqa: E402
 
-# 图标的画法与另外两端共用；那个脚本后半段会直接改写安卓和 Windows 的图标，只取前面的函数
-icons = ROOT / 'scripts/make_icons.py'
-art = types.SimpleNamespace()
-scope = {'__file__': str(icons)}
-exec(compile(icons.read_text(encoding='utf8').split('\n(ROOT / "build")')[0], str(icons), 'exec'), scope)
-art.die, art.BG = scope['die'], scope['BG']
+sys.path.insert(0, str(HERE / 'app'))
+sys.dont_write_bytecode = True
+import icon as art  # noqa: E402
 
 VERSION = (HERE / 'app/version.txt').read_text().strip()
 kind = sys.argv[1] if len(sys.argv) > 1 else 'app'
@@ -20,7 +17,7 @@ kind = sys.argv[1] if len(sys.argv) > 1 else 'app'
 
 def png(im, *size):
     b = io.BytesIO()
-    im.convert('RGB').resize(size, Image.Resampling.LANCZOS).save(b, 'PNG', optimize=True)
+    im.resize(size, Image.Resampling.LANCZOS).save(b, 'PNG', optimize=True)
     return b.getvalue()
 
 
@@ -40,7 +37,7 @@ info = {
     'CFBundleShortVersionString': VERSION, 'CFBundleVersion': VERSION, 'CFBundleDevelopmentRegion': 'zh_CN', 'CFBundleLocalizations': ['zh_CN', 'zh-Hans'], 'MinimumOSVersion': '6.0', 'LSRequiresIPhoneOS': True,
     'CFBundleSupportedPlatforms': ['iPhoneOS'], 'UIDeviceFamily': [1], 'UIRequiredDeviceCapabilities': ['armv7'], 'DTPlatformName': 'iphoneos', 'DTSDKName': 'iphoneos6.1',
     'CFBundleIconFiles': ['Icon.png', 'Icon@2x.png', 'Icon-Small.png', 'Icon-Small@2x.png'],
-    'CFBundleIcons': {'CFBundlePrimaryIcon': {'CFBundleIconFiles': ['Icon.png', 'Icon@2x.png', 'Icon-Small.png', 'Icon-Small@2x.png'], 'UIPrerenderedIcon': False}},
+    'CFBundleIcons': {'CFBundlePrimaryIcon': {'CFBundleIconFiles': ['Icon.png', 'Icon@2x.png', 'Icon-Small.png', 'Icon-Small@2x.png'], 'UIPrerenderedIcon': True}}, 'UIPrerenderedIcon': True,
     'UIStatusBarStyle': 'UIStatusBarStyleBlackOpaque', 'UISupportedInterfaceOrientations': ['UIInterfaceOrientationPortrait'], 'UILaunchImageFile': 'Default',
     'CFBundleURLTypes': [{'CFBundleURLName': 'com.aicoc.app', 'CFBundleURLSchemes': ['aicoc']}],
     'CFBundleDocumentTypes': [{'CFBundleTypeName': '角色卡、模组与备份', 'CFBundleTypeRole': 'Viewer', 'LSHandlerRank': 'Alternate', 'LSItemContentTypes': [
@@ -53,7 +50,7 @@ info = {
 }
 files['Info.plist'] = plistlib.dumps(info, fmt=plistlib.FMT_BINARY)
 files['PkgInfo'] = b'APPL????'
-icon = art.die(0.80, art.BG)
+icon = art.icon()
 for name, size in {'Icon.png': 57, 'Icon@2x.png': 114, 'Icon-Small.png': 29, 'Icon-Small@2x.png': 58}.items():
     files[name] = png(icon, size, size)
 files['Default.png'] = png(splash(), 320, 480)

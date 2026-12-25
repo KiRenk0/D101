@@ -3,6 +3,8 @@
 
 // ---------- 骰子 ----------
 NSString *HalfWidth(NSString *s);
+/// 中文键盘输入网址时，冒号、斜杠和点常是全角或句号
+NSString *AddressText(NSString *s);
 NSString *DiceNormalize(NSString *expr);
 OD *DiceRoll(NSString *expr, Rng rng);
 OD *DiceRange(NSString *expr);

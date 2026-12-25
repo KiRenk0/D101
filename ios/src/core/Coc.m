@@ -3,6 +3,7 @@
 
 // ---------- 骰子 ----------
 
+NSString *AddressText(NSString *s) { return [HalfWidth(s) swap:@"。" to:@"."].trimmed; }
 NSString *HalfWidth(NSString *s) {
     NSUInteger n = s.length;
     if (!n) return @"";
