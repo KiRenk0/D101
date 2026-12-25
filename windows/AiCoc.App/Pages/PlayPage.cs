@@ -76,6 +76,7 @@ public sealed class PlayPage : PageView
     public override void Closed()
     {
         _closed = true;
+        _composer.Save();
         _t.Changed -= Schedule;
         _t.Notice -= Notice;
         _t.Dispose();
@@ -317,9 +318,12 @@ public sealed class PlayPage : PageView
         if (_host is null) return body;
 
         // 鼠标移上来时显示撤回按钮
+        var own = ev as MessageEvent is { } said && _t.Mine.Contains(said.By) ? said : null;
         var undo = Ui.IconBtn(Icon.ArrowUndo24, "撤回到这里之前", async () =>
         {
-            if (await Shell.Confirm("撤回到这里之前？", "这一条以及之后的所有内容都会作废，包括掷骰和伤害。", "撤回", true)) await _host.Session.RetractFrom(ev.Seq);
+            if (!await Shell.Confirm("撤回到这里之前？", $"这一条以及之后的所有内容都会作废，包括掷骰和伤害。{(own is null ? "" : "你的原文会放回输入框，可以改了再发。")}", "撤回", true)) return;
+            await _host.Session.RetractFrom(ev.Seq);
+            if (own is not null) _composer.TakeBack(own);
         });
         undo.HorizontalAlignment = HorizontalAlignment.Right;
         undo.VerticalAlignment = VerticalAlignment.Top;
@@ -411,13 +415,19 @@ internal sealed class Composer
     private readonly Flow _dice;
     private string _seat = "", _mode = "", _to = "public", _sig = "";
     private bool _secret;
+    private readonly DispatcherTimer _save = new() { Interval = TimeSpan.FromSeconds(1) };
+    private Unsent? _saved;
 
     public UIElement View { get; }
 
     public Composer(Table t, Action onSend)
     {
         (_t, _host, _onSend) = (t, t as HostTable, onSend);
-        _text = Ui.Input("", _ => UpdateSend(), multiline: true).Name("输入内容").Story();
+        _text = Ui.Input("", _ =>
+        {
+            UpdateSend();
+            Later();
+        }, multiline: true).Name("输入内容").Story();
         _text.MinHeight = 60;
         _text.MaxHeight = 200;
         _text.PreviewKeyDown += async (_, e) =>
@@ -427,7 +437,7 @@ internal sealed class Composer
             e.Handled = true;
             if (_send!.IsEnabled) await Send();
         };
-        _npc = Ui.Input("", _ => { }, "NPC 名字", 40).Name("NPC 名字");
+        _npc = Ui.Input("", _ => Later(), "NPC 名字", 40).Name("NPC 名字");
         _npc.Width = 130;
         _send = new() { Content = "发送", Appearance = Look.Primary, VerticalAlignment = VerticalAlignment.Stretch, MinWidth = 76 };
         _send.Name("发送");
@@ -437,6 +447,55 @@ internal sealed class Composer
         _dice = Ui.Row([.. new[] { "1D100", "1D20", "1D10", "1D8", "1D6", "1D4", "1D3" }.Select(x => Ui.Btn(x, () => _t.Roll(x))), expr, Ui.Btn("掷", () => _t.Roll(expr.Text))]);
         _dice.Visibility = Visibility.Collapsed;
         View = new Border { Child = Ui.Col(8, _tools, _dice, Ui.Row(_text.Grow(160), _send)), Padding = new(16, 10, 16, 12) };
+        _save.Tick += (_, _) => Save();
+        _saved = t.Unsent;
+        if (_saved is not null) Put(_saved);
+    }
+
+    // ---------- 没发出的内容 ----------
+
+    private Unsent? Now() => _text.Text.Trim().Length == 0 ? null
+        : new(_text.Text) { Seat = _seat, Mode = Enum.TryParse<Channel>(_mode, out var m) ? m : null, To = _to, Npc = _npc.Text, Secret = _secret };
+    private void Put(Unsent u)
+    {
+        (_seat, _mode, _to, _secret, _npc.Text, _text.Text) = (u.Seat, u.Mode?.ToString() ?? "", u.To, u.Secret, u.Npc, u.Text);
+        _sig = "";
+        _text.CaretIndex = _text.Text.Length;
+    }
+    /// <summary>停下来一秒后再存，不必每个字都写数据库。</summary>
+    private void Later()
+    {
+        _save.Stop();
+        _save.Start();
+    }
+    public void Save()
+    {
+        _save.Stop();
+        // 对方是谁由 Table 记录，这里只比较内容
+        var now = Now();
+        if (now == (_saved is null ? null : _saved with { Room = null })) return;
+        try
+        {
+            _t.Unsent = now;
+            _saved = now;
+        }
+        catch (System.Data.Common.DbException e)
+        {
+            Program.LogError(e);
+        }
+    }
+    /// <summary>撤回自己的发言后，把原文和发言方式放回来。已经写了别的内容时接在后面，不丢掉；其中有一段是私密的，就都按私密处理。</summary>
+    public void TakeBack(MessageEvent e)
+    {
+        var rest = _text.Text.Trim();
+        var to = e.Vis.IsPublic ? rest.Length > 0 ? _to : "public" : e.Vis.Seats is [var one] ? one : "kp";
+        Put(new(rest.Length > 0 ? $"{e.Text}\n{rest}" : e.Text)
+        {
+            Seat = e.By, Mode = e.Channel, To = e.By == Seat.KpId ? to : _to, Npc = e.Channel == Channel.Npc ? e.Speaker : _npc.Text,
+            Secret = e.By == Seat.KpId ? _secret : !e.Vis.IsPublic || (rest.Length > 0 && _secret),
+        });
+        Update(_t.View);
+        _text.Focus();
     }
 
     private Seat? Me(GameState s) => s.Seats.Find(x => x.Id == _seat && _t.Mine.Contains(x.Id)) ?? s.Seats.Find(x => _t.Mine.Contains(x.Id));
@@ -475,17 +534,27 @@ internal sealed class Composer
         if (mine.Count > 1) Add(Ui.Select(mine.Select(x => new Option(x.Id, x.DisplayName)), me.Id, x =>
         {
             _seat = x;
+            Later();
             Update(_t.View);
         }).Name("发言角色"));
         Add(Ui.Segments(modes, _mode, m =>
         {
             _mode = m;
+            Later();
             Update(_t.View);
         }));
         if (kp && _mode == "Npc") Add(_npc);
         if (kp && _mode != "Ooc")
-            Add(Ui.Select([new("public", "所有人"), new("kp", "仅自己备注"), .. Core.Engine.Actions.Investigators(s).Select(x => new Option(x.Id, $"只给 {x.DisplayName}"))], _to, x => _to = x).Name("谁能看到"));
-        if (!kp && _mode != "Ooc") Add(Ui.Check("只让 KP 知道", _secret, x => _secret = x));
+            Add(Ui.Select([new("public", "所有人"), new("kp", "仅自己备注"), .. Core.Engine.Actions.Investigators(s).Select(x => new Option(x.Id, $"只给 {x.DisplayName}"))], _to, x =>
+            {
+                _to = x;
+                Later();
+            }).Name("谁能看到"));
+        if (!kp && _mode != "Ooc") Add(Ui.Check("只让 KP 知道", _secret, x =>
+        {
+            _secret = x;
+            Later();
+        }));
         Add(Ui.Btn("骰子", () => { _dice.Visibility = _dice.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible; }));
         if (_t.Busy)
         {

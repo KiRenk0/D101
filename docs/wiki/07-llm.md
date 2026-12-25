@@ -1,0 +1,70 @@
+# 7. 模型接口
+
+[目录](README.md) · 上一页：[规则与工具](06-rules.md) · 下一页：[资料、检索与导入](08-library.md)
+
+涉及的文件：[LlmClient.cs](../../windows/AiCoc.Core/Llm/LlmClient.cs)、[Adapters.cs](../../windows/AiCoc.Core/Llm/Adapters.cs)、[Thinking.cs](../../windows/AiCoc.Core/Llm/Thinking.cs)、[Streaming.cs](../../windows/AiCoc.Core/Llm/Streaming.cs)、[presets.json](../../shared/data/presets.json)
+
+## 结构
+
+游戏部分只认识一种统一的请求 `ChatRequest` 和结果 `ChatResult`，各家接口的差别都由适配器处理。
+
+```mermaid
+flowchart LR
+    S["Session"] -->|ChatRequest| C["LlmClient<br/>发送 · 重试 · 报错"]
+    C --> T["Thinking<br/>思考参数"]
+    C --> O["OpenAiAdapter<br/>DeepSeek、通义、Kimi、Ollama 等"]
+    C --> A["AnthropicAdapter"]
+    C --> G["GeminiAdapter"]
+    O & A & G -->|流式文字与工具调用| C
+    C -->|ChatResult| S
+```
+
+大多数服务商兼容 OpenAI 的写法，共用一个适配器。设置页里的 11 家预设来自 `presets.json`。
+
+## 模型不会用工具怎么办
+
+有些模型不支持原生的工具调用。把接口的“工具调用方式”改成“文字指令”后，程序会：
+
+1. 把工具说明写进提示词，要求模型在正文里输出 ` ```tool ` 代码块。
+2. 由 `JsonTools` 从回复中取出工具调用。
+3. 由 `ToolBlockFilter` 在流式显示时把代码块藏起来，玩家看不到。
+
+设置页的“测试连接”会真的让模型调用一次掷骰工具，用来判断它会不会用。
+
+## 出错与重试
+
+| 情况 | 处理 |
+|---|---|
+| 限流、服务器错误、网络错误，且还没显示任何文字 | 自动重试 2 次，先等 1.5 秒，再等 3 秒 |
+| 已经开始显示文字 | 不重试，否则内容会重复 |
+| 密钥错误、余额不足、模型名不存在 | 直接说明原因，不重试 |
+| 连续 5 分钟没有收到数据 | 按没有响应处理。时间留得长，是因为思考型模型可能很久才出第一个字 |
+
+## 思考开关和强度
+
+用户只会看到“跟随模型、开启、关闭”和几档强度，但各家的参数完全不同。`Thinking.Plan` 根据接口地址和模型名换算，例如：
+
+- DeepSeek、智谱用 `thinking` 开关，加上档位。
+- 通义千问用 `enable_thinking`，按型号决定使用长度还是档位。
+- Claude 旧型号用思考长度，新型号用自适应思考。
+- Gemini 2.5 用长度，3 起用档位。
+
+服务商没有用户选的那一档时，会换成相近的档位，并在设置页说明。选“跟随模型”时，完全不发送思考参数。
+
+各家接口经常变化，这部分最容易过时。改动时同步更新 `shared/spec/thinking.json`。
+
+## 安全方面的处理
+
+- 请求**不跟随跳转**，以免把密钥带到别的网站。遇到跳转时，会提示用户填写最终地址。
+- 错误信息里像密钥的内容会被遮住，再显示给用户。
+- 密钥与接口配置分开保存，见[存储、备份与结团](09-storage.md#密钥)。
+
+## 接入新的服务商
+
+1. **兼容 OpenAI 写法**：在 `presets.json` 加一条，各端都会出现。
+2. **有自己的思考参数**：再到 `Thinking.ForOpenAi` 按域名加一个分支，并写用例。
+3. **写法完全不同**：新增一个 `Adapter`，每端各写一份。
+
+## 目前没有的
+
+不读取接口返回的 token 用量，所以软件里看不到花费；也没有给 Anthropic 接口发送缓存标记。

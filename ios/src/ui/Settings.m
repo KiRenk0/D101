@@ -1,5 +1,6 @@
 // 设置与模型接口
 #import "Kit.h"
+#import "AutoBackup.h"
 #import "Coc.h"
 #import "Llm.h"
 #import "Update.h"
@@ -117,6 +118,37 @@
 - (void)showAdvanced { _advanced = YES; [self refresh]; }
 @end
 
+@interface Recover : Page
+@end
+@implementation Recover {
+    NSString *_day;
+    BOOL _changed;
+}
+- (void)build {
+    __weak Recover *me = self;
+    NSArray *all = AutoBackups(BackupDir());
+    if (!all.count) { [self empty:@"还没有自动备份。有角色卡或存档后，每天第一次打开软件时会保存一份。"]; return; }
+    if (!_day) _day = all[0][@"day"];
+    [self head:nil];
+    [self pick:@"用哪一天的备份" options:Each(all, ^id(OD *x) {
+        long long n = [x[@"size"] longLongValue];
+        return @[x[@"day"], F(@"%@　%@", DayLabel(x[@"day"]), n < 1048576 ? F(@"%lld KB", MAX(1, n / 1024)) : F(@"%.1f MB", n / 1048576.0))];
+    }) value:_day change:^(NSString *v) { _day = v; }];
+    [self toggle:@"另存旧版本" sub:@"现在还在、但内容变过的，也另存一份备份里的样子。" on:_changed change:^(BOOL on) { _changed = on; }];
+    [self foot:@"把备份里有、现在没有的角色卡、资料、存档和接口加回来。现有内容不会被覆盖。"];
+    [self button:@"恢复" style:1 tap:^{ [me go:First(all, ^BOOL(OD *x) { return [x[@"day"] isEqual:_day]; })[@"path"]]; }];
+}
+- (void)go:(NSString *)path {
+    BOOL changed = _changed;
+    __block OD *r;
+    Work(@"正在恢复…", NO, ^(Job *j) { r = AutoRestore(DB, path, changed); }, ^{
+        int added = jint(r, @"added"), copied = jint(r, @"copied");
+        Say(added + copied ? F(@"恢复完成：找回 %d%@", added, copied ? F(@"，另存旧版本 %d", copied) : @"") : @"备份里的内容现在都有，不需要恢复");
+        [self.navigationController popViewControllerAnimated:YES];
+    });
+}
+@end
+
 @interface Settings : Page
 @end
 @implementation Settings
@@ -165,6 +197,10 @@
     }];
     [self button:@"导入备份" style:0 tap:^{ [me push:FilesPage(^(NSString *name, NSData *d) { ImportFile(name, d, @"backup", me.navigationController); })]; }];
     [self foot:@"把角色卡、资料和全部存档打包成一个文件，可以在电脑或另一台手机上导入。API 密钥不会导出。导入不会覆盖现有内容。"];
+    [self head:@"自动备份"];
+    [self button:@"从自动备份恢复" style:0 tap:^{ [me push:[[Recover alloc] initWithTitle:@"从自动备份恢复"]]; }];
+    OD *newest = AutoBackups(BackupDir()).count ? AutoBackups(BackupDir())[0] : nil;
+    [self foot:F(@"每天第一次打开软件时保存一份，留最近 %d 份。%@自动备份也在手机里，卸载时会一起删除。", AUTO_KEEP, newest ? F(@"最近一份：%@。", DayLabel(newest[@"day"])) : @"还没有自动备份。")];
     [self head:@"软件更新"];
     NSString *now = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
     [self button:@"检查更新" style:0 tap:^{

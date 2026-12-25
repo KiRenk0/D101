@@ -67,7 +67,7 @@ public sealed record Seat
     /// <summary>队友只能看到公开信息；自己的卡完整保留。</summary>
     public Seat PublicFor(string viewer) => Id == viewer || Character is null ? this : this with
     {
-        Character = Character with { PlayerName = "", Residence = "", Birthplace = "", Skills = [], Weapons = [], Items = [], Cash = "", Backstory = "", Rpg = Character.Rpg is { } r ? new() { Origin = r.Origin, Level = r.Level, Armor = r.Armor, HeadArmor = r.HeadArmor } : null },
+        Character = Character with { PlayerName = "", Residence = "", Birthplace = "", Skills = [], Weapons = [], Items = [], Cash = "", Backstory = "", Settled = null, Rpg = Character.Rpg is { } r ? new() { Origin = r.Origin, Level = r.Level, Armor = r.Armor, HeadArmor = r.HeadArmor } : null },
     };
 }
 

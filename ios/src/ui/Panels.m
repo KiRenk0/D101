@@ -518,35 +518,37 @@ UIViewController *HelperPage(PlayRoom *room) { return [[Helper alloc] initWithTi
 
 @interface Ending : Panel
 @end
-@implementation Ending { NSMutableDictionary *_done; }
+@implementation Ending
 - (void)build {
     __weak Ending *me = self;
-    if (!_done) _done = [NSMutableDictionary new];
     Table *t = self.room.t;
     GameState *s = t.view.state;
     BOOL coc = IS(t.system, "coc7"), host = self.room.host != nil;
     NSArray *mine = t.mine;
     [self head:nil];
     [self text:coc ? @"对这一局成功用过的技能做成长检定，并把生命、理智、幸运、物品写回角色卡。" : F(@"把生命、资源和物品写回角色卡。%@", IS(t.system, "dnd5e") ? @"需要升级时，请到角色卡里点“升一级”。" : @"")];
-    [self foot:F(@"每名%@结算一次即可；重复结算会用这一局的状态重新覆盖。存档会保留，可以继续玩。", SystemPc(t.system))];
+    [self foot:@"只合并这一局的变化，开局后在角色卡里改过的内容会保留。存档也会保留，可以继续玩；再次结算时只算新增的变化。"];
     for (OD *x in s.investigators) {
         if (![mine containsObject:x[@"id"]] && !(host && IS(x[@"control"], "ai"))) continue;
-        OD *st = s.status[x[@"id"]], *res = jmap(jget(st, @"rpg"), @"resources");
-        NSArray *ticked = jstrs(st, @"ticked");
+        // 从角色卡上的记录显示，关掉再打开也不会忘记结算过
+        OD *st = s.status[x[@"id"]], *res = jmap(jget(st, @"rpg"), @"resources"), *card = x[@"character"], *now = SettleState(card, st, [DB character:card[@"id"]], t.settleKey);
+        NSArray *pending = now[@"pending"], *lines = now[@"lines"];
+        BOOL changed = jbool(now, @"changed");
         [self head:SeatName(x)];
         [self text:!coc ? Flow([@[F(@"生命 %d", jint(st, @"hp"))] arrayByAddingObjectsFromArray:Each(res, ^id(NSString *k) { return F(@"%@ %d", k, jint(res, k)); })])
-            : F(@"生命 %d　理智 %d　幸运 %d%@", jint(st, @"hp"), jint(st, @"san"), jint(st, @"luck"), ticked.count ? F(@"\n可成长：%@", Join(ticked, @"、")) : @"")];
-        NSString *done = _done[x[@"id"]];
-        if (done) [self text:done];
-        else [self button:@"结算" style:1 tap:^{ [me settle:x status:st]; }];
+            : F(@"生命 %d　理智 %d　幸运 %d%@", jint(st, @"hp"), jint(st, @"san"), jint(st, @"luck"), pending.count ? F(@"\n可成长：%@", Join(pending, @"、")) : @"")];
+        if (!t.settleKey) { [self text:@"这一局还没有开始。"]; continue; }
+        if (jbool(now, @"settled")) {
+            NSMutableArray *said = [@[F(@"已写回角色卡%@。", coc && !lines.count && !pending.count ? @"，没有需要成长的技能" : @"")] mutableCopy];
+            for (OD *l in lines) [said addObject:F(@"%@：掷 %d，%@", l[@"skill"], jint(l, @"roll"), jint(l, @"after") > jint(l, @"before") ? F(@"%d → %d", jint(l, @"before"), jint(l, @"after")) : @"没有提升")];
+            if (changed) [said addObject:@"之后又有新的变化，可以再次结算。"];
+            [self text:Join(said, @"\n")];
+        }
+        if (changed) [self button:@"结算" style:1 tap:^{ [me settle:card status:st]; }];
     }
 }
-- (void)settle:(OD *)x status:(OD *)st {
-    BOOL coc = IS(self.room.t.system, "coc7");
-    OD *r = Settle(x[@"character"], st, CryptoRng);
-    [DB saveCharacter:r[@"character"]];
-    NSArray *lines = Each(r[@"lines"], ^id(OD *l) { return F(@"%@：掷 %d，%@", l[@"skill"], jint(l, @"roll"), jint(l, @"after") > jint(l, @"before") ? F(@"%d → %d", jint(l, @"before"), jint(l, @"after")) : @"没有提升"); });
-    _done[x[@"id"]] = !coc ? @"已写回角色卡。" : !lines.count ? @"已写回角色卡，没有需要成长的技能。" : F(@"已写回角色卡。\n%@", Join(lines, @"\n"));
+- (void)settle:(OD *)card status:(OD *)st {
+    [DB saveCharacter:Settle(card, st, CryptoRng, [DB character:card[@"id"]], self.room.t.settleKey)[@"character"]];
     [self refresh];
 }
 @end

@@ -1,6 +1,7 @@
 // 存储、备份、会话、模型接口与联机的实机测试。电脑一侧由 windows/AiCoc.LanHost 提供房间和模拟的模型接口，
 // 经 ssh -R 转发到手机本机的端口。用法：AICOC_DATA=数据目录 live 工作目录 [控制端口 房间端口]
 #import "Ai.h"
+#import "AutoBackup.h"
 #import "Coc.h"
 #import "Events.h"
 #import "Files.h"
@@ -83,6 +84,68 @@ static void storage(NSString *dir) {
     BOOL kept = [SecretGet(@"test") isEqual:@"sk-2"];
     SecretDelete(@"test");
     ok(kept && !SecretGet(@"test"), @"钥匙串存取与删除", nil);
+}
+
+static void backups(NSString *root) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *dir = [root stringByAppendingPathComponent:@"backups"], *db = [root stringByAppendingPathComponent:@"bad.db"];
+    [fm removeItemAtPath:dir error:NULL];
+    for (NSString *n in [fm contentsOfDirectoryAtPath:root error:NULL]) if ([n hasPrefix:@"bad.db"]) [fm removeItemAtPath:[root stringByAppendingPathComponent:n] error:NULL];
+    ok(!AutoBackup(fresh(root, @"empty.db"), dir, @"2026-12-25"), @"没有内容时不备份", nil);
+    Store *s = fresh(root, @"auto.db");
+    [s installSamples:@"coc7"];
+    [s saveGame:Obj(@"id", @"g", @"title", @"局", @"seats", seats(@"coc7", @"ai"), @"bookIds", @[], @"models", @{}, @"house", @"", @"createdAt", @1, @"updatedAt", @1, nil) updated:1];
+    [s append:@"g" events:@[Event(@"message", @"channel", @"narration", @"speaker", @"KP", @"text", @"起雾了", @"vis", @"public", nil)] by:KP];
+    [s saveProfile:ProfileFrom(Obj(@"id", @"autotest", @"name", @"甲", @"baseUrl", @"http://x", @"model", @"m", @"hasKey", @YES, nil))];
+    NSArray *days = @[@"2026-12-24", @"2026-12-25", @"2026-12-26", @"2026-12-27", @"2026-12-28", @"2026-12-29", @"2026-12-30", @"2026-12-31", @"2027-01-01"];
+    BOOL each = YES;
+    for (NSString *d in days) each = each && AutoBackup(s, dir, d);
+    NSArray *all = AutoBackups(dir);
+    ok(each && !AutoBackup(s, dir, days.lastObject) && [Each(all, ^id(OD *x) { return x[@"day"]; }) isEqual:Take(days.reverseObjectEnumerator.allObjects, 7)] && [DayLabel(all[0][@"day"]) isEqual:@"1月1日"], @"一天一份，留最近七份", JsonString(all));
+    // 上次备份到一半被系统关掉，当天不再试，第二天照常
+    NSString *mark = [dir stringByAppendingPathComponent:@"trying"];
+    [@"2027-01-02" writeToFile:mark atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    ok(!AutoBackup(s, dir, @"2027-01-02") && AutoBackup(s, dir, @"2027-01-03") && ![fm fileExistsAtPath:mark], @"中断过的当天不再试", nil);
+    NSString *newest = AutoBackups(dir)[0][@"path"];
+    // 误删后找回；改过的默认不动，要求时才另存旧版本
+    SecretSet(SecretId([s profile:@"autotest"]), @"k");
+    OD *card = s.characters[0], *gone = s.characters[1];
+    [s append:@"g" events:@[Event(@"message", @"channel", @"narration", @"speaker", @"KP", @"text", @"新进度", @"vis", @"public", nil)] by:KP];
+    [s saveCharacter:With(card, @"backstory", @"改过", nil)];
+    [s deleteCharacter:gone[@"id"]];
+    [s deleteProfile:@"autotest"];
+    OD *r = AutoRestore(s, newest, NO);
+    ok(jint(r, @"added") == 2 && !jint(r, @"copied") && [[s character:gone[@"id"]] isEqual:gone] && [[s character:card[@"id"]][@"backstory"] isEqual:@"改过"] && s.games.count == 1, @"只找回没有的", JsonString(r));
+    ok(jbool([s profile:@"autotest"], @"hasKey"), @"找回的接口仍能用已存的密钥", nil);
+    SecretDelete(SecretId([s profile:@"autotest"]));
+    r = AutoRestore(s, newest, YES);
+    ok(!jint(r, @"added") && jint(r, @"copied") == 2, @"要求时另存旧版本", JsonString(r));
+
+    // 数据库损坏
+    NSData *bad = [[@"" stringByPaddingToLength:9000 withString:@"坏" startingAtIndex:0] dataUsingEncoding:NSUTF8StringEncoding];
+    [bad writeToFile:db atomically:YES];
+    BOOL damaged = NO;
+    @try { [[[Store alloc] initWithPath:db] close]; } @catch (DamagedError *e) { damaged = YES; } @catch (CocError *e) {}
+    ok(damaged, @"认出损坏的数据库", nil);
+    NSString *none = RebuildStore(db, [root stringByAppendingPathComponent:@"nowhere"]);
+    ok(!none && [[NSData dataWithContentsOfFile:db] isEqual:bad], @"没有备份时不碰原来的文件", none);
+    [[@"读不了的备份" dataUsingEncoding:NSUTF8StringEncoding] writeToFile:[dir stringByAppendingPathComponent:@"auto-2027-01-04.zip"] atomically:YES];
+    NSString *said = RebuildStore(db, dir), *kept = First([fm contentsOfDirectoryAtPath:root error:NULL], ^BOOL(NSString *n) { return [n hasPrefix:@"bad.db.damaged-"]; });
+    Store *again = [[Store alloc] initWithPath:db];
+    ok([said has:@"1月3日"] && [again log:@"g"].count == 1 && again.characters.count == 2, @"用最新一份能读的备份重建", said);
+    ok(kept && [[NSData dataWithContentsOfFile:[root stringByAppendingPathComponent:kept]] isEqual:bad] && ![fm fileExistsAtPath:[db stringByAppendingString:@".new"]], @"损坏的文件改名留下", kept);
+    [again close];
+
+    // 没发出的内容
+    [s saveGame:Obj(@"id", @"h", @"title", @"别的局", @"seats", seats(@"coc7", @"ai"), @"bookIds", @[], @"models", @{}, @"house", @"", @"createdAt", @1, @"updatedAt", @1, nil) updated:1];
+    Services *v = [[Services alloc] initWithStore:s];
+    OD *text = Obj(@"text", @"还没发出的话", @"seat", @"p1", @"mode", @"say", @"to", @"public", @"npc", @"", @"secret", @YES, nil);
+    [[HostTable alloc] initWithServices:v game:@"g"].unsent = text;
+    ok([[[HostTable alloc] initWithServices:v game:@"g"].unsent isEqual:text] && ![[HostTable alloc] initWithServices:v game:@"h"].unsent, @"没发出的内容跟着各自的存档", nil);
+    Store *other = fresh(root, @"other.db");
+    [other importBackup:[s exportBackup:nil]];
+    [s deleteGame:@"g"];
+    ok(![other setting:@"unsent:g"] && ![s setting:@"unsent:g"], @"不进备份，随存档删除", nil);
 }
 
 static OD *reply(NSString *text) { return Obj(@"text", text, @"toolCalls", @[], @"stop", @"end", nil); }
@@ -233,7 +296,7 @@ int main(int argc, char **argv) {
         control = argc > 2 ? atoi(argv[2]) : 38990;
         int port = argc > 3 ? atoi(argv[3]) : ROOM_PORT;
         dispatch_async(dispatch_get_global_queue(0, 0), ^{
-            NSDictionary *parts = @{ @"1 存储": ^{ storage(dir); }, @"2 AI 辅助": ^{ ai(); }, @"3 主持": ^{ play(dir, argc > 5 ? @(argv[5]) : @"coc7"); }, @"4 联机": ^{ room(dir, port); } };
+            NSDictionary *parts = @{ @"1 存储": ^{ storage(dir); backups(dir); }, @"2 AI 辅助": ^{ ai(); }, @"3 主持": ^{ play(dir, argc > 5 ? @(argv[5]) : @"coc7"); }, @"4 联机": ^{ room(dir, port); } };
             for (NSString *k in [parts.allKeys sortedArrayUsingSelector:@selector(compare:)]) if (!only.length || [k hasPrefix:only]) @autoreleasepool {
                 printf("== %s\n", k.UTF8String);
                 CFAbsoluteTime at = CFAbsoluteTimeGetCurrent();

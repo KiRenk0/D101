@@ -98,8 +98,12 @@ object Backup {
         }
     }
 
-    /** 只增不改：相同的跳过，同一条目但内容不同则另存为副本，绝不覆盖现有数据。 */
-    fun import(store: Store, file: ByteArray): ImportReport {
+    /**
+     * 只增不改：相同的跳过，同一条目但内容不同则另存为副本，绝不覆盖现有数据。
+     *
+     * @param onlyMissing 只加回现在没有的，内容不同的不另存副本
+     */
+    fun import(store: Store, file: ByteArray, onlyMissing: Boolean = false): ImportReport {
         val data = read(file)
         val events = try {
             data.events.groupBy({ it.getValue("gameId").jsonPrimitive.content }, { json.decodeFromJsonElement<GameEvent>(it) })
@@ -116,7 +120,7 @@ object Backup {
                 if (old == null) {
                     store.save(c, row.updatedAt)
                     added++
-                } else if (old == c) skipped++ else {
+                } else if (onlyMissing || old == c) skipped++ else {
                     store.save(c.copy(id = newId(), name = "${c.name}（导入）".take(60)), row.updatedAt)
                     copied++
                 }
@@ -127,7 +131,7 @@ object Backup {
                 if (old == null) {
                     store.save(b)
                     added++
-                } else if (old.copy(createdAt = b.createdAt) == b) skipped++ else {  // 加入时间不算内容：两台设备各自载入的示例应视为相同
+                } else if (onlyMissing || old.copy(createdAt = b.createdAt) == b) skipped++ else {  // 加入时间不算内容：两台设备各自载入的示例应视为相同
                     val id = newId()
                     bookId[b.id] = id
                     store.save(b.copy(id = id, title = "${b.title}（导入）"))
@@ -137,7 +141,7 @@ object Backup {
             for (g in data.games) {
                 val log = events[g.id].orEmpty().sortedBy { it.seq }
                 val exists = store.game(g.id) != null
-                if (exists && store.log(g.id).map { it.id } == log.map { it.id }) {
+                if (exists && (onlyMissing || store.log(g.id).map { it.id } == log.map { it.id })) {
                     skipped++
                     continue
                 }

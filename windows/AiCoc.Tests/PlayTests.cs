@@ -72,6 +72,46 @@ public class PlayTests : IDisposable
         Directory.Delete(_dir, true);
     }
 
+    [Fact]
+    public Task SettlingMergesIntoLatestCard() => Pump.Run(async () =>
+    {
+        var store = NewStore();
+        var card = Character.Create("林晚") with { Id = "c", Items = ["怀表"], Backstory = "旧背景", Luck = 50 };
+        store.Save(card);
+        store.Save(new Game { Id = "g", Seats = [new() { Id = Seat.KpId, Name = "KP", Control = Control.Local }, new() { Id = "p1", Name = "我", Character = card }] });
+        var services = new Services(store, new MemorySecrets(), new(new MockLlm((_, _) => new("好。")), new MemorySecrets()));
+        void Settle(Table t) => store.Save(Sheet.Settle(t.View.State.Seats[1].Character!, t.View.State.Status["p1"], latest: store.Character("c"), game: t.SettleKey).Character);
+        using (var t = new HostTable(services, "g"))
+        {
+            Assert.Equal("", t.SettleKey);
+            await t.Session.Act("update_status", new() { ["investigator"] = "p1", ["luck"] = -5, ["add_items"] = new System.Text.Json.Nodes.JsonArray("SECRET_KEY") });
+            // 开局后又在角色卡里改过
+            store.Save(card with { Backstory = "新背景", Items = ["怀表", "绷带"] });
+            Settle(t);
+            Settle(t);
+        }
+        // 存档改名、重新打开后仍认得这一局
+        store.Save(store.Game("g")! with { Title = "改名" });
+        using (var t = new HostTable(services, "g"))
+        {
+            Settle(t);
+            await t.Session.Act("update_status", new() { ["investigator"] = "p1", ["luck"] = -1 });
+            Settle(t);
+        }
+        var c = store.Character("c")!;
+        Assert.Equal(("新背景", 44, "怀表,绷带,SECRET_KEY", 1), (c.Backstory, c.Luck, string.Join(',', c.Items), c.Settled!.Count));
+
+        // 随备份带走；别的玩家看不到
+        var copy = NewStore();
+        Backup.Import(copy, Backup.Export(store));
+        Assert.Equal(Json.Write(c), Json.Write(copy.Character("c")!));
+        var seat = new Seat { Id = "p1", Name = "我", Character = c };
+        Assert.Contains("SECRET", Json.Write(seat));
+        Assert.DoesNotContain("SECRET", Json.Write(seat.PublicFor("p2")));
+        // 没有结算过的卡不多写字段
+        Assert.DoesNotContain("settled", Json.Write(card));
+    });
+
     private static MessageEvent Msg(string text) => new(Channel.Narration, "KP", text);
     private static Game NewGame(string id, params Seat[] seats) => new() { Id = id, Title = $"局{id}", Seats = [.. seats], ModuleId = "sample-bell", CreatedAt = 1 };
     private static string[] Texts(IEnumerable<GameEvent> log) => [.. log.OfType<MessageEvent>().Select(e => e.Text)];
@@ -110,6 +150,77 @@ public class PlayTests : IDisposable
         s.DeleteGame("a");
         s.DeleteBook("sample-bell");
         Assert.Empty(s.Books());
+    }
+
+    [Fact]
+    public void AutoBackupKeepsRecentDaysAndRestores()
+    {
+        var (dir, secrets) = (Path.Combine(_dir, "backups"), new MemorySecrets());
+        var day = new DateOnly(2026, 12, 25);
+        Assert.False(AutoBackup.Run(NewStore(), dir, day));
+        Assert.Empty(AutoBackup.List(dir));
+        var s = Filled();
+        for (var i = 0; i < 9; i++) Assert.True(AutoBackup.Run(s, dir, day.AddDays(i)));
+        Assert.False(AutoBackup.Run(s, dir, day.AddDays(8)));
+        var all = AutoBackup.List(dir);
+        Assert.Equal(Enumerable.Range(2, 7).Reverse().Select(i => day.AddDays(i)), all.Select(x => x.Day));
+        // 误删后找回；改过的默认不动，要求时才另存旧版本
+        secrets.Set("llm-x", "k");
+        var card = s.Characters()[0];
+        s.Append("g", [Msg("新进度")], "kp");
+        s.Save(card with { Backstory = "改过" });
+        s.DeleteCharacter(s.Characters()[1].Id);
+        s.DeleteProfile("x");
+        Assert.Equal(new ImportReport(2, 0, 3), AutoBackup.Restore(s, secrets, all[0].Path));
+        Assert.Equal((2, 1, true), (s.Characters().Count, s.Games().Count, s.Profile("x")!.HasKey));
+        Assert.Equal("改过", s.Character(card.Id)!.Backstory);
+        Assert.Equal(new ImportReport(0, 2, 3), AutoBackup.Restore(s, secrets, all[0].Path, true));
+        Assert.Equal((3, 2), (s.Characters().Count, s.Games().Count));
+    }
+
+    [Fact]
+    public void DamagedDatabaseIsRebuiltFromBackup()
+    {
+        var (dir, db, secrets) = (Path.Combine(_dir, "b2"), Path.Combine(_dir, "main.db"), new MemorySecrets());
+        void Damage() => File.WriteAllText(db, new string('坏', 5000));
+        Damage();
+        // 没有备份时不碰原来的文件
+        Assert.ThrowsAny<Exception>(() => AutoBackup.Open(db, dir, secrets, out _));
+        Assert.StartsWith("坏", File.ReadAllText(db));
+        AutoBackup.Run(Filled(), dir, new(2026, 12, 24));
+        File.WriteAllText(Path.Combine(dir, "auto-2026-12-25.zip"), "读不了的备份");
+        using (var s = AutoBackup.Open(db, dir, secrets, out var notice))
+        {
+            Assert.Contains("12月24日", notice);
+            Assert.Equal(["起雾了"], Texts(s.Log("g")));
+        }
+        Assert.StartsWith("坏", File.ReadAllText(Directory.GetFiles(_dir, "main.db.damaged-*").Single()));
+        using (AutoBackup.Open(db, dir, secrets, out var notice)) Assert.Null(notice);
+        // 备份全都读不了时恢复原状
+        Damage();
+        File.Delete(Path.Combine(dir, "auto-2026-12-24.zip"));
+        Assert.ThrowsAny<Exception>(() => AutoBackup.Open(db, dir, secrets, out _));
+        Assert.StartsWith("坏", File.ReadAllText(db));
+    }
+
+    [Fact]
+    public void UnsentTextStaysWithItsGame()
+    {
+        var s = Filled();
+        s.Save(NewGame("h"));
+        var services = new Services(s, new MemorySecrets(), new(new MockLlm((_, _) => new("好。")), new MemorySecrets()));
+        var text = new Unsent("SECRET_DRAFT") { Seat = "p1", Mode = Channel.Say, Secret = true };
+        using (var t = new HostTable(services, "g")) t.Unsent = text;
+        using (var t = new HostTable(services, "g")) Assert.Equal(text, t.Unsent);
+        using (var t = new HostTable(services, "h")) Assert.Null(t.Unsent);
+        using (var zip = new ZipArchive(new MemoryStream(Backup.Export(s))))
+        using (var r = new StreamReader(zip.GetEntry("backup.json")!.Open())) Assert.DoesNotContain("SECRET_DRAFT", r.ReadToEnd());
+        s.DeleteGame("g");
+        Assert.Null(s.Setting<Unsent>("unsent:g"));
+        // 换了房间就不放回
+        using (var t = new GuestTable(services, new("127.0.0.1", 1, "11", "我"))) t.Unsent = text;
+        using (var t = new GuestTable(services, new("127.0.0.1", 1, "22", "我"))) Assert.Null(t.Unsent);
+        using (var t = new GuestTable(services, new("127.0.0.1", 1, "11", "我"))) Assert.Equal("SECRET_DRAFT", t.Unsent!.Text);
     }
 
     private Store Filled()

@@ -19,7 +19,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import com.aicoc.core.CocException
 import com.aicoc.core.Dice
 import com.aicoc.core.GameData
+import com.aicoc.core.data.AutoBackup
 import com.aicoc.core.data.Backup
+import com.aicoc.core.data.BackupFile
 import com.aicoc.core.llm.Effort
 import com.aicoc.core.llm.LlmProfile
 import com.aicoc.core.llm.Preset
@@ -31,6 +33,7 @@ import com.aicoc.core.newId
 import com.aicoc.core.play.Prefs
 import com.aicoc.core.play.ThemeMode
 import com.aicoc.core.play.ThemeName
+import java.util.Locale
 
 class SettingsScreen(app: AppModel) : Screen(app) {
     override val title = "设置"
@@ -45,6 +48,26 @@ class SettingsScreen(app: AppModel) : Screen(app) {
 
     init {
         task { fonts = io { Fonts.imported(context) } }
+        task { autos = io { AutoBackup.list(app.backups) } }
+    }
+
+    private var autos by mutableStateOf<List<BackupFile>>(emptyList())
+
+    private suspend fun restore() {
+        val all = io { AutoBackup.list(app.backups) }
+        autos = all
+        if (all.isEmpty()) throw CocException("还没有自动备份。有角色卡或存档后，每天第一次打开软件时会保存一份")
+        var day by mutableStateOf(all[0].day)
+        var changed by mutableStateOf(false)
+        val ok = app.confirm("从自动备份恢复", "把备份里有、现在没有的角色卡、资料、存档和接口加回来。现有内容不会被覆盖。", "恢复") {
+            // 展开式下拉框放在对话框里会不停重排，这里用小型的
+            Text("用哪一天的备份")
+            ChipPick("备份日期", all.map { it.day to "${it.label}　${if (it.size < 1048576) "${maxOf(1, it.size / 1024)} KB" else "%.1f MB".format(Locale.ROOT, it.size / 1048576.0)}" }, day) { day = it }
+            CheckRow("现在还在、但内容变过的，也另存一份旧版本", changed) { changed = it }
+        }
+        if (!ok) return
+        val r = io { AutoBackup.restore(store, services.secrets, all.first { it.day == day }.file, changed) }
+        app.say(if (r.added + r.copied == 0) "备份里的内容现在都有，不需要恢复" else "恢复完成：找回 ${r.added}${if (r.copied > 0) "，另存旧版本 ${r.copied}" else ""}")
     }
 
     @Composable
@@ -119,6 +142,9 @@ class SettingsScreen(app: AppModel) : Screen(app) {
                         }
                     }
                     Muted("导入不会覆盖现有内容。卸载软件会删除手机上的全部数据，请先导出备份。")
+                    Strong("自动备份")
+                    Muted("每天第一次打开软件时保存一份，留最近 ${AutoBackup.KEEP} 份。${autos.firstOrNull()?.let { "最近一份：${it.label}。" } ?: "还没有自动备份。"}自动备份也在手机里，卸载时会一起删除。")
+                    Btn("从自动备份恢复", icon = Icons.Import) { restore() }
                 }
             }
             item("update") { UpdatePanel(p.autoUpdate) { set(p.copy(autoUpdate = it)) } }

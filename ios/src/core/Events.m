@@ -111,7 +111,7 @@ NSArray *LogForDevice(NSArray *log, NSString *viewer, int after) {
             if (!c || [s[@"id"] isEqual:viewer]) return e;
             OD *r = jget(c, @"rpg");
             if (r) r = RpgSheetFrom(Obj(@"origin", r[@"origin"], @"level", r[@"level"], @"armor", r[@"armor"], @"headArmor", r[@"headArmor"], nil));
-            return With(e, @"seat", With(s, @"character", With(c, @"playerName", @"", @"residence", @"", @"birthplace", @"", @"skills", @{}, @"weapons", @[], @"items", @[], @"cash", @"", @"backstory", @"", @"rpg", r, nil), nil), nil);
+            return With(e, @"seat", With(s, @"character", With(c, @"playerName", @"", @"residence", @"", @"birthplace", @"", @"skills", @{}, @"weapons", @[], @"items", @[], @"cash", @"", @"backstory", @"", @"settled", nil, @"rpg", r, nil), nil), nil);
         }
         if (is(e, @"status") && ![e[@"seatId"] isEqual:viewer]) {
             OD *set = e[@"set"], *r = jget(set, @"rpg");

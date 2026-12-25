@@ -234,14 +234,30 @@ internal static class Tests
         await ClickUndoNear(speech);
         await Click("撤回");
         await Until(() => !Texts().Contains("喊了一声"), "撤回");
+        await Settle();
+        Check("撤回自己的发言后，原文回到输入框", (await Find<TextBox>("输入内容")).Text == "我朝雾里喊了一声");
+        await Fill("输入内容", "我朝雾里喊了两声");
+        await Click("只让 KP 知道");
+        (await Find<CheckBox>("只让 KP 知道")).IsChecked = true;
         await Click("返回");
         await Click("雾钟（示例模组）");
         await UntilText("一直延伸到灯塔方向");
+        Check("没发出的文字留到下次打开", (await Find<TextBox>("输入内容")).Text == "我朝雾里喊了两声");
+        await Fill("输入内容", "");
+        await Until(() => s.Store.Setting<Unsent>($"unsent:{san}") is null, "清空后不再保留");
         Check("重新打开后进度与撤回都在", !Texts().Contains("喊了一声") && s.Store.Log(san).OfType<RetractEvent>().Any());
         await Click("结团");
         await Click("结算");
         await UntilText("已写回角色卡");
         await Shot("end");
+        await Click("关闭");
+        await Click("结团");
+        Check("再打开结团页时显示上次结果", Texts().Contains("已写回角色卡") && Driver.All<System.Windows.Controls.Primitives.ButtonBase>().Count(b => NameOf(b) == "结算") == 1);
+        await Click("结算");
+        await Until(() => !Has("结算"), "都已结算");
+        var used = GameLog.Replay(s.Store.Game(san)!.Seats, s.Store.Log(san)).Status["p1"].Ticked.Contains("侦查");
+        Check("结算后列出成长结果，不再列为可成长", Texts().Contains("侦查：掷") == used && !Texts().Contains("可成长"), $"侦查{(used ? "成功" : "失败")}");
+        await Shot("end-again");
         await Click("关闭");
 
         // ---------- 真人 KP ----------
@@ -290,6 +306,12 @@ internal static class Tests
             await UntilText("“有人吗”");
             Check("房主界面：审批、入座、收发", true);
         }
+        Shell.Current.Close();
+        await UntilText("离开并关闭房间？");
+        Shell.Current.Close();
+        await Click("取消");
+        await Until(() => !Texts().Contains("离开并关闭房间？"), "确认框关闭");
+        Check("正在开房时，关窗口前先问一次", Shell.Current.IsVisible && Has("返回"));
         await Click("返回");
         await UntilText("离开并关闭房间？");
         await Click("确定");
@@ -498,6 +520,14 @@ internal static class Tests
         await Click("返回");
         await Click("设置");
         Check("设置页有版权说明", Texts().Contains("SRD 5.1"));
+        await Program.BackUpToday();
+        s.Store.DeleteCharacter("sample-shen");
+        await Click("从自动备份恢复");
+        await Shot("restore");
+        await Click("恢复");
+        await UntilText("恢复完成：找回 1");
+        Check("从自动备份找回误删的角色卡", s.Store.Character("sample-shen") is not null);
+        await UntilText("最近一份");
         await RuleBooks(s);
     }
 

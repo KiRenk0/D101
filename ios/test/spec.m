@@ -56,7 +56,8 @@ static id run(NSString *fn, id x, Rng r) {
     ON("initialStatus") return InitialStatus(CharacterFrom(x));
     ON("resolveValue") return ResolveValue(CharacterFrom(x[@"character"]), S(x, @"name"), nil);
     ON("weaponDamage") return WeaponDamage(CharacterFrom(x[@"character"]), S(x, @"damage"));
-    ON("settle") return Settle(CharacterFrom(x[@"character"]), StatusFrom(x[@"status"]), r);
+    ON("settle") return Settle(CharacterFrom(x[@"character"]), StatusFrom(x[@"status"]), r, jget(x, @"latest") ? CharacterFrom(x[@"latest"]) : nil, jtext(x, @"game"));
+    ON("settleState") return SettleState(CharacterFrom(x[@"character"]), StatusFrom(x[@"status"]), jget(x, @"latest") ? CharacterFrom(x[@"latest"]) : nil, jtext(x, @"game"));
     ON("rollAttrs") return RollAttrs(r);
     ON("rollLuck") return @(RollLuck([x intValue], r));
     ON("checkPointBuy") return CheckPointBuy(x);

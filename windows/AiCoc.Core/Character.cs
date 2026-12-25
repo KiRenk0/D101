@@ -52,6 +52,8 @@ public sealed record Character
     /// <summary>data: URL，限制体积以免拖慢联机</summary>
     public string? Avatar { get; init; }
     public CardSource Source { get; init; }
+    /// <summary>已经结算到这张卡上的局。没有结算过时为空，旧版会忽略它</summary>
+    public List<SettledGame>? Settled { get; init; }
 
     [JsonIgnore] public int SanMax => Math.Max(0, 99 - Skills.GetValueOrDefault(Core.Skills.Mythos));
 
@@ -94,6 +96,7 @@ public sealed record Character
         Need(Backstory.Length <= 20000, "背景");
         Need(System == RuleSystem.Coc7 ? Rpg is null : Rpg is { } r && HpMax is > 0 && r.Valid(), "规则数据");
         Need(Avatar is null || Avatar.Length <= 400_000, "头像");
+        Need(Settled is null || (Settled.Count <= SettledGame.Keep && Settled.All(x => x.Game.Length is > 0 and <= 100 && x.Lines is not { Count: > 500 })), "结算记录");
         return this;
     }
 }
@@ -127,12 +130,25 @@ public sealed record Status
     };
 }
 
+/// <summary>某一局结算时的状态。含理智、物品等私密内容，不能发给别的设备。</summary>
+public sealed record SettledGame(string Game, Status Status)
+{
+    /// <summary>每张卡最多保留的局数</summary>
+    public const int Keep = 20;
+    /// <summary>这一局到目前为止的成长检定；没有时为空</summary>
+    public List<GrowthLine>? Lines { get; init; }
+}
+
 [JsonConverter(typeof(CamelEnum<ValueKind>))]
 public enum ValueKind { Attr, Luck, San, Skill }
 
 public sealed record Resolved(string Name, int Value, ValueKind Kind);
 public sealed record GrowthLine(string Skill, int Roll, int Before, int After);
 public sealed record Settlement(Character Character, IReadOnlyList<GrowthLine> Lines, int SanGain);
+/// <param name="Lines">这一局已经做过的成长检定</param>
+/// <param name="Pending">还没有做成长检定的技能</param>
+/// <param name="Changed">现在结算会不会改动角色卡</param>
+public sealed record SettleState(bool Settled, List<GrowthLine> Lines, List<string> Pending, bool Changed);
 
 public static partial class Sheet
 {
@@ -160,23 +176,40 @@ public static partial class Sheet
         return s.Length > 0 ? s : "0";
     }
 
-    /// <summary>幕后成长：把局内状态写回角色卡，并对成功用过的技能做成长检定。</summary>
-    public static Settlement Settle(Character c, Status s, Rng? rng = null)
+    /// <summary>
+    /// 幕后成长：把一局的变化合并进角色卡，并对成功用过的技能做成长检定。
+    /// 以最新的卡为底，只加上本局的变化量，这样开局后在卡上的修改和别局的成长都会保留。
+    /// </summary>
+    /// <param name="start">开局时的卡</param>
+    /// <param name="latest">角色卡里现在的样子；已删除时为空</param>
+    /// <param name="game">这一局的编号。记在卡上，再次结算时只算新增的变化；空串表示不记</param>
+    public static Settlement Settle(Character start, Status s, Rng? rng = null, Character? latest = null, string game = "")
     {
+        var c = latest is not null && latest.System == start.System ? latest : start;
+        var last = game.Length == 0 ? null : c.Settled?.Find(x => x.Game == game);
+        var old = last?.Status;
+        var from = old ?? Status.Initial(start);
+        var hpMax = c.Derived.HpMax;
+        // 活着的角色写回时至少有 1 点生命，比较时也按写回的数算
+        var hp = s.Life == LifeState.Dead ? old?.Life == LifeState.Dead ? c.Hp : 0
+            : Math.Min(hpMax, Math.Max(1, Merge(c.Hp, old is null || old.Life == LifeState.Dead ? from.Hp : Math.Max(1, from.Hp), s.Hp, hpMax)));
+        List<SettledGame>? Record(List<GrowthLine> added) => game.Length == 0 ? c.Settled : [.. (c.Settled ?? []).Where(x => x.Game != game).TakeLast(SettledGame.Keep - 1),
+            new(game, s with { Ticked = [.. from.Ticked.Union(s.Ticked)] }) { Lines = added.Count > 0 ? [.. last?.Lines ?? [], .. added] : last?.Lines }];
+        var next = c with { Hp = hp, Luck = Merge(c.Luck, from.Luck, s.Luck, 99), Items = MergeItems(c.Items, from.Items, s.Items) };
         if (c.Rpg is { } rpg)
         {
-            var luck = c.System == RuleSystem.Cpred ? rpg.Stats.GetValueOrDefault("幸运") : s.Luck;
-            return new(c with
+            int Left(RpgResource x) => s.Rpg is { } now && now.Resources.TryGetValue(x.Name, out var v) ? Merge(x.Cur, from.Rpg?.Resources.GetValueOrDefault(x.Name, v) ?? v, v, x.Max) : x.Cur;
+            return new(next with
             {
-                Hp = s.Life == LifeState.Dead ? 0 : Math.Min(c.Derived.HpMax, Math.Max(1, s.Hp)), Luck = luck, Items = [.. s.Items],
-                Rpg = rpg with { Resources = [.. rpg.Resources.Select(x => x with { Cur = Math.Clamp(s.Rpg?.Resources.GetValueOrDefault(x.Name, x.Cur) ?? x.Cur, 0, x.Max) })] },
+                Luck = c.System == RuleSystem.Cpred ? rpg.Stats.GetValueOrDefault("幸运") : next.Luck, Settled = Record([]),
+                Rpg = rpg with { Resources = [.. rpg.Resources.Select(x => x with { Cur = Math.Clamp(Left(x), 0, x.Max) })] },
             }, [], 0);
         }
         var skills = new Dictionary<string, int>(c.Skills);
-        foreach (var (k, v) in s.Skills) skills[k] = v;
+        foreach (var k in s.Skills.Keys.Union(from.Skills.Keys)) skills[k] = Merge(Resolve(c, k).Value, Resolve(start, k, from).Value, Resolve(start, k, s).Value, 99);
         var lines = new List<GrowthLine>();
         var sanGain = 0;
-        foreach (var skill in s.Ticked)
+        foreach (var skill in s.Ticked.Except(from.Ticked))
         {
             var before = Resolve(c with { Skills = skills }, skill).Value;
             var r = Rules.ImproveSkill(before, rng);
@@ -184,14 +217,30 @@ public static partial class Sheet
             sanGain += r.SanGain;
             if (r.Gain > 0) skills[skill] = r.Value;
         }
-        var next = c with { Skills = skills, Items = [.. s.Items], Luck = s.Luck };
-        var d = next.Derived;
-        next = next with
-        {
-            Hp = s.Life == LifeState.Dead ? 0 : Math.Min(d.HpMax, Math.Max(1, s.Hp)),
-            Mp = d.MpMax,
-            San = Math.Min(next.SanMax, s.San + (s.San > 0 ? sanGain : 0)),
-        };
-        return new(next, lines, sanGain);
+        next = next with { Skills = skills, Settled = Record(lines) };
+        var san = Merge(c.San, from.San, s.San, 99);
+        return new(next with { Mp = next.Derived.MpMax, San = Math.Min(next.SanMax, san + (san > 0 ? sanGain : 0)) }, lines, sanGain);
+    }
+
+    /// <summary>这一局结算到哪一步了，供结团页显示。参数含义与 Settle 相同。</summary>
+    public static SettleState Settled(Character start, Status s, Character? latest, string game)
+    {
+        var last = game.Length == 0 || latest?.System != start.System ? null : latest.Settled?.Find(x => x.Game == game);
+        List<string> pending = [.. s.Ticked.Except(last?.Status.Ticked ?? [])];
+        static string Card(Character c) => Json.Write(c with { Settled = null });
+        return new(last is not null, last?.Lines ?? [], pending, last is null || pending.Count > 0 || Card(Settle(start, s, latest: latest, game: game).Character) != Card(latest!));
+    }
+
+    /// <summary>把 before 到 now 的变化加到 latest 上。只有一边改过时，结果就是改过的那个值。</summary>
+    private static int Merge(int latest, int before, int now, int max) =>
+        now == before ? latest : latest == before ? now : Math.Clamp(latest + now - before, 0, Math.Max(max, Math.Max(latest, now)));
+
+    private static List<string> MergeItems(List<string> latest, List<string> before, List<string> now)
+    {
+        if (latest.SequenceEqual(before)) return [.. now];
+        List<string> result = [.. latest], gained = [.. now];
+        foreach (var x in before)
+            if (!gained.Remove(x)) result.Remove(x);
+        return [.. result, .. gained];
     }
 }

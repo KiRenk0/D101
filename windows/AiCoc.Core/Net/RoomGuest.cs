@@ -133,7 +133,7 @@ public sealed class RoomGuest : IDisposable
         if (Status != GuestStatus.Playing) throw new CocException("与房主的连接已断开，正在重连");
         Send(m);
     }
-    public void Sit(string seatId, Character? character) => Send(new SitMsg(seatId, character));
+    public void Sit(string seatId, Character? character) => Send(new SitMsg(seatId, character is null ? null : character with { Settled = null }));
     public void Answer(string id, bool ok)
     {
         Act(new AnswerMsg(id, ok));

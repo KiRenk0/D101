@@ -61,6 +61,20 @@ public sealed class Services(Store store, ISecretStore secrets, LlmClient llm)
 
 public sealed record View(IReadOnlyList<GameEvent> Log, GameState State);
 
+/// <summary>输入框里还没发出的内容，按存档留在本机，下次打开时放回。不进备份，也不发给别人。</summary>
+public sealed record Unsent(string Text)
+{
+    /// <summary>发言角色</summary>
+    public string Seat { get; init; } = "";
+    public Channel? Mode { get; init; }
+    /// <summary>KP 发言给谁看：public、kp 或座位编号</summary>
+    public string To { get; init; } = "public";
+    public string Npc { get; init; } = "";
+    public bool Secret { get; init; }
+    /// <summary>加入别人的房间时，是哪一个房间</summary>
+    public string? Room { get; init; }
+}
+
 /// <summary>跑团界面只认这个类型，不区分自己是房主还是加入者。</summary>
 public abstract class Table : IDisposable
 {
@@ -78,9 +92,14 @@ public abstract class Table : IDisposable
     public abstract bool Busy { get; }
     public virtual bool Offline => false;
     public bool IsKp => Mine.Contains(Seat.KpId);
+    /// <summary>结算时用来认出这一局：第一条事件的编号。改名、导入到别的设备都不变，加入者也看得到。</summary>
+    public string SettleKey => View.Log.Count > 0 ? View.Log[0].Id : "";
     public abstract RuleSystem System { get; }
     /// <summary>规则书给出的检定骰；没有时为空</summary>
     public abstract CheckExtra? DefaultCheck { get; }
+
+    /// <summary>输入框里还没发出的内容；没有时为空</summary>
+    public abstract Unsent? Unsent { get; set; }
 
     /// <summary>本机可见的日志与由它推出的状态</summary>
     public View View => _view ??= MakeView();
@@ -162,6 +181,16 @@ public sealed class HostTable : Table, IGates
     public override bool Busy => _working || Session.Busy;
     public override IReadOnlyList<GateInfo> Gates => [.. _gates.Select(g => g.Info)];
     public override IReadOnlyList<string> Mine => [.. Session.State.Seats.Where(s => s.Control == Control.Local).Select(s => s.Id)];
+
+    public override Unsent? Unsent
+    {
+        get => _s.Store.Setting<Unsent>($"unsent:{Game.Id}");
+        set
+        {
+            if (value is null) _s.Store.RemoveSetting($"unsent:{Game.Id}");
+            else _s.Store.SetSetting($"unsent:{Game.Id}", value);
+        }
+    }
 
     protected override View MakeView()
     {
@@ -365,10 +394,15 @@ public sealed class HostTable : Table, IGates
 
 public sealed class GuestTable : Table
 {
+    private const string UnsentKey = "unsent:guest";
+    private readonly Store _store;
+    private readonly string _room;
+
     public RoomGuest Guest { get; }
 
     public GuestTable(Services s, JoinInfo info)
     {
+        (_store, _room) = (s.Store, $"{info.Host}:{info.Port}/{info.Code}");
         Guest = new(info);
         Guest.Changed += () =>
         {
@@ -386,6 +420,16 @@ public sealed class GuestTable : Table
     public override bool Busy => Guest.Busy;
     public override bool Offline => Guest.Status == GuestStatus.Offline;
     public override IReadOnlyList<GateInfo> Gates => Guest.Gates;
+    /// <summary>只留最近一个房间的</summary>
+    public override Unsent? Unsent
+    {
+        get => _store.Setting<Unsent>(UnsentKey) is { } x && x.Room == _room ? x : null;
+        set
+        {
+            if (value is null) _store.RemoveSetting(UnsentKey);
+            else _store.SetSetting(UnsentKey, value with { Room = _room });
+        }
+    }
     protected override View MakeView()
     {
         var log = Guest.Log.ToArray();

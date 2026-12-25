@@ -261,7 +261,7 @@ OD *RoomLinkParse(NSString *s) {
     if (!IS(self.status, "playing")) Fail(@"与房主的连接已断开，正在重连");
     [self send:m];
 }
-- (void)sit:(NSString *)seat character:(NSDictionary *)c { [self send:Obj(@"t", @"seat", @"seatId", seat, @"character", c, nil)]; }
+- (void)sit:(NSString *)seat character:(NSDictionary *)c { [self send:Obj(@"t", @"seat", @"seatId", seat, @"character", c ? With(c, @"settled", nil, nil) : nil, nil)]; }
 - (void)answer:(NSString *)gate ok:(BOOL)ok {
     [self act:Obj(@"t", @"gate", @"id", gate, @"ok", Bool(ok), nil)];
     [self changeGates:gate add:nil];

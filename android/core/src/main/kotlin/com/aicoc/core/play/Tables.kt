@@ -96,6 +96,16 @@ class Services(val store: Store, val secrets: SecretStore, val http: OkHttpClien
 
 class View(val log: List<GameEvent>, val state: GameState)
 
+/**
+ * 输入框里还没发出的内容，按存档留在本机，下次打开时放回。不进备份，也不发给别人。
+ *
+ * @param seat 发言角色
+ * @param to KP 发言给谁看：public、kp 或座位编号
+ * @param room 加入别人的房间时，是哪一个房间
+ */
+@Serializable
+data class Unsent(val text: String, val seat: String = "", val mode: Channel? = null, val to: String = "public", val npc: String = "", val secret: Boolean = false, val room: String? = null)
+
 /** 跑团界面只认这个类型，不区分自己是房主还是加入者。 */
 abstract class Table {
     private var cached: View? = null
@@ -122,6 +132,11 @@ abstract class Table {
     abstract val busy: Boolean
     open val offline: Boolean get() = false
     val isKp: Boolean get() = Seat.KP in mine
+    /** 结算时用来认出这一局：第一条事件的编号。改名、导入到别的设备都不变，加入者也看得到。 */
+    val settleKey: String get() = view.log.firstOrNull()?.id.orEmpty()
+
+    /** 输入框里还没发出的内容；没有时为空 */
+    abstract var unsent: Unsent?
 
     /** 本机可见的日志与由它推出的状态 */
     val view: View get() = cached ?: makeView().also { cached = it }
@@ -179,6 +194,10 @@ class HostTable private constructor(private val s: Services, val game: Game, val
     override val busy: Boolean get() = working || session.busy
     override val gates: List<GateInfo> get() = waiting.map { it.first }
     override val mine: List<String> get() = session.state.seats.filter { it.control == Control.Local }.map { it.id }
+
+    override var unsent: Unsent?
+        get() = s.store.setting<Unsent>("unsent:${game.id}")
+        set(v) = if (v == null) s.store.removeSetting("unsent:${game.id}") else s.store.setSetting("unsent:${game.id}", v)
 
     override fun makeView(): View {
         val log = session.log
@@ -300,7 +319,7 @@ class HostTable private constructor(private val s: Services, val game: Game, val
 }
 
 /** 加入别人的房间。 */
-class GuestTable(s: Services, info: JoinInfo, scope: CoroutineScope, retryMs: Long = 1000) : Table() {
+class GuestTable(private val s: Services, info: JoinInfo, scope: CoroutineScope, retryMs: Long = 1000) : Table() {
     val guest: RoomGuest = RoomGuest(info, s.http, scope, retryMs, ::notify, { s.store.setSetting("lastRoom", info.copy(token = it)) }) { refresh() }
 
     // 回调只在协程里触发，那时 guest 已经赋值
@@ -321,6 +340,13 @@ class GuestTable(s: Services, info: JoinInfo, scope: CoroutineScope, retryMs: Lo
     override val busy: Boolean get() = guest.busy
     override val offline: Boolean get() = guest.status == GuestStatus.Offline
     override val gates: List<GateInfo> get() = guest.gates
+    private val room = "${info.host}:${info.port}/${info.code}"
+
+    /** 只留最近一个房间的 */
+    override var unsent: Unsent?
+        get() = s.store.setting<Unsent>("unsent:guest")?.takeIf { it.room == room }
+        set(v) = if (v == null) s.store.removeSetting("unsent:guest") else s.store.setSetting("unsent:guest", v.copy(room = room))
+
     override fun makeView() = View(guest.log, GameLog.replay(guest.seats, guest.log))
 
     override suspend fun say(seatId: String, channel: Channel, text: String, secret: Boolean) = guest.act(SayMsg(channel, text, secret))

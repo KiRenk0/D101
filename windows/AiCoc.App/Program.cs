@@ -15,6 +15,7 @@ public static class Program
     public static Services Services { get; private set; } = null!;
     public static Updater Updater { get; private set; } = null!;
     public static string DataDir { get; private set; } = "";
+    public static string BackupDir => Path.Combine(DataDir, "backups");
 
     [STAThread]
     public static int Main() => Run(FindDataDir(), LlmClient.DefaultHandler());
@@ -40,9 +41,11 @@ public static class Program
             }
         };
         Store store;
+        string? notice;
+        var secrets = new DpapiSecrets(Path.Combine(DataDir, "secrets.json"));
         try
         {
-            store = new(Path.Combine(DataDir, "aicoc.db"));
+            store = AutoBackup.Open(Path.Combine(DataDir, "aicoc.db"), BackupDir, secrets, out notice);
         }
         catch (Exception e)
         {
@@ -52,7 +55,6 @@ public static class Program
         }
         using (store)
         {
-            var secrets = new DpapiSecrets(Path.Combine(DataDir, "secrets.json"));
             Services = new(store, secrets, new(http, secrets));
             Updater = new(http, store, typeof(Program).Assembly.GetName().Version!.ToString(3));
             app.Resources.MergedDictionaries.Add(new ThemesDictionary { Theme = ApplicationTheme.Light });
@@ -69,11 +71,27 @@ public static class Program
             shell.Loaded += async (_, _) =>
             {
                 await shell.Go("home");
+                if (notice is not null) await shell.Dialog("数据已从备份恢复", Ui.Text(notice));
+                await BackUpToday();
                 await Pages.UpdatePanel.CheckQuietly();
             };
             prepare?.Invoke(shell);
             shell.Show();
             return app.Run();
+        }
+    }
+
+    /// <summary>每天第一次打开时自动备份。平时不打扰，失败才提示。</summary>
+    internal static async Task BackUpToday()
+    {
+        try
+        {
+            await Task.Run(() => AutoBackup.Run(Services.Store, BackupDir, DateOnly.FromDateTime(DateTime.Now)));
+        }
+        catch (Exception e)
+        {
+            LogError(e);
+            Shell.Current.Toast($"今天的自动备份没有成功：{e.Message}", true);
         }
     }
 

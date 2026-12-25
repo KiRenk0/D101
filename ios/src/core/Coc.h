@@ -64,7 +64,14 @@ OD *InitialStatus(NSDictionary *c);
 /// {name, value, kind}
 OD *ResolveValue(NSDictionary *c, NSString *raw, NSDictionary *status);
 NSString *WeaponDamage(NSDictionary *c, NSString *damage);
-OD *Settle(NSDictionary *c, NSDictionary *status, Rng rng);
+/// 每张卡最多保留的结算记录。记录含理智、物品等私密内容，不能发给别的设备
+#define SETTLED_KEEP 20
+/// 把一局的变化合并进角色卡。start 为开局时的卡，latest 为角色卡里现在的样子（已删除时为 nil），
+/// game 为这一局的编号，记在卡上，再次结算时只算新增的变化；nil 表示不记
+OD *Settle(NSDictionary *start, NSDictionary *status, Rng rng, NSDictionary *latest, NSString *game);
+/// 这一局结算到哪一步了，供结团页显示，参数含义同上。
+/// {settled, lines 已做过的成长检定, pending 还没做成长检定的技能, changed 现在结算会不会改动角色卡}
+OD *SettleState(NSDictionary *start, NSDictionary *status, NSDictionary *latest, NSString *game);
 
 // ---------- 车卡 ----------
 OD *OccupationNamed(NSString *name);

@@ -3787,5 +3787,2682 @@
     3
    ]
   ]
+ },
+ {
+  "fn": "settle",
+  "in": {
+   "character": {
+    "id": "c1",
+    "name": "林晚",
+    "playerName": "",
+    "occupation": "医生",
+    "age": 30,
+    "gender": "女",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 60,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 60,
+     "POW": 60,
+     "EDU": 70
+    },
+    "luck": 55,
+    "hp": 12,
+    "mp": 12,
+    "san": 60,
+    "skills": {
+     "侦查": 50,
+     "急救": 60
+    },
+    "weapons": [],
+    "items": [
+     "怀表",
+     "手电筒"
+    ],
+    "cash": "",
+    "backstory": "旧背景",
+    "source": "manual"
+   },
+   "status": {
+    "hp": 7,
+    "mp": 12,
+    "san": 54,
+    "luck": 45,
+    "majorWound": false,
+    "life": "ok",
+    "sanity": "ok",
+    "dayStartSan": 60,
+    "sanLostToday": 0,
+    "conditions": [],
+    "skills": {
+     "克苏鲁神话": 3
+    },
+    "ticked": [
+     "侦查"
+    ],
+    "items": [
+     "怀表",
+     "日记"
+    ]
+   },
+   "latest": {
+    "id": "c1",
+    "name": "林晚",
+    "playerName": "",
+    "occupation": "医生",
+    "age": 30,
+    "gender": "女",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 60,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 60,
+     "POW": 60,
+     "EDU": 70
+    },
+    "luck": 55,
+    "hp": 12,
+    "mp": 12,
+    "san": 57,
+    "skills": {
+     "侦查": 58,
+     "急救": 60
+    },
+    "weapons": [
+     {
+      "name": "左轮",
+      "skill": "射击:手枪",
+      "damage": "1D8",
+      "range": "15米",
+      "attacks": "1",
+      "ammo": "6",
+      "malfunction": "100"
+     }
+    ],
+    "items": [
+     "怀表",
+     "手电筒",
+     "绷带"
+    ],
+    "cash": "",
+    "backstory": "新背景",
+    "source": "manual"
+   },
+   "game": "g1"
+  },
+  "out": {
+   "character": {
+    "id": "c1",
+    "name": "林晚",
+    "playerName": "",
+    "occupation": "医生",
+    "age": 30,
+    "gender": "女",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 60,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 60,
+     "POW": 60,
+     "EDU": 70
+    },
+    "luck": 45,
+    "hp": 7,
+    "mp": 12,
+    "san": 51,
+    "skills": {
+     "侦查": 62,
+     "急救": 60,
+     "克苏鲁神话": 3
+    },
+    "weapons": [
+     {
+      "name": "左轮",
+      "skill": "射击:手枪",
+      "damage": "1D8",
+      "range": "15米",
+      "attacks": "1",
+      "ammo": "6",
+      "malfunction": "100"
+     }
+    ],
+    "items": [
+     "怀表",
+     "绷带",
+     "日记"
+    ],
+    "cash": "",
+    "backstory": "新背景",
+    "source": "manual",
+    "settled": [
+     {
+      "game": "g1",
+      "status": {
+       "hp": 7,
+       "mp": 12,
+       "san": 54,
+       "luck": 45,
+       "majorWound": false,
+       "life": "ok",
+       "sanity": "ok",
+       "dayStartSan": 60,
+       "sanLostToday": 0,
+       "conditions": [],
+       "skills": {
+        "克苏鲁神话": 3
+       },
+       "ticked": [
+        "侦查"
+       ],
+       "items": [
+        "怀表",
+        "日记"
+       ]
+      },
+      "lines": [
+       {
+        "skill": "侦查",
+        "roll": 80,
+        "before": 58,
+        "after": 62
+       }
+      ]
+     }
+    ]
+   },
+   "lines": [
+    {
+     "skill": "侦查",
+     "roll": 80,
+     "before": 58,
+     "after": 62
+    }
+   ],
+   "sanGain": 0
+  },
+  "rolls": [
+   [
+    100,
+    80
+   ],
+   [
+    10,
+    4
+   ]
+  ]
+ },
+ {
+  "fn": "settle",
+  "in": {
+   "character": {
+    "id": "c1",
+    "name": "林晚",
+    "playerName": "",
+    "occupation": "医生",
+    "age": 30,
+    "gender": "女",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 60,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 60,
+     "POW": 60,
+     "EDU": 70
+    },
+    "luck": 55,
+    "hp": 12,
+    "mp": 12,
+    "san": 60,
+    "skills": {
+     "侦查": 50,
+     "急救": 60
+    },
+    "weapons": [],
+    "items": [
+     "怀表",
+     "手电筒"
+    ],
+    "cash": "",
+    "backstory": "旧背景",
+    "source": "manual"
+   },
+   "status": {
+    "hp": 7,
+    "mp": 12,
+    "san": 54,
+    "luck": 45,
+    "majorWound": false,
+    "life": "ok",
+    "sanity": "ok",
+    "dayStartSan": 60,
+    "sanLostToday": 0,
+    "conditions": [],
+    "skills": {
+     "克苏鲁神话": 3
+    },
+    "ticked": [
+     "侦查"
+    ],
+    "items": [
+     "怀表",
+     "日记"
+    ]
+   },
+   "latest": {
+    "id": "c1",
+    "name": "林晚",
+    "playerName": "",
+    "occupation": "医生",
+    "age": 30,
+    "gender": "女",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 60,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 60,
+     "POW": 60,
+     "EDU": 70
+    },
+    "luck": 45,
+    "hp": 7,
+    "mp": 12,
+    "san": 51,
+    "skills": {
+     "侦查": 62,
+     "急救": 60,
+     "克苏鲁神话": 3
+    },
+    "weapons": [
+     {
+      "name": "左轮",
+      "skill": "射击:手枪",
+      "damage": "1D8",
+      "range": "15米",
+      "attacks": "1",
+      "ammo": "6",
+      "malfunction": "100"
+     }
+    ],
+    "items": [
+     "怀表",
+     "绷带",
+     "日记"
+    ],
+    "cash": "",
+    "backstory": "新背景",
+    "source": "manual",
+    "settled": [
+     {
+      "game": "g1",
+      "status": {
+       "hp": 7,
+       "mp": 12,
+       "san": 54,
+       "luck": 45,
+       "majorWound": false,
+       "life": "ok",
+       "sanity": "ok",
+       "dayStartSan": 60,
+       "sanLostToday": 0,
+       "conditions": [],
+       "skills": {
+        "克苏鲁神话": 3
+       },
+       "ticked": [
+        "侦查"
+       ],
+       "items": [
+        "怀表",
+        "日记"
+       ]
+      },
+      "lines": [
+       {
+        "skill": "侦查",
+        "roll": 80,
+        "before": 58,
+        "after": 62
+       }
+      ]
+     }
+    ]
+   },
+   "game": "g1"
+  },
+  "out": {
+   "character": {
+    "id": "c1",
+    "name": "林晚",
+    "playerName": "",
+    "occupation": "医生",
+    "age": 30,
+    "gender": "女",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 60,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 60,
+     "POW": 60,
+     "EDU": 70
+    },
+    "luck": 45,
+    "hp": 7,
+    "mp": 12,
+    "san": 51,
+    "skills": {
+     "侦查": 62,
+     "急救": 60,
+     "克苏鲁神话": 3
+    },
+    "weapons": [
+     {
+      "name": "左轮",
+      "skill": "射击:手枪",
+      "damage": "1D8",
+      "range": "15米",
+      "attacks": "1",
+      "ammo": "6",
+      "malfunction": "100"
+     }
+    ],
+    "items": [
+     "怀表",
+     "绷带",
+     "日记"
+    ],
+    "cash": "",
+    "backstory": "新背景",
+    "source": "manual",
+    "settled": [
+     {
+      "game": "g1",
+      "status": {
+       "hp": 7,
+       "mp": 12,
+       "san": 54,
+       "luck": 45,
+       "majorWound": false,
+       "life": "ok",
+       "sanity": "ok",
+       "dayStartSan": 60,
+       "sanLostToday": 0,
+       "conditions": [],
+       "skills": {
+        "克苏鲁神话": 3
+       },
+       "ticked": [
+        "侦查"
+       ],
+       "items": [
+        "怀表",
+        "日记"
+       ]
+      },
+      "lines": [
+       {
+        "skill": "侦查",
+        "roll": 80,
+        "before": 58,
+        "after": 62
+       }
+      ]
+     }
+    ]
+   },
+   "lines": [],
+   "sanGain": 0
+  }
+ },
+ {
+  "fn": "settle",
+  "in": {
+   "character": {
+    "id": "c1",
+    "name": "林晚",
+    "playerName": "",
+    "occupation": "医生",
+    "age": 30,
+    "gender": "女",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 60,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 60,
+     "POW": 60,
+     "EDU": 70
+    },
+    "luck": 55,
+    "hp": 12,
+    "mp": 12,
+    "san": 60,
+    "skills": {
+     "侦查": 50,
+     "急救": 60
+    },
+    "weapons": [],
+    "items": [
+     "怀表",
+     "手电筒"
+    ],
+    "cash": "",
+    "backstory": "旧背景",
+    "source": "manual"
+   },
+   "status": {
+    "hp": 9,
+    "mp": 12,
+    "san": 50,
+    "luck": 45,
+    "majorWound": false,
+    "life": "ok",
+    "sanity": "ok",
+    "dayStartSan": 60,
+    "sanLostToday": 0,
+    "conditions": [],
+    "skills": {
+     "克苏鲁神话": 5
+    },
+    "ticked": [
+     "侦查",
+     "急救"
+    ],
+    "items": [
+     "怀表",
+     "日记",
+     "钥匙"
+    ]
+   },
+   "latest": {
+    "id": "c1",
+    "name": "林晚",
+    "playerName": "",
+    "occupation": "医生",
+    "age": 30,
+    "gender": "女",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 60,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 60,
+     "POW": 60,
+     "EDU": 70
+    },
+    "luck": 45,
+    "hp": 7,
+    "mp": 12,
+    "san": 51,
+    "skills": {
+     "侦查": 62,
+     "急救": 60,
+     "克苏鲁神话": 3
+    },
+    "weapons": [
+     {
+      "name": "左轮",
+      "skill": "射击:手枪",
+      "damage": "1D8",
+      "range": "15米",
+      "attacks": "1",
+      "ammo": "6",
+      "malfunction": "100"
+     }
+    ],
+    "items": [
+     "怀表",
+     "绷带",
+     "日记"
+    ],
+    "cash": "",
+    "backstory": "新背景",
+    "source": "manual",
+    "settled": [
+     {
+      "game": "g1",
+      "status": {
+       "hp": 7,
+       "mp": 12,
+       "san": 54,
+       "luck": 45,
+       "majorWound": false,
+       "life": "ok",
+       "sanity": "ok",
+       "dayStartSan": 60,
+       "sanLostToday": 0,
+       "conditions": [],
+       "skills": {
+        "克苏鲁神话": 3
+       },
+       "ticked": [
+        "侦查"
+       ],
+       "items": [
+        "怀表",
+        "日记"
+       ]
+      },
+      "lines": [
+       {
+        "skill": "侦查",
+        "roll": 80,
+        "before": 58,
+        "after": 62
+       }
+      ]
+     }
+    ]
+   },
+   "game": "g1"
+  },
+  "out": {
+   "character": {
+    "id": "c1",
+    "name": "林晚",
+    "playerName": "",
+    "occupation": "医生",
+    "age": 30,
+    "gender": "女",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 60,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 60,
+     "POW": 60,
+     "EDU": 70
+    },
+    "luck": 45,
+    "hp": 9,
+    "mp": 12,
+    "san": 47,
+    "skills": {
+     "侦查": 62,
+     "急救": 60,
+     "克苏鲁神话": 5
+    },
+    "weapons": [
+     {
+      "name": "左轮",
+      "skill": "射击:手枪",
+      "damage": "1D8",
+      "range": "15米",
+      "attacks": "1",
+      "ammo": "6",
+      "malfunction": "100"
+     }
+    ],
+    "items": [
+     "怀表",
+     "绷带",
+     "日记",
+     "钥匙"
+    ],
+    "cash": "",
+    "backstory": "新背景",
+    "source": "manual",
+    "settled": [
+     {
+      "game": "g1",
+      "status": {
+       "hp": 9,
+       "mp": 12,
+       "san": 50,
+       "luck": 45,
+       "majorWound": false,
+       "life": "ok",
+       "sanity": "ok",
+       "dayStartSan": 60,
+       "sanLostToday": 0,
+       "conditions": [],
+       "skills": {
+        "克苏鲁神话": 5
+       },
+       "ticked": [
+        "侦查",
+        "急救"
+       ],
+       "items": [
+        "怀表",
+        "日记",
+        "钥匙"
+       ]
+      },
+      "lines": [
+       {
+        "skill": "侦查",
+        "roll": 80,
+        "before": 58,
+        "after": 62
+       },
+       {
+        "skill": "急救",
+        "roll": 20,
+        "before": 60,
+        "after": 60
+       }
+      ]
+     }
+    ]
+   },
+   "lines": [
+    {
+     "skill": "急救",
+     "roll": 20,
+     "before": 60,
+     "after": 60
+    }
+   ],
+   "sanGain": 0
+  },
+  "rolls": [
+   [
+    100,
+    20
+   ]
+  ]
+ },
+ {
+  "fn": "settle",
+  "in": {
+   "character": {
+    "id": "c1",
+    "name": "林晚",
+    "playerName": "",
+    "occupation": "医生",
+    "age": 30,
+    "gender": "女",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 60,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 60,
+     "POW": 60,
+     "EDU": 70
+    },
+    "luck": 55,
+    "hp": 12,
+    "mp": 12,
+    "san": 60,
+    "skills": {
+     "侦查": 50,
+     "急救": 60
+    },
+    "weapons": [],
+    "items": [
+     "怀表",
+     "手电筒"
+    ],
+    "cash": "",
+    "backstory": "旧背景",
+    "source": "manual"
+   },
+   "status": {
+    "hp": 12,
+    "mp": 12,
+    "san": 58,
+    "luck": 55,
+    "majorWound": false,
+    "life": "ok",
+    "sanity": "ok",
+    "dayStartSan": 60,
+    "sanLostToday": 0,
+    "conditions": [],
+    "skills": {},
+    "ticked": [],
+    "items": [
+     "怀表",
+     "手电筒"
+    ]
+   },
+   "latest": {
+    "id": "c1",
+    "name": "林晚",
+    "playerName": "",
+    "occupation": "医生",
+    "age": 30,
+    "gender": "女",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 60,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 60,
+     "POW": 60,
+     "EDU": 70
+    },
+    "luck": 45,
+    "hp": 7,
+    "mp": 12,
+    "san": 51,
+    "skills": {
+     "侦查": 62,
+     "急救": 60,
+     "克苏鲁神话": 3
+    },
+    "weapons": [
+     {
+      "name": "左轮",
+      "skill": "射击:手枪",
+      "damage": "1D8",
+      "range": "15米",
+      "attacks": "1",
+      "ammo": "6",
+      "malfunction": "100"
+     }
+    ],
+    "items": [
+     "怀表",
+     "绷带",
+     "日记"
+    ],
+    "cash": "",
+    "backstory": "新背景",
+    "source": "manual",
+    "settled": [
+     {
+      "game": "g1",
+      "status": {
+       "hp": 7,
+       "mp": 12,
+       "san": 54,
+       "luck": 45,
+       "majorWound": false,
+       "life": "ok",
+       "sanity": "ok",
+       "dayStartSan": 60,
+       "sanLostToday": 0,
+       "conditions": [],
+       "skills": {
+        "克苏鲁神话": 3
+       },
+       "ticked": [
+        "侦查"
+       ],
+       "items": [
+        "怀表",
+        "日记"
+       ]
+      },
+      "lines": [
+       {
+        "skill": "侦查",
+        "roll": 80,
+        "before": 58,
+        "after": 62
+       }
+      ]
+     }
+    ]
+   },
+   "game": "g1"
+  },
+  "out": {
+   "character": {
+    "id": "c1",
+    "name": "林晚",
+    "playerName": "",
+    "occupation": "医生",
+    "age": 30,
+    "gender": "女",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 60,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 60,
+     "POW": 60,
+     "EDU": 70
+    },
+    "luck": 55,
+    "hp": 12,
+    "mp": 12,
+    "san": 55,
+    "skills": {
+     "侦查": 62,
+     "急救": 60,
+     "克苏鲁神话": 0
+    },
+    "weapons": [
+     {
+      "name": "左轮",
+      "skill": "射击:手枪",
+      "damage": "1D8",
+      "range": "15米",
+      "attacks": "1",
+      "ammo": "6",
+      "malfunction": "100"
+     }
+    ],
+    "items": [
+     "怀表",
+     "绷带",
+     "手电筒"
+    ],
+    "cash": "",
+    "backstory": "新背景",
+    "source": "manual",
+    "settled": [
+     {
+      "game": "g1",
+      "status": {
+       "hp": 12,
+       "mp": 12,
+       "san": 58,
+       "luck": 55,
+       "majorWound": false,
+       "life": "ok",
+       "sanity": "ok",
+       "dayStartSan": 60,
+       "sanLostToday": 0,
+       "conditions": [],
+       "skills": {},
+       "ticked": [
+        "侦查"
+       ],
+       "items": [
+        "怀表",
+        "手电筒"
+       ]
+      },
+      "lines": [
+       {
+        "skill": "侦查",
+        "roll": 80,
+        "before": 58,
+        "after": 62
+       }
+      ]
+     }
+    ]
+   },
+   "lines": [],
+   "sanGain": 0
+  }
+ },
+ {
+  "fn": "settle",
+  "in": {
+   "character": {
+    "id": "c1",
+    "name": "林晚",
+    "playerName": "",
+    "occupation": "医生",
+    "age": 30,
+    "gender": "女",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 60,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 60,
+     "POW": 60,
+     "EDU": 70
+    },
+    "luck": 55,
+    "hp": 12,
+    "mp": 12,
+    "san": 60,
+    "skills": {
+     "侦查": 50,
+     "急救": 60
+    },
+    "weapons": [],
+    "items": [
+     "怀表",
+     "手电筒"
+    ],
+    "cash": "",
+    "backstory": "旧背景",
+    "source": "manual"
+   },
+   "status": {
+    "hp": 0,
+    "mp": 12,
+    "san": 60,
+    "luck": 55,
+    "majorWound": false,
+    "life": "dead",
+    "sanity": "ok",
+    "dayStartSan": 60,
+    "sanLostToday": 0,
+    "conditions": [],
+    "skills": {},
+    "ticked": [],
+    "items": [
+     "怀表",
+     "手电筒"
+    ]
+   },
+   "latest": {
+    "id": "c1",
+    "name": "林晚",
+    "playerName": "",
+    "occupation": "医生",
+    "age": 30,
+    "gender": "女",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 60,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 60,
+     "POW": 60,
+     "EDU": 70
+    },
+    "luck": 55,
+    "hp": 12,
+    "mp": 12,
+    "san": 60,
+    "skills": {
+     "侦查": 50,
+     "急救": 60
+    },
+    "weapons": [],
+    "items": [
+     "怀表",
+     "手电筒"
+    ],
+    "cash": "",
+    "backstory": "旧背景",
+    "source": "manual"
+   },
+   "game": "g1"
+  },
+  "out": {
+   "character": {
+    "id": "c1",
+    "name": "林晚",
+    "playerName": "",
+    "occupation": "医生",
+    "age": 30,
+    "gender": "女",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 60,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 60,
+     "POW": 60,
+     "EDU": 70
+    },
+    "luck": 55,
+    "hp": 0,
+    "mp": 12,
+    "san": 60,
+    "skills": {
+     "侦查": 50,
+     "急救": 60
+    },
+    "weapons": [],
+    "items": [
+     "怀表",
+     "手电筒"
+    ],
+    "cash": "",
+    "backstory": "旧背景",
+    "source": "manual",
+    "settled": [
+     {
+      "game": "g1",
+      "status": {
+       "hp": 0,
+       "mp": 12,
+       "san": 60,
+       "luck": 55,
+       "majorWound": false,
+       "life": "dead",
+       "sanity": "ok",
+       "dayStartSan": 60,
+       "sanLostToday": 0,
+       "conditions": [],
+       "skills": {},
+       "ticked": [],
+       "items": [
+        "怀表",
+        "手电筒"
+       ]
+      }
+     }
+    ]
+   },
+   "lines": [],
+   "sanGain": 0
+  }
+ },
+ {
+  "fn": "settle",
+  "in": {
+   "character": {
+    "id": "c1",
+    "name": "林晚",
+    "playerName": "",
+    "occupation": "医生",
+    "age": 30,
+    "gender": "女",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 60,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 60,
+     "POW": 60,
+     "EDU": 70
+    },
+    "luck": 55,
+    "hp": 12,
+    "mp": 12,
+    "san": 60,
+    "skills": {
+     "侦查": 50,
+     "急救": 60
+    },
+    "weapons": [],
+    "items": [
+     "怀表",
+     "手电筒"
+    ],
+    "cash": "",
+    "backstory": "旧背景",
+    "source": "manual"
+   },
+   "status": {
+    "hp": 0,
+    "mp": 12,
+    "san": 60,
+    "luck": 55,
+    "majorWound": false,
+    "life": "dead",
+    "sanity": "ok",
+    "dayStartSan": 60,
+    "sanLostToday": 0,
+    "conditions": [],
+    "skills": {},
+    "ticked": [],
+    "items": [
+     "怀表",
+     "手电筒"
+    ]
+   },
+   "latest": {
+    "id": "c1",
+    "name": "林晚",
+    "playerName": "",
+    "occupation": "医生",
+    "age": 30,
+    "gender": "女",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 60,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 60,
+     "POW": 60,
+     "EDU": 70
+    },
+    "luck": 55,
+    "hp": 6,
+    "mp": 12,
+    "san": 60,
+    "skills": {
+     "侦查": 50,
+     "急救": 60
+    },
+    "weapons": [],
+    "items": [
+     "怀表",
+     "手电筒"
+    ],
+    "cash": "",
+    "backstory": "旧背景",
+    "source": "manual",
+    "settled": [
+     {
+      "game": "g1",
+      "status": {
+       "hp": 0,
+       "mp": 12,
+       "san": 60,
+       "luck": 55,
+       "majorWound": false,
+       "life": "dead",
+       "sanity": "ok",
+       "dayStartSan": 60,
+       "sanLostToday": 0,
+       "conditions": [],
+       "skills": {},
+       "ticked": [],
+       "items": [
+        "怀表",
+        "手电筒"
+       ]
+      }
+     }
+    ]
+   },
+   "game": "g1"
+  },
+  "out": {
+   "character": {
+    "id": "c1",
+    "name": "林晚",
+    "playerName": "",
+    "occupation": "医生",
+    "age": 30,
+    "gender": "女",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 60,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 60,
+     "POW": 60,
+     "EDU": 70
+    },
+    "luck": 55,
+    "hp": 6,
+    "mp": 12,
+    "san": 60,
+    "skills": {
+     "侦查": 50,
+     "急救": 60
+    },
+    "weapons": [],
+    "items": [
+     "怀表",
+     "手电筒"
+    ],
+    "cash": "",
+    "backstory": "旧背景",
+    "source": "manual",
+    "settled": [
+     {
+      "game": "g1",
+      "status": {
+       "hp": 0,
+       "mp": 12,
+       "san": 60,
+       "luck": 55,
+       "majorWound": false,
+       "life": "dead",
+       "sanity": "ok",
+       "dayStartSan": 60,
+       "sanLostToday": 0,
+       "conditions": [],
+       "skills": {},
+       "ticked": [],
+       "items": [
+        "怀表",
+        "手电筒"
+       ]
+      }
+     }
+    ]
+   },
+   "lines": [],
+   "sanGain": 0
+  }
+ },
+ {
+  "fn": "settle",
+  "in": {
+   "character": {
+    "id": "c1",
+    "name": "林晚",
+    "playerName": "",
+    "occupation": "医生",
+    "age": 30,
+    "gender": "女",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 60,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 60,
+     "POW": 60,
+     "EDU": 70
+    },
+    "luck": 55,
+    "hp": 12,
+    "mp": 12,
+    "san": 60,
+    "skills": {
+     "侦查": 50,
+     "急救": 60
+    },
+    "weapons": [],
+    "items": [
+     "怀表",
+     "手电筒"
+    ],
+    "cash": "",
+    "backstory": "旧背景",
+    "source": "manual"
+   },
+   "status": {
+    "hp": 12,
+    "mp": 12,
+    "san": 59,
+    "luck": 50,
+    "majorWound": false,
+    "life": "ok",
+    "sanity": "ok",
+    "dayStartSan": 60,
+    "sanLostToday": 0,
+    "conditions": [],
+    "skills": {},
+    "ticked": [],
+    "items": [
+     "怀表",
+     "手电筒"
+    ]
+   },
+   "latest": {
+    "id": "c1",
+    "name": "林晚",
+    "playerName": "",
+    "occupation": "医生",
+    "age": 30,
+    "gender": "女",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 60,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 60,
+     "POW": 60,
+     "EDU": 70
+    },
+    "luck": 50,
+    "hp": 12,
+    "mp": 12,
+    "san": 59,
+    "skills": {
+     "侦查": 50,
+     "急救": 60
+    },
+    "weapons": [],
+    "items": [
+     "怀表",
+     "手电筒"
+    ],
+    "cash": "",
+    "backstory": "旧背景",
+    "source": "manual",
+    "settled": [
+     {
+      "game": "g0",
+      "status": {
+       "hp": 12,
+       "mp": 12,
+       "san": 59,
+       "luck": 50,
+       "majorWound": false,
+       "life": "ok",
+       "sanity": "ok",
+       "dayStartSan": 60,
+       "sanLostToday": 0,
+       "conditions": [],
+       "skills": {},
+       "ticked": [],
+       "items": [
+        "怀表",
+        "手电筒"
+       ]
+      }
+     }
+    ]
+   },
+   "game": "g1"
+  },
+  "out": {
+   "character": {
+    "id": "c1",
+    "name": "林晚",
+    "playerName": "",
+    "occupation": "医生",
+    "age": 30,
+    "gender": "女",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 60,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 60,
+     "POW": 60,
+     "EDU": 70
+    },
+    "luck": 45,
+    "hp": 12,
+    "mp": 12,
+    "san": 58,
+    "skills": {
+     "侦查": 50,
+     "急救": 60
+    },
+    "weapons": [],
+    "items": [
+     "怀表",
+     "手电筒"
+    ],
+    "cash": "",
+    "backstory": "旧背景",
+    "source": "manual",
+    "settled": [
+     {
+      "game": "g0",
+      "status": {
+       "hp": 12,
+       "mp": 12,
+       "san": 59,
+       "luck": 50,
+       "majorWound": false,
+       "life": "ok",
+       "sanity": "ok",
+       "dayStartSan": 60,
+       "sanLostToday": 0,
+       "conditions": [],
+       "skills": {},
+       "ticked": [],
+       "items": [
+        "怀表",
+        "手电筒"
+       ]
+      }
+     },
+     {
+      "game": "g1",
+      "status": {
+       "hp": 12,
+       "mp": 12,
+       "san": 59,
+       "luck": 50,
+       "majorWound": false,
+       "life": "ok",
+       "sanity": "ok",
+       "dayStartSan": 60,
+       "sanLostToday": 0,
+       "conditions": [],
+       "skills": {},
+       "ticked": [],
+       "items": [
+        "怀表",
+        "手电筒"
+       ]
+      }
+     }
+    ]
+   },
+   "lines": [],
+   "sanGain": 0
+  }
+ },
+ {
+  "fn": "settle",
+  "in": {
+   "character": {
+    "id": "c1",
+    "name": "林晚",
+    "playerName": "",
+    "occupation": "医生",
+    "age": 30,
+    "gender": "女",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 60,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 60,
+     "POW": 60,
+     "EDU": 70
+    },
+    "luck": 0,
+    "hp": 12,
+    "mp": 0,
+    "san": 0,
+    "skills": {},
+    "weapons": [],
+    "items": [
+     "绳子"
+    ],
+    "cash": "",
+    "backstory": "旧背景",
+    "source": "manual",
+    "system": "dnd5e",
+    "hpMax": 12,
+    "rpg": {
+     "origin": "人类",
+     "level": 1,
+     "stats": {
+      "力量": 16
+     },
+     "skills": {
+      "运动": 1
+     },
+     "saves": [],
+     "armor": 16,
+     "headArmor": 0,
+     "resources": [
+      {
+       "name": "生命骰",
+       "cur": 1,
+       "max": 1,
+       "rest": "long"
+      }
+     ],
+     "features": ""
+    }
+   },
+   "status": {
+    "hp": 5,
+    "mp": 0,
+    "san": 0,
+    "luck": 0,
+    "majorWound": false,
+    "life": "ok",
+    "sanity": "ok",
+    "dayStartSan": 0,
+    "sanLostToday": 0,
+    "conditions": [],
+    "skills": {},
+    "ticked": [],
+    "items": [
+     "绳子",
+     "药水"
+    ],
+    "rpg": {
+     "resources": {
+      "生命骰": 0
+     },
+     "tempHp": 0,
+     "deathFails": 0,
+     "deathSuccesses": 0,
+     "armorLost": 0,
+     "headArmorLost": 0
+    }
+   },
+   "latest": {
+    "id": "c1",
+    "name": "林晚",
+    "playerName": "",
+    "occupation": "医生",
+    "age": 30,
+    "gender": "女",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 60,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 60,
+     "POW": 60,
+     "EDU": 70
+    },
+    "luck": 0,
+    "hp": 20,
+    "mp": 0,
+    "san": 0,
+    "skills": {},
+    "weapons": [],
+    "items": [
+     "绳子"
+    ],
+    "cash": "",
+    "backstory": "旧背景",
+    "source": "manual",
+    "system": "dnd5e",
+    "hpMax": 20,
+    "rpg": {
+     "origin": "人类",
+     "level": 2,
+     "stats": {
+      "力量": 16
+     },
+     "skills": {
+      "运动": 1
+     },
+     "saves": [],
+     "armor": 16,
+     "headArmor": 0,
+     "resources": [
+      {
+       "name": "生命骰",
+       "cur": 2,
+       "max": 2,
+       "rest": "long"
+      }
+     ],
+     "features": ""
+    }
+   },
+   "game": "g1"
+  },
+  "out": {
+   "character": {
+    "id": "c1",
+    "name": "林晚",
+    "playerName": "",
+    "occupation": "医生",
+    "age": 30,
+    "gender": "女",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 60,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 60,
+     "POW": 60,
+     "EDU": 70
+    },
+    "luck": 0,
+    "hp": 13,
+    "mp": 0,
+    "san": 0,
+    "skills": {},
+    "weapons": [],
+    "items": [
+     "绳子",
+     "药水"
+    ],
+    "cash": "",
+    "backstory": "旧背景",
+    "source": "manual",
+    "system": "dnd5e",
+    "hpMax": 20,
+    "rpg": {
+     "origin": "人类",
+     "level": 2,
+     "stats": {
+      "力量": 16
+     },
+     "skills": {
+      "运动": 1
+     },
+     "saves": [],
+     "armor": 16,
+     "headArmor": 0,
+     "resources": [
+      {
+       "name": "生命骰",
+       "cur": 1,
+       "max": 2,
+       "rest": "long"
+      }
+     ],
+     "features": ""
+    },
+    "settled": [
+     {
+      "game": "g1",
+      "status": {
+       "hp": 5,
+       "mp": 0,
+       "san": 0,
+       "luck": 0,
+       "majorWound": false,
+       "life": "ok",
+       "sanity": "ok",
+       "dayStartSan": 0,
+       "sanLostToday": 0,
+       "conditions": [],
+       "skills": {},
+       "ticked": [],
+       "items": [
+        "绳子",
+        "药水"
+       ],
+       "rpg": {
+        "resources": {
+         "生命骰": 0
+        },
+        "tempHp": 0,
+        "deathFails": 0,
+        "deathSuccesses": 0,
+        "armorLost": 0,
+        "headArmorLost": 0
+       }
+      }
+     }
+    ]
+   },
+   "lines": [],
+   "sanGain": 0
+  }
+ },
+ {
+  "fn": "settleState",
+  "in": {
+   "character": {
+    "id": "c1",
+    "name": "林晚",
+    "playerName": "",
+    "occupation": "医生",
+    "age": 30,
+    "gender": "女",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 60,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 60,
+     "POW": 60,
+     "EDU": 70
+    },
+    "luck": 55,
+    "hp": 12,
+    "mp": 12,
+    "san": 60,
+    "skills": {
+     "侦查": 50,
+     "急救": 60
+    },
+    "weapons": [],
+    "items": [
+     "怀表",
+     "手电筒"
+    ],
+    "cash": "",
+    "backstory": "旧背景",
+    "source": "manual"
+   },
+   "status": {
+    "hp": 7,
+    "mp": 12,
+    "san": 54,
+    "luck": 45,
+    "majorWound": false,
+    "life": "ok",
+    "sanity": "ok",
+    "dayStartSan": 60,
+    "sanLostToday": 0,
+    "conditions": [],
+    "skills": {
+     "克苏鲁神话": 3
+    },
+    "ticked": [
+     "侦查"
+    ],
+    "items": [
+     "怀表",
+     "日记"
+    ]
+   },
+   "latest": {
+    "id": "c1",
+    "name": "林晚",
+    "playerName": "",
+    "occupation": "医生",
+    "age": 30,
+    "gender": "女",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 60,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 60,
+     "POW": 60,
+     "EDU": 70
+    },
+    "luck": 55,
+    "hp": 12,
+    "mp": 12,
+    "san": 57,
+    "skills": {
+     "侦查": 58,
+     "急救": 60
+    },
+    "weapons": [
+     {
+      "name": "左轮",
+      "skill": "射击:手枪",
+      "damage": "1D8",
+      "range": "15米",
+      "attacks": "1",
+      "ammo": "6",
+      "malfunction": "100"
+     }
+    ],
+    "items": [
+     "怀表",
+     "手电筒",
+     "绷带"
+    ],
+    "cash": "",
+    "backstory": "新背景",
+    "source": "manual"
+   },
+   "game": "g1"
+  },
+  "out": {
+   "settled": false,
+   "lines": [],
+   "pending": [
+    "侦查"
+   ],
+   "changed": true
+  }
+ },
+ {
+  "fn": "settleState",
+  "in": {
+   "character": {
+    "id": "c1",
+    "name": "林晚",
+    "playerName": "",
+    "occupation": "医生",
+    "age": 30,
+    "gender": "女",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 60,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 60,
+     "POW": 60,
+     "EDU": 70
+    },
+    "luck": 55,
+    "hp": 12,
+    "mp": 12,
+    "san": 60,
+    "skills": {
+     "侦查": 50,
+     "急救": 60
+    },
+    "weapons": [],
+    "items": [
+     "怀表",
+     "手电筒"
+    ],
+    "cash": "",
+    "backstory": "旧背景",
+    "source": "manual"
+   },
+   "status": {
+    "hp": 7,
+    "mp": 12,
+    "san": 54,
+    "luck": 45,
+    "majorWound": false,
+    "life": "ok",
+    "sanity": "ok",
+    "dayStartSan": 60,
+    "sanLostToday": 0,
+    "conditions": [],
+    "skills": {
+     "克苏鲁神话": 3
+    },
+    "ticked": [
+     "侦查"
+    ],
+    "items": [
+     "怀表",
+     "日记"
+    ]
+   },
+   "latest": {
+    "id": "c1",
+    "name": "林晚",
+    "playerName": "",
+    "occupation": "医生",
+    "age": 30,
+    "gender": "女",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 60,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 60,
+     "POW": 60,
+     "EDU": 70
+    },
+    "luck": 45,
+    "hp": 7,
+    "mp": 12,
+    "san": 51,
+    "skills": {
+     "侦查": 62,
+     "急救": 60,
+     "克苏鲁神话": 3
+    },
+    "weapons": [
+     {
+      "name": "左轮",
+      "skill": "射击:手枪",
+      "damage": "1D8",
+      "range": "15米",
+      "attacks": "1",
+      "ammo": "6",
+      "malfunction": "100"
+     }
+    ],
+    "items": [
+     "怀表",
+     "绷带",
+     "日记"
+    ],
+    "cash": "",
+    "backstory": "新背景",
+    "source": "manual",
+    "settled": [
+     {
+      "game": "g1",
+      "status": {
+       "hp": 7,
+       "mp": 12,
+       "san": 54,
+       "luck": 45,
+       "majorWound": false,
+       "life": "ok",
+       "sanity": "ok",
+       "dayStartSan": 60,
+       "sanLostToday": 0,
+       "conditions": [],
+       "skills": {
+        "克苏鲁神话": 3
+       },
+       "ticked": [
+        "侦查"
+       ],
+       "items": [
+        "怀表",
+        "日记"
+       ]
+      },
+      "lines": [
+       {
+        "skill": "侦查",
+        "roll": 80,
+        "before": 58,
+        "after": 62
+       }
+      ]
+     }
+    ]
+   },
+   "game": "g1"
+  },
+  "out": {
+   "settled": true,
+   "lines": [
+    {
+     "skill": "侦查",
+     "roll": 80,
+     "before": 58,
+     "after": 62
+    }
+   ],
+   "pending": [],
+   "changed": false
+  }
+ },
+ {
+  "fn": "settleState",
+  "in": {
+   "character": {
+    "id": "c1",
+    "name": "林晚",
+    "playerName": "",
+    "occupation": "医生",
+    "age": 30,
+    "gender": "女",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 60,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 60,
+     "POW": 60,
+     "EDU": 70
+    },
+    "luck": 55,
+    "hp": 12,
+    "mp": 12,
+    "san": 60,
+    "skills": {
+     "侦查": 50,
+     "急救": 60
+    },
+    "weapons": [],
+    "items": [
+     "怀表",
+     "手电筒"
+    ],
+    "cash": "",
+    "backstory": "旧背景",
+    "source": "manual"
+   },
+   "status": {
+    "hp": 9,
+    "mp": 12,
+    "san": 50,
+    "luck": 45,
+    "majorWound": false,
+    "life": "ok",
+    "sanity": "ok",
+    "dayStartSan": 60,
+    "sanLostToday": 0,
+    "conditions": [],
+    "skills": {
+     "克苏鲁神话": 5
+    },
+    "ticked": [
+     "侦查",
+     "急救"
+    ],
+    "items": [
+     "怀表",
+     "日记",
+     "钥匙"
+    ]
+   },
+   "latest": {
+    "id": "c1",
+    "name": "林晚",
+    "playerName": "",
+    "occupation": "医生",
+    "age": 30,
+    "gender": "女",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 60,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 60,
+     "POW": 60,
+     "EDU": 70
+    },
+    "luck": 45,
+    "hp": 7,
+    "mp": 12,
+    "san": 51,
+    "skills": {
+     "侦查": 62,
+     "急救": 60,
+     "克苏鲁神话": 3
+    },
+    "weapons": [
+     {
+      "name": "左轮",
+      "skill": "射击:手枪",
+      "damage": "1D8",
+      "range": "15米",
+      "attacks": "1",
+      "ammo": "6",
+      "malfunction": "100"
+     }
+    ],
+    "items": [
+     "怀表",
+     "绷带",
+     "日记"
+    ],
+    "cash": "",
+    "backstory": "新背景",
+    "source": "manual",
+    "settled": [
+     {
+      "game": "g1",
+      "status": {
+       "hp": 7,
+       "mp": 12,
+       "san": 54,
+       "luck": 45,
+       "majorWound": false,
+       "life": "ok",
+       "sanity": "ok",
+       "dayStartSan": 60,
+       "sanLostToday": 0,
+       "conditions": [],
+       "skills": {
+        "克苏鲁神话": 3
+       },
+       "ticked": [
+        "侦查"
+       ],
+       "items": [
+        "怀表",
+        "日记"
+       ]
+      },
+      "lines": [
+       {
+        "skill": "侦查",
+        "roll": 80,
+        "before": 58,
+        "after": 62
+       }
+      ]
+     }
+    ]
+   },
+   "game": "g1"
+  },
+  "out": {
+   "settled": true,
+   "lines": [
+    {
+     "skill": "侦查",
+     "roll": 80,
+     "before": 58,
+     "after": 62
+    }
+   ],
+   "pending": [
+    "急救"
+   ],
+   "changed": true
+  }
+ },
+ {
+  "fn": "settleState",
+  "in": {
+   "character": {
+    "id": "c1",
+    "name": "林晚",
+    "playerName": "",
+    "occupation": "医生",
+    "age": 30,
+    "gender": "女",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 60,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 60,
+     "POW": 60,
+     "EDU": 70
+    },
+    "luck": 55,
+    "hp": 12,
+    "mp": 12,
+    "san": 60,
+    "skills": {
+     "侦查": 50,
+     "急救": 60
+    },
+    "weapons": [],
+    "items": [
+     "怀表",
+     "手电筒"
+    ],
+    "cash": "",
+    "backstory": "旧背景",
+    "source": "manual"
+   },
+   "status": {
+    "hp": 12,
+    "mp": 12,
+    "san": 58,
+    "luck": 55,
+    "majorWound": false,
+    "life": "ok",
+    "sanity": "ok",
+    "dayStartSan": 60,
+    "sanLostToday": 0,
+    "conditions": [],
+    "skills": {},
+    "ticked": [],
+    "items": [
+     "怀表",
+     "手电筒"
+    ]
+   },
+   "latest": {
+    "id": "c1",
+    "name": "林晚",
+    "playerName": "",
+    "occupation": "医生",
+    "age": 30,
+    "gender": "女",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 60,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 60,
+     "POW": 60,
+     "EDU": 70
+    },
+    "luck": 45,
+    "hp": 7,
+    "mp": 12,
+    "san": 51,
+    "skills": {
+     "侦查": 62,
+     "急救": 60,
+     "克苏鲁神话": 3
+    },
+    "weapons": [
+     {
+      "name": "左轮",
+      "skill": "射击:手枪",
+      "damage": "1D8",
+      "range": "15米",
+      "attacks": "1",
+      "ammo": "6",
+      "malfunction": "100"
+     }
+    ],
+    "items": [
+     "怀表",
+     "绷带",
+     "日记"
+    ],
+    "cash": "",
+    "backstory": "新背景",
+    "source": "manual",
+    "settled": [
+     {
+      "game": "g1",
+      "status": {
+       "hp": 7,
+       "mp": 12,
+       "san": 54,
+       "luck": 45,
+       "majorWound": false,
+       "life": "ok",
+       "sanity": "ok",
+       "dayStartSan": 60,
+       "sanLostToday": 0,
+       "conditions": [],
+       "skills": {
+        "克苏鲁神话": 3
+       },
+       "ticked": [
+        "侦查"
+       ],
+       "items": [
+        "怀表",
+        "日记"
+       ]
+      },
+      "lines": [
+       {
+        "skill": "侦查",
+        "roll": 80,
+        "before": 58,
+        "after": 62
+       }
+      ]
+     }
+    ]
+   },
+   "game": "g1"
+  },
+  "out": {
+   "settled": true,
+   "lines": [
+    {
+     "skill": "侦查",
+     "roll": 80,
+     "before": 58,
+     "after": 62
+    }
+   ],
+   "pending": [],
+   "changed": true
+  }
+ },
+ {
+  "fn": "settleState",
+  "in": {
+   "character": {
+    "id": "c1",
+    "name": "林晚",
+    "playerName": "",
+    "occupation": "医生",
+    "age": 30,
+    "gender": "女",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 60,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 60,
+     "POW": 60,
+     "EDU": 70
+    },
+    "luck": 55,
+    "hp": 12,
+    "mp": 12,
+    "san": 60,
+    "skills": {
+     "侦查": 50,
+     "急救": 60
+    },
+    "weapons": [],
+    "items": [
+     "怀表",
+     "手电筒"
+    ],
+    "cash": "",
+    "backstory": "旧背景",
+    "source": "manual"
+   },
+   "status": {
+    "hp": 0,
+    "mp": 12,
+    "san": 60,
+    "luck": 55,
+    "majorWound": false,
+    "life": "dead",
+    "sanity": "ok",
+    "dayStartSan": 60,
+    "sanLostToday": 0,
+    "conditions": [],
+    "skills": {},
+    "ticked": [],
+    "items": [
+     "怀表",
+     "手电筒"
+    ]
+   },
+   "latest": {
+    "id": "c1",
+    "name": "林晚",
+    "playerName": "",
+    "occupation": "医生",
+    "age": 30,
+    "gender": "女",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 60,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 60,
+     "POW": 60,
+     "EDU": 70
+    },
+    "luck": 55,
+    "hp": 6,
+    "mp": 12,
+    "san": 60,
+    "skills": {
+     "侦查": 50,
+     "急救": 60
+    },
+    "weapons": [],
+    "items": [
+     "怀表",
+     "手电筒"
+    ],
+    "cash": "",
+    "backstory": "旧背景",
+    "source": "manual",
+    "settled": [
+     {
+      "game": "g1",
+      "status": {
+       "hp": 0,
+       "mp": 12,
+       "san": 60,
+       "luck": 55,
+       "majorWound": false,
+       "life": "dead",
+       "sanity": "ok",
+       "dayStartSan": 60,
+       "sanLostToday": 0,
+       "conditions": [],
+       "skills": {},
+       "ticked": [],
+       "items": [
+        "怀表",
+        "手电筒"
+       ]
+      }
+     }
+    ]
+   },
+   "game": "g1"
+  },
+  "out": {
+   "settled": true,
+   "lines": [],
+   "pending": [],
+   "changed": false
+  }
+ },
+ {
+  "fn": "settleState",
+  "in": {
+   "character": {
+    "id": "c1",
+    "name": "林晚",
+    "playerName": "",
+    "occupation": "医生",
+    "age": 30,
+    "gender": "女",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 60,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 60,
+     "POW": 60,
+     "EDU": 70
+    },
+    "luck": 55,
+    "hp": 12,
+    "mp": 12,
+    "san": 60,
+    "skills": {
+     "侦查": 50,
+     "急救": 60
+    },
+    "weapons": [],
+    "items": [
+     "怀表",
+     "手电筒"
+    ],
+    "cash": "",
+    "backstory": "旧背景",
+    "source": "manual"
+   },
+   "status": {
+    "hp": 12,
+    "mp": 12,
+    "san": 59,
+    "luck": 50,
+    "majorWound": false,
+    "life": "ok",
+    "sanity": "ok",
+    "dayStartSan": 60,
+    "sanLostToday": 0,
+    "conditions": [],
+    "skills": {},
+    "ticked": [],
+    "items": [
+     "怀表",
+     "手电筒"
+    ]
+   },
+   "latest": {
+    "id": "c1",
+    "name": "林晚",
+    "playerName": "",
+    "occupation": "医生",
+    "age": 30,
+    "gender": "女",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 60,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 60,
+     "POW": 60,
+     "EDU": 70
+    },
+    "luck": 50,
+    "hp": 12,
+    "mp": 12,
+    "san": 59,
+    "skills": {
+     "侦查": 50,
+     "急救": 60
+    },
+    "weapons": [],
+    "items": [
+     "怀表",
+     "手电筒"
+    ],
+    "cash": "",
+    "backstory": "旧背景",
+    "source": "manual",
+    "settled": [
+     {
+      "game": "g0",
+      "status": {
+       "hp": 12,
+       "mp": 12,
+       "san": 59,
+       "luck": 50,
+       "majorWound": false,
+       "life": "ok",
+       "sanity": "ok",
+       "dayStartSan": 60,
+       "sanLostToday": 0,
+       "conditions": [],
+       "skills": {},
+       "ticked": [],
+       "items": [
+        "怀表",
+        "手电筒"
+       ]
+      }
+     }
+    ]
+   },
+   "game": "g1"
+  },
+  "out": {
+   "settled": false,
+   "lines": [],
+   "pending": [],
+   "changed": true
+  }
+ },
+ {
+  "fn": "settleState",
+  "in": {
+   "character": {
+    "id": "c1",
+    "name": "林晚",
+    "playerName": "",
+    "occupation": "医生",
+    "age": 30,
+    "gender": "女",
+    "residence": "",
+    "birthplace": "",
+    "era": "1920s",
+    "attrs": {
+     "STR": 50,
+     "CON": 60,
+     "SIZ": 60,
+     "DEX": 50,
+     "APP": 50,
+     "INT": 60,
+     "POW": 60,
+     "EDU": 70
+    },
+    "luck": 55,
+    "hp": 12,
+    "mp": 12,
+    "san": 60,
+    "skills": {
+     "侦查": 50,
+     "急救": 60
+    },
+    "weapons": [],
+    "items": [
+     "怀表",
+     "手电筒"
+    ],
+    "cash": "",
+    "backstory": "旧背景",
+    "source": "manual"
+   },
+   "status": {
+    "hp": 7,
+    "mp": 12,
+    "san": 54,
+    "luck": 45,
+    "majorWound": false,
+    "life": "ok",
+    "sanity": "ok",
+    "dayStartSan": 60,
+    "sanLostToday": 0,
+    "conditions": [],
+    "skills": {
+     "克苏鲁神话": 3
+    },
+    "ticked": [
+     "侦查"
+    ],
+    "items": [
+     "怀表",
+     "日记"
+    ]
+   },
+   "game": "g1"
+  },
+  "out": {
+   "settled": false,
+   "lines": [],
+   "pending": [
+    "侦查"
+   ],
+   "changed": true
+  }
  }
 ]

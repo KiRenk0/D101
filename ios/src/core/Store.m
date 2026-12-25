@@ -17,6 +17,9 @@ OD *GameFrom(id g) {
         @"house", jstr(g, @"house"), @"createdAt", jnum(g, @"createdAt") ?: @0, @"updatedAt", jnum(g, @"updatedAt") ?: @0, @"system", [system isEqual:@"coc7"] ? nil : system, nil);
 }
 
+@implementation DamagedError
+@end
+
 @implementation Store {
     sqlite3 *_db;
     NSRecursiveLock *_lock;
@@ -26,15 +29,24 @@ OD *GameFrom(id g) {
 - (id)initWithPath:(NSString *)path {
     if (!(self = [super init])) return nil;
     _lock = [NSRecursiveLock new];
-    if (sqlite3_open(path.fileSystemRepresentation, &_db) != SQLITE_OK) Fail(@"无法打开数据文件：%s", sqlite3_errmsg(_db));
-    sqlite3_busy_timeout(_db, 5000);
-    // 系统自带的 SQLite 3.7.13 不支持 WITHOUT ROWID
-    [self exec:@"CREATE TABLE IF NOT EXISTS docs (kind TEXT NOT NULL, id TEXT NOT NULL, updated INTEGER NOT NULL, json TEXT NOT NULL, UNIQUE (kind, id))" args:@[]];
-    [self exec:@"CREATE TABLE IF NOT EXISTS events (game TEXT NOT NULL, seq INTEGER NOT NULL, json TEXT NOT NULL, PRIMARY KEY (game, seq))" args:@[]];
-    [self exec:@"CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, json TEXT NOT NULL)" args:@[]];
+    @try {
+        if (sqlite3_open(path.fileSystemRepresentation, &_db) != SQLITE_OK) Fail(@"无法打开数据文件：%s", sqlite3_errmsg(_db));
+        sqlite3_busy_timeout(_db, 5000);
+        // 系统自带的 SQLite 3.7.13 不支持 WITHOUT ROWID
+        [self exec:@"CREATE TABLE IF NOT EXISTS docs (kind TEXT NOT NULL, id TEXT NOT NULL, updated INTEGER NOT NULL, json TEXT NOT NULL, UNIQUE (kind, id))" args:@[]];
+        [self exec:@"CREATE TABLE IF NOT EXISTS events (game TEXT NOT NULL, seq INTEGER NOT NULL, json TEXT NOT NULL, PRIMARY KEY (game, seq))" args:@[]];
+        [self exec:@"CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, json TEXT NOT NULL)" args:@[]];
+    } @catch (CocError *e) {
+        int code = sqlite3_errcode(_db) & 0xff;
+        // 不放开文件，就没法把损坏的数据库移走
+        [self close];
+        if (code == SQLITE_CORRUPT || code == SQLITE_NOTADB) @throw [[DamagedError alloc] initWithName:@"DamagedError" reason:e.reason userInfo:nil];
+        @throw;
+    }
     return self;
 }
-- (void)dealloc { sqlite3_close(_db); }
+- (void)close { sqlite3_close(_db); _db = NULL; }
+- (void)dealloc { [self close]; }
 
 /// 逐行回调；返回受影响的行数
 - (int)run:(NSString *)sql args:(NSArray *)args row:(void (^)(sqlite3_stmt *s))row {
@@ -135,6 +147,7 @@ static NSData *column(sqlite3_stmt *s, int i) { return [NSData dataWithBytes:sql
 - (void)deleteGame:(NSString *)id {
     [self transaction:^{
         [self exec:@"DELETE FROM events WHERE game = ?" args:@[id]];
+        [self removeSetting:[@"unsent:" stringByAppendingString:id]];
         [self remove:@"game" id:id];
     }];
 }
@@ -179,6 +192,14 @@ static NSData *column(sqlite3_stmt *s, int i) { return [NSData dataWithBytes:sql
     [self exec:@"INSERT OR REPLACE INTO settings (key, json) VALUES (?, ?)" args:@[key, [s substringWithRange:NSMakeRange(1, s.length - 2)]]];
 }
 
+- (void)removeSetting:(NSString *)key { [self exec:@"DELETE FROM settings WHERE key = ?" args:@[key]]; }
+
+- (BOOL)hasContent {
+    __block BOOL any = NO;
+    [self run:@"SELECT 1 FROM docs WHERE kind <> 'profile' LIMIT 1" args:@[] row:^(sqlite3_stmt *s) { any = YES; }];
+    return any;
+}
+
 - (void)installSamples:(NSString *)system {
     [self transaction:^{
         // 通用规则的示例是一本小规则书，其余为短模组和示例卡
@@ -216,7 +237,8 @@ static NSData *column(sqlite3_stmt *s, int i) { return [NSData dataWithBytes:sql
     return ZipOne(FILE_NAME, JsonData(data));
 }
 
-- (OD *)importBackup:(NSData *)file {
+- (OD *)importBackup:(NSData *)file { return [self importBackup:file onlyMissing:NO]; }
+- (OD *)importBackup:(NSData *)file onlyMissing:(BOOL)onlyMissing {
     id data = JsonParse(Unzip(file, ^BOOL(NSString *n) { return [n isEqual:FILE_NAME]; })[FILE_NAME] ?: [NSData data]);
     NSArray *cards, *books, *games, *profiles;
     @try {
@@ -242,7 +264,7 @@ static NSData *column(sqlite3_stmt *s, int i) { return [NSData dataWithBytes:sql
     [self transaction:^{
         for (NSArray *r in cards) {
             OD *c = r[0], *old = [self character:c[@"id"]];
-            if ([old isEqual:c]) { skipped++; continue; }
+            if (old && (onlyMissing || [old isEqual:c])) { skipped++; continue; }
             if (old) { c = With(c, @"id", NewId(), @"name", Cut([c[@"name"] stringByAppendingString:@"（导入）"], 60), nil); copied++; } else added++;
             [self put:@"character" doc:c updated:[r[1] longLongValue]];
         }
@@ -250,7 +272,7 @@ static NSData *column(sqlite3_stmt *s, int i) { return [NSData dataWithBytes:sql
         for (OD *b in books.reverseObjectEnumerator) {
             OD *old = [self book:b[@"id"]], *n = b;
             // 加入时间不算内容：两台设备各自载入的示例应视为相同
-            if (old && [With(old, @"createdAt", b[@"createdAt"], nil) isEqual:b]) { skipped++; continue; }
+            if (old && (onlyMissing || [With(old, @"createdAt", b[@"createdAt"], nil) isEqual:b])) { skipped++; continue; }
             if (old) {
                 n = With(b, @"id", renamed[b[@"id"]] = NewId(), @"title", [b[@"title"] stringByAppendingString:@"（导入）"], nil);
                 copied++;
@@ -261,7 +283,7 @@ static NSData *column(sqlite3_stmt *s, int i) { return [NSData dataWithBytes:sql
             NSArray *log = Sorted(logs[g[@"id"]] ?: @[], ^NSComparisonResult(id a, id b) { return [a[@"seq"] compare:b[@"seq"]]; });
             NSArray *(^ids)(NSArray *) = ^NSArray *(NSArray *l) { return Each(l, ^id(OD *e) { return jstr(e, @"id"); }); };
             BOOL exists = [self game:g[@"id"]] != nil;
-            if (exists && [ids([self log:g[@"id"]]) isEqual:ids(log)]) { skipped++; continue; }
+            if (exists && (onlyMissing || [ids([self log:g[@"id"]]) isEqual:ids(log)])) { skipped++; continue; }
             NSString *id = exists ? NewId() : g[@"id"], *module = jtext(g, @"moduleId");
             [self saveGame:With(g, @"id", id, @"title", exists ? [g[@"title"] stringByAppendingString:@"（导入）"] : g[@"title"], @"moduleId", module ? renamed[module] ?: module : nil,
                 @"bookIds", Each(g[@"bookIds"], ^NSString *(NSString *b) { return renamed[b] ?: b; }), nil) updated:jnum(g, @"updatedAt").longLongValue];

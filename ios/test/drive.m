@@ -325,5 +325,10 @@ static void poll(void) {
 - (void)tick { [UIApplication sharedApplication].idleTimerDisabled = YES; static BOOL inside; if (inside) return; inside = YES; poll(); inside = NO; }
 @end
 __attribute__((constructor)) static void start(void) {
+    // 换用测试自己的数据目录，不碰手机上的真实存档。没换成就不要继续
+    NSString *home = [DIR_ stringByAppendingPathComponent:@"home"];
+    setenv("CFFIXED_USER_HOME", home.fileSystemRepresentation, 1);
+    setenv("HOME", home.fileSystemRepresentation, 1);
+    if (![NSHomeDirectory() isEqual:home]) { trace(F(@"!! 数据目录没有换成：%@", NSHomeDirectory())); _exit(3); }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ watch(); [NSTimer scheduledTimerWithTimeInterval:0.1 target:[Ticker new] selector:@selector(tick) userInfo:nil repeats:YES]; });
 }

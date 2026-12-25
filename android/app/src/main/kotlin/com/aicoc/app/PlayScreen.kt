@@ -136,7 +136,10 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
     override val title get() = view.state.scene?.title ?: t.title
     override val subtitle get() = view.state.scene?.let { s -> listOfNotNull(s.time, t.title).filter { it.isNotEmpty() }.joinToString(" · ") } ?: "尚未开场"
     override val messageGap: Dp get() = 52.dp
-    override fun closed() = t.close()
+    override fun closed() {
+        composer.save()
+        t.close()
+    }
 
     @Composable
     override fun Actions(row: RowScope) = IconBtn(Icons.Flag, "结团") { app.open(EndScreen(app, this)) }
@@ -360,7 +363,12 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
             DropdownMenu(menu, { menu = false }) {
                 DropdownMenuItem({ Text("撤回到这里之前") }, {
                     menu = false
-                    task { if (app.confirm("撤回到这里之前？", "这一条以及之后的所有内容都会作废，包括掷骰和伤害。", "撤回", true)) host!!.session.retractFrom(ev.seq) }
+                    val own = (ev as? MessageEvent)?.takeIf { it.by in t.mine }
+                    task {
+                        if (!app.confirm("撤回到这里之前？", "这一条以及之后的所有内容都会作废，包括掷骰和伤害。${if (own == null) "" else "你的原文会放回输入框，可以改了再发。"}", "撤回", true)) return@task
+                        host!!.session.retractFrom(ev.seq)
+                        if (own != null) composer.takeBack(own)
+                    }
                 })
             }
         }

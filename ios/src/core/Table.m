@@ -43,10 +43,11 @@
     TableView *_view;
     BOOL _pending;
 }
-@dynamic title, system, defaultCheck, mine, gates, busy;
+@dynamic title, system, defaultCheck, mine, gates, busy, unsent;
 
 - (BOOL)offline { return NO; }
 - (BOOL)isKp { return [self.mine containsObject:KP]; }
+- (NSString *)settleKey { NSArray *log = self.view.log; return log.count ? jtext(log[0], @"id") : nil; }
 - (TableView *)makeView { return nil; }
 - (TableView *)view { @synchronized (self) { return _view ?: (_view = [self makeView]); } }
 - (void)bump:(BOOL)logChanged {
@@ -114,6 +115,9 @@
     return l ? (Limits){ [l[0] intValue], [l[1] intValue] } : (Limits){ 32000, 4000 };
 }
 
+- (NSString *)unsentKey { return F(@"unsent:%@", _game[@"id"]); }
+- (OD *)unsent { id x = [_s.store setting:self.unsentKey]; return jtext(x, @"text") ? x : nil; }
+- (void)setUnsent:(OD *)x { if (x) [_s.store setSetting:self.unsentKey value:x]; else [_s.store removeSetting:self.unsentKey]; }
 - (NSString *)title { return jstr(_game, @"title"); }
 - (NSString *)system { return jtext(_game, @"system") ?: @"coc7"; }
 - (OD *)defaultCheck {
@@ -274,9 +278,13 @@
 
 @implementation GuestTable {
     NSArray *_log, *_seats;
+    Store *_store;
+    NSString *_room;
 }
 - (id)initWithServices:(Services *)s info:(NSDictionary *)info {
     if (!(self = [super init])) return nil;
+    _store = s.store;
+    _room = F(@"%@:%d/%@", jstr(info, @"host"), jint(info, @"port"), jstr(info, @"code"));
     _guest = [[RoomGuest alloc] initWithInfo:info];
     __weak GuestTable *me = self;
     _guest.onFailed = ^(NSString *text) { [me notice:text]; };
@@ -294,6 +302,9 @@
     _seats = seats;
     [self bump:changed];
 }
+/// 只留最近一个房间的
+- (OD *)unsent { id x = [_store setting:@"unsent:guest"]; return jtext(x, @"text") && [jstr(x, @"room") isEqual:_room] ? With(x, @"room", nil, nil) : nil; }
+- (void)setUnsent:(OD *)x { if (x) [_store setSetting:@"unsent:guest" value:With(x, @"room", _room, nil)]; else [_store removeSetting:@"unsent:guest"]; }
 - (NSString *)title { return _guest.title; }
 - (NSString *)system { return _guest.system; }
 - (OD *)defaultCheck { return _guest.check; }

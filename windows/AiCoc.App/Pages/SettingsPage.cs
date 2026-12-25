@@ -271,7 +271,26 @@ public sealed class SettingsPage : PageView
                 Shell.Toast($"导入完成：新增 {r.Added}，相同跳过 {r.Skipped}{(r.Copied > 0 ? $"，内容不同另存副本 {r.Copied}" : "")}");
                 Refresh();
             }, icon: Icon.ArrowImport24, busy: "正在导入…")),
-        Ui.Muted("导入不会覆盖现有内容。"));
+        Ui.Muted("导入不会覆盖现有内容。"),
+        Ui.Row(Ui.Col(2, Ui.Text("自动备份"), Ui.Muted($"每天第一次打开软件时保存一份，留最近 {AutoBackup.Keep} 份，放在数据文件夹里。{(AutoBackup.List(Program.BackupDir) is [var last, ..] ? $"最近一份：{last.Day:M月d日}。" : "还没有自动备份。")}")).Grow(200),
+            Ui.Btn("从自动备份恢复", () => Restore(Refresh), icon: Icon.History24)));
+
+    private static async Task Restore(Action refresh)
+    {
+        var all = AutoBackup.List(Program.BackupDir);
+        if (all.Count == 0) throw new CocException("还没有自动备份。有角色卡或存档后，每天第一次打开软件时会保存一份");
+        var file = all[0].Path;
+        var changed = false;
+        await Shell.Dialog("从自动备份恢复", Ui.Col(14,
+            Ui.Text("把备份里有、现在没有的角色卡、资料、存档和接口加回来。现有内容不会被覆盖。"),
+            Ui.Field("用哪一天的备份", Ui.Select(all.Select(x => new Option(x.Path, $"{x.Day:yyyy年M月d日}　{(x.Size < 1048576 ? $"{Math.Max(1, x.Size / 1024)} KB" : $"{x.Size / 1048576.0:0.0} MB")}")), file, v => file = v)),
+            Ui.Check("现在还在、但内容变过的，也另存一份旧版本", changed, v => changed = v)), "恢复", async () =>
+        {
+            var r = await Task.Run(() => AutoBackup.Restore(S.Store, S.Secrets, file, changed));
+            Shell.Toast(r.Added + r.Copied == 0 ? "备份里的内容现在都有，不需要恢复" : $"恢复完成：找回 {r.Added}{(r.Copied > 0 ? $"，另存旧版本 {r.Copied}" : "")}");
+        }, close: "取消");
+        refresh();
+    }
 
     private static Border About() => Ui.Panel("规则与版权", null,
         Ui.Muted(GameData.Text("about.txt").Trim()));

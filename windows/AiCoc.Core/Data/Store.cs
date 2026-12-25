@@ -38,13 +38,22 @@ public sealed class Store : IDisposable
     {
         if (Path.GetDirectoryName(Path.GetFullPath(path)) is { } dir) Directory.CreateDirectory(dir);
         _db = new(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
-        _db.Open();
-        Exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;");
-        Exec("""
-            CREATE TABLE IF NOT EXISTS docs (kind TEXT NOT NULL, id TEXT NOT NULL, updated INTEGER NOT NULL, json TEXT NOT NULL, UNIQUE (kind, id));
-            CREATE TABLE IF NOT EXISTS events (game TEXT NOT NULL, seq INTEGER NOT NULL, json TEXT NOT NULL, PRIMARY KEY (game, seq)) WITHOUT ROWID;
-            CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, json TEXT NOT NULL);
-            """);
+        try
+        {
+            _db.Open();
+            Exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;");
+            Exec("""
+                CREATE TABLE IF NOT EXISTS docs (kind TEXT NOT NULL, id TEXT NOT NULL, updated INTEGER NOT NULL, json TEXT NOT NULL, UNIQUE (kind, id));
+                CREATE TABLE IF NOT EXISTS events (game TEXT NOT NULL, seq INTEGER NOT NULL, json TEXT NOT NULL, PRIMARY KEY (game, seq)) WITHOUT ROWID;
+                CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, json TEXT NOT NULL);
+                """);
+        }
+        catch
+        {
+            // 不放开文件，就没法把损坏的数据库移走
+            _db.Dispose();
+            throw;
+        }
     }
 
     public void Dispose() => _db.Dispose();
@@ -148,7 +157,8 @@ public sealed class Store : IDisposable
     public void DeleteGame(string id) => Transaction(() =>
     {
         Exec("DELETE FROM events WHERE game = $g", ("$g", id));
-        Exec("DELETE FROM settings WHERE key = $k", ("$k", $"room:{id}"));
+        RemoveSetting($"room:{id}");
+        RemoveSetting($"unsent:{id}");
         Remove(GameKind, id);
         return 0;
     });
@@ -157,6 +167,9 @@ public sealed class Store : IDisposable
     public LlmProfile? Profile(string id) => One<LlmProfile>(ProfileKind, id)?.Value;
     public void Save(LlmProfile p) => Put(ProfileKind, p.Id, p);
     public void DeleteProfile(string id) => Remove(ProfileKind, id);
+
+    /// <summary>有没有角色卡、资料或存档</summary>
+    public bool HasContent => Query("SELECT EXISTS (SELECT 1 FROM docs WHERE kind <> $k)", r => r.GetInt32(0), ("$k", ProfileKind))[0] == 1;
 
     // ---------- 事件 ----------
 
@@ -182,6 +195,8 @@ public sealed class Store : IDisposable
     public T? Setting<T>(string key) => Query("SELECT json FROM settings WHERE key = $k", r => r.GetString(0), ("$k", key)) is [var j] ? Json.Read<T>(j) : default;
     public void SetSetting<T>(string key, T value) =>
         Exec("INSERT INTO settings (key, json) VALUES ($k, $j) ON CONFLICT (key) DO UPDATE SET json = $j", ("$k", key), ("$j", Json.Write(value)));
+
+    public void RemoveSetting(string key) => Exec("DELETE FROM settings WHERE key = $k", ("$k", key));
 
     /// <summary>载入示例。已有的不重复添加，也不覆盖用户改过的内容。</summary>
     /// <summary>通用规则的示例是一本小规则书，其余为短模组和示例卡。</summary>

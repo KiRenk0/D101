@@ -26,8 +26,8 @@ import okio.buffer
 import java.sql.DriverManager
 import java.util.Collections
 
-class JdbcSql : Sql {
-    private val c = DriverManager.getConnection("jdbc:sqlite::memory:")
+class JdbcSql(path: String = ":memory:") : Sql {
+    private val c = DriverManager.getConnection("jdbc:sqlite:$path")
     override fun exec(sql: String, vararg args: Any): Int = c.prepareStatement(sql).use { s ->
         args.forEachIndexed { i, a -> s.setObject(i + 1, a) }
         s.execute()

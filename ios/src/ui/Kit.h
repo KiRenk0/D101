@@ -6,6 +6,8 @@
 /// 全局共用的服务与数据库
 extern Services *Shared;
 #define DB (Shared.store)
+/// 自动备份所在的文件夹
+NSString *BackupDir(void);
 
 // ---------- 主题 ----------
 

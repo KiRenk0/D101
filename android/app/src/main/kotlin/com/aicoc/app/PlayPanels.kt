@@ -1,5 +1,6 @@
 package com.aicoc.app
 
+import android.util.Log
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -19,17 +20,18 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
@@ -42,7 +44,6 @@ import com.aicoc.core.Attr
 import com.aicoc.core.Channel
 import com.aicoc.core.Control
 import com.aicoc.core.MessageEvent
-import com.aicoc.core.RpgSystem
 import com.aicoc.core.RuleSystem
 import com.aicoc.core.Rules
 import com.aicoc.core.Seat
@@ -52,7 +53,10 @@ import com.aicoc.core.Visibility
 import com.aicoc.core.engine.Library
 import com.aicoc.core.engine.Prompts
 import com.aicoc.core.play.HostTable
+import com.aicoc.core.play.Unsent
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 
 // ---------- 输入区 ----------
 
@@ -67,6 +71,57 @@ class Composer(private val page: PlayScreen, private val onSend: () -> Unit) {
     private var expr by mutableStateOf("1D6")
     private var secret by mutableStateOf(false)
     private var dice by mutableStateOf(false)
+
+    // ---------- 没发出的内容 ----------
+
+    private var saved: Unsent? = null
+
+    init {
+        saved = t.unsent?.copy(room = null)
+        saved?.let(::put)
+        // 停下来一秒后再存，不必每个字都写数据库
+        page.scope.launch {
+            snapshotFlow { now() }.collectLatest {
+                delay(1000)
+                save()
+            }
+        }
+    }
+
+    private fun now(): Unsent? = if (text.isBlank()) null else Unsent(text, seat, mode, to, npc, secret)
+
+    private fun put(u: Unsent) {
+        seat = u.seat
+        mode = u.mode ?: Channel.Action
+        to = u.to
+        npc = u.npc
+        secret = u.secret
+        text = u.text
+    }
+
+    fun save() {
+        val now = now()
+        if (now == saved) return
+        try {
+            t.unsent = now
+            saved = now
+        } catch (e: RuntimeException) {
+            Log.e("AiCoc", "没能保存还没发出的内容", e)
+        }
+    }
+
+    /** 撤回自己的发言后，把原文和发言方式放回来。已经写了别的内容时接在后面，不丢掉；其中有一段是私密的，就都按私密处理。 */
+    fun takeBack(e: MessageEvent) {
+        val rest = text.trim()
+        val kp = e.by == Seat.KP
+        val open = e.vis == Visibility.Public
+        val back = when (val v = e.vis) {
+            Visibility.Public -> if (rest.isEmpty()) "public" else to
+            is Visibility.Seats -> v.seats.singleOrNull() ?: "kp"
+            else -> "kp"
+        }
+        put(Unsent(if (rest.isEmpty()) e.text else "${e.text}\n$rest", e.by, e.channel, if (kp) back else to, if (e.channel == Channel.Npc) e.speaker else npc, if (kp) secret else !open || (rest.isNotEmpty() && secret)))
+    }
 
     @Composable
     fun View() {
@@ -347,7 +402,7 @@ class HelperPanel(private val page: PlayScreen, private val host: HostTable) {
 class EndScreen(app: AppModel, private val play: PlayScreen) : Screen(app) {
     private val coc = play.t.system == RuleSystem.Coc7
     override val title = if (coc) "结团与幕后成长" else "结团"
-    private val results = mutableStateMapOf<String, String>()
+    private val cards by stored { s -> s.characters().associateBy { it.id } }
 
     @Composable
     override fun Content(pad: PaddingValues) {
@@ -356,21 +411,26 @@ class EndScreen(app: AppModel, private val play: PlayScreen) : Screen(app) {
             item("hint") {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(if (coc) "对这一局成功用过的技能做成长检定，并把生命、理智、幸运、物品写回角色卡。" else "把生命、资源和物品写回角色卡。${if (play.t.system == RuleSystem.Dnd5e) "需要升级时，请到角色卡里点“升一级”。" else ""}")
-                    Muted("每名${RpgSystem.pc(play.t.system)}结算一次即可；重复结算会用这一局的状态重新覆盖。存档会保留，可以继续玩。")
+                    Muted("只合并这一局的变化，开局后在角色卡里改过的内容会保留。存档也会保留，可以继续玩；再次结算时只算新增的变化。")
                 }
             }
             items(s.investigators.filter { it.id in play.t.mine || (play.host != null && it.control == Control.Ai) }, { it.id }) { x ->
                 val st = s.status.getValue(x.id)
+                val card = x.character!!
                 Panel(x.displayName) {
+                    // 从角色卡上的记录显示，关掉再打开也不会忘记结算过
+                    val latest = cards ?: return@Panel Loading()
+                    val key = play.t.settleKey
+                    val now = remember(st, latest, key) { Sheet.settled(card, st, latest[card.id], key) }
                     if (!coc) Muted((listOf("生命 ${st.hp}") + st.rpg?.resources.orEmpty().map { "${it.key} ${it.value}" }).joinToString("　"))
-                    else Muted("生命 ${st.hp}　理智 ${st.san}　幸运 ${st.luck}${if (st.ticked.isEmpty()) "" else "\n可成长：${st.ticked.joinToString("、")}"}")
-                    val done = results[x.id]
-                    if (done != null) Text(done) else Btn("结算", Look.Primary) {
-                        val r = Sheet.settle(x.character!!, st)
-                        io { store.save(r.character) }
-                        results[x.id] = if (!coc) "已写回角色卡。" else if (r.lines.isEmpty()) "已写回角色卡，没有需要成长的技能。"
-                        else (listOf("已写回角色卡。") + r.lines.map { "${it.skill}：掷 ${it.roll}，${if (it.after > it.before) "${it.before} → ${it.after}" else "没有提升"}" }).joinToString("\n")
-                    }
+                    else Muted("生命 ${st.hp}　理智 ${st.san}　幸运 ${st.luck}${if (now.pending.isEmpty()) "" else "\n可成长：${now.pending.joinToString("、")}"}")
+                    if (key.isEmpty()) return@Panel Muted("这一局还没有开始。")
+                    if (now.settled) Text(
+                        (listOf("已写回角色卡${if (coc && now.lines.isEmpty() && now.pending.isEmpty()) "，没有需要成长的技能" else ""}。") +
+                            now.lines.map { "${it.skill}：掷 ${it.roll}，${if (it.after > it.before) "${it.before} → ${it.after}" else "没有提升"}" } +
+                            listOfNotNull("之后又有新的变化，可以再次结算。".takeIf { now.changed })).joinToString("\n"),
+                    )
+                    if (now.changed) Btn("结算", Look.Primary) { io { store.save(Sheet.settle(card, st, latest = store.character(card.id), game = key).character) } }
                 }
             }
         }

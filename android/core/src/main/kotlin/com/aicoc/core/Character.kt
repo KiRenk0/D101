@@ -66,6 +66,8 @@ data class Character(
     @EncodeDefault(EncodeDefault.Mode.NEVER) val system: RuleSystem = RuleSystem.Coc7,
     /** COC 以外的规则必有；此时 attrs、mp、san 不使用 */
     val rpg: RpgSheet? = null,
+    /** 已经结算到这张卡上的局。没有结算过时为空，旧版会忽略它 */
+    val settled: List<SettledGame>? = null,
 ) {
     val sanMax: Int get() = maxOf(0, 99 - (skills[Skills.MYTHOS] ?: 0))
     val derived: Derived
@@ -94,6 +96,7 @@ data class Character(
         need(backstory.length <= 20000, "背景")
         need(if (system == RuleSystem.Coc7) rpg == null else rpg != null && (hpMax ?: 0) > 0 && rpg.valid(), "规则数据")
         need((avatar?.length ?: 0) <= 400_000, "头像")
+        need(settled == null || (settled.size <= SettledGame.KEEP && settled.all { it.game.length in 1..100 && (it.lines?.size ?: 0) <= 500 }), "结算记录")
         return this
     }
 
@@ -137,6 +140,20 @@ data class Status(
     }
 }
 
+/** 某一局结算时的状态。含理智、物品等私密内容，不能发给别的设备。 */
+@Serializable
+data class SettledGame(
+    val game: String,
+    val status: Status,
+    /** 这一局到目前为止的成长检定；没有时为空 */
+    val lines: List<GrowthLine>? = null,
+) {
+    companion object {
+        /** 每张卡最多保留的局数 */
+        const val KEEP = 20
+    }
+}
+
 @Serializable
 enum class ValueKind {
     @SerialName("attr") Attr,
@@ -153,6 +170,14 @@ data class GrowthLine(val skill: String, val roll: Int, val before: Int, val aft
 
 @Serializable
 data class Settlement(val character: Character, val lines: List<GrowthLine>, val sanGain: Int)
+
+/**
+ * @param lines 这一局已经做过的成长检定
+ * @param pending 还没有做成长检定的技能
+ * @param changed 现在结算会不会改动角色卡
+ */
+@Serializable
+data class SettleState(val settled: Boolean, val lines: List<GrowthLine>, val pending: List<String>, val changed: Boolean)
 
 object Sheet {
     private val dbPattern = Regex("([+\\-])?$S*(?:DB|伤害加值)", RegexOption.IGNORE_CASE)
@@ -171,33 +196,71 @@ object Sheet {
         return dbPattern.replace(damage) { if (db == "0") "" else "${it.groupValues[1]}($db)" }.trim().ifEmpty { "0" }
     }
 
-    /** 幕后成长：把局内状态写回角色卡，并对成功用过的技能做成长检定。 */
-    fun settle(c: Character, s: Status, rng: Rng = Dice.crypto): Settlement {
+    /**
+     * 幕后成长：把一局的变化合并进角色卡，并对成功用过的技能做成长检定。
+     * 以最新的卡为底，只加上本局的变化量，这样开局后在卡上的修改和别局的成长都会保留。
+     *
+     * @param start 开局时的卡
+     * @param latest 角色卡里现在的样子；已删除时为空
+     * @param game 这一局的编号。记在卡上，再次结算时只算新增的变化；空串表示不记
+     */
+    fun settle(start: Character, s: Status, rng: Rng = Dice.crypto, latest: Character? = null, game: String = ""): Settlement {
+        val c = latest?.takeIf { it.system == start.system } ?: start
+        val last = if (game.isEmpty()) null else c.settled?.find { it.game == game }
+        val old = last?.status
+        val from = old ?: Status.initial(start)
+        val hpMax = c.derived.hpMax
+        // 活着的角色写回时至少有 1 点生命，比较时也按写回的数算
+        val hp = if (s.life == LifeState.Dead) (if (old?.life == LifeState.Dead) c.hp else 0)
+        else minOf(hpMax, maxOf(1, merge(c.hp, if (old == null || old.life == LifeState.Dead) from.hp else maxOf(1, from.hp), s.hp, hpMax)))
+        fun record(added: List<GrowthLine>) = if (game.isEmpty()) c.settled else c.settled.orEmpty().filter { it.game != game }.takeLast(SettledGame.KEEP - 1) +
+            SettledGame(game, s.copy(ticked = (from.ticked + s.ticked).distinct()), if (added.isEmpty()) last?.lines else last?.lines.orEmpty() + added)
+        val base = c.copy(hp = hp, luck = merge(c.luck, from.luck, s.luck, 99), items = mergeItems(c.items, from.items, s.items))
         if (c.rpg != null) return Settlement(
-            c.copy(
-                hp = if (s.life == LifeState.Dead) 0 else minOf(c.derived.hpMax, maxOf(1, s.hp)), luck = if (c.system == RuleSystem.Cpred) c.rpg.stats["幸运"] ?: 0 else s.luck, items = s.items,
-                rpg = c.rpg.copy(resources = c.rpg.resources.map { it.copy(cur = (s.rpg?.resources?.get(it.name) ?: it.cur).coerceIn(0, it.max)) }),
+            base.copy(
+                settled = record(emptyList()),
+                luck = if (c.system == RuleSystem.Cpred) c.rpg.stats["幸运"] ?: 0 else base.luck,
+                rpg = c.rpg.copy(resources = c.rpg.resources.map { x ->
+                    val now = s.rpg?.resources?.get(x.name)
+                    x.copy(cur = (if (now == null) x.cur else merge(x.cur, from.rpg?.resources?.get(x.name) ?: now, now, x.max)).coerceIn(0, x.max))
+                }),
             ),
             emptyList(), 0,
         )
-        val skills = LinkedHashMap(c.skills + s.skills)
+        val skills = LinkedHashMap(c.skills)
+        for (k in s.skills.keys + from.skills.keys) skills[k] = merge(resolve(c, k).value, resolve(start, k, from).value, resolve(start, k, s).value, 99)
         var sanGain = 0
-        val lines = s.ticked.map { skill ->
+        val lines = (s.ticked - from.ticked.toSet()).map { skill ->
             val before = resolve(c.copy(skills = skills), skill).value
             val r = Rules.improveSkill(before, rng)
             sanGain += r.sanGain
             if (r.gain > 0) skills[skill] = r.value
             GrowthLine(skill, r.roll, before, r.value)
         }
-        val next = c.copy(skills = skills, items = s.items, luck = s.luck)
-        val d = next.derived
-        return Settlement(
-            next.copy(
-                hp = if (s.life == LifeState.Dead) 0 else minOf(d.hpMax, maxOf(1, s.hp)),
-                mp = d.mpMax,
-                san = minOf(next.sanMax, s.san + if (s.san > 0) sanGain else 0),
-            ),
-            lines, sanGain,
+        val next = base.copy(skills = skills, settled = record(lines))
+        val san = merge(c.san, from.san, s.san, 99)
+        return Settlement(next.copy(mp = next.derived.mpMax, san = minOf(next.sanMax, san + if (san > 0) sanGain else 0)), lines, sanGain)
+    }
+
+    /** 这一局结算到哪一步了，供结团页显示。参数含义与 settle 相同。 */
+    fun settled(start: Character, s: Status, latest: Character?, game: String): SettleState {
+        val last = latest?.takeIf { game.isNotEmpty() && it.system == start.system }?.settled?.find { it.game == game }
+        val pending = (s.ticked - last?.status?.ticked.orEmpty().toSet())
+        return SettleState(
+            last != null, last?.lines.orEmpty(), pending,
+            last == null || pending.isNotEmpty() || settle(start, s, latest = latest, game = game).character.copy(settled = null) != latest.copy(settled = null),
         )
+    }
+
+    /** 把 before 到 now 的变化加到 latest 上。只有一边改过时，结果就是改过的那个值。 */
+    private fun merge(latest: Int, before: Int, now: Int, max: Int): Int =
+        if (now == before) latest else if (latest == before) now else (latest + now - before).coerceIn(0, maxOf(max, latest, now))
+
+    private fun mergeItems(latest: List<String>, before: List<String>, now: List<String>): List<String> {
+        if (latest == before) return now
+        val result = latest.toMutableList()
+        val gained = now.toMutableList()
+        for (x in before) if (!gained.remove(x)) result.remove(x)
+        return result + gained
     }
 }

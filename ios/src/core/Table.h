@@ -38,6 +38,11 @@
 @property (nonatomic, readonly) BOOL busy, offline, isKp;
 /// 本机可见的日志与由它推出的状态
 @property (nonatomic, readonly) TableView *view;
+/// 结算时用来认出这一局：第一条事件的编号。改名、导入到别的设备都不变，加入者也看得到；没有事件时为 nil
+@property (nonatomic, readonly) NSString *settleKey;
+/// 输入框里还没发出的内容，留在本机，下次打开时放回；没有时为 nil。不进备份，也不发给别人。
+/// {text, seat 发言角色, mode 频道, to 给谁看：public、kp 或座位编号, npc, secret}
+@property (nonatomic) OD *unsent;
 
 - (void)say:(NSString *)seatId channel:(NSString *)channel text:(NSString *)text secret:(BOOL)secret;
 /// extra：{advantage, luck, dice, low}，COC 不用

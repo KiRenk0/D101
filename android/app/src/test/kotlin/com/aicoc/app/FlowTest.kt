@@ -1,5 +1,6 @@
 package com.aicoc.app
 
+import android.os.Looper
 import androidx.activity.compose.setContent
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.SemanticsMatcher
@@ -50,6 +51,7 @@ import com.aicoc.core.play.Services
 import com.aicoc.core.play.ThemeMode
 import com.aicoc.core.play.ThemeName
 import java.io.File
+import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -69,6 +71,7 @@ import org.junit.Test
 import org.junit.rules.TestName
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 private var kpTurns = 0
@@ -219,6 +222,21 @@ class FlowTest {
         themes("settings")
         find(hasText("SRD 5.1", substring = true))
         shot("about")
+        // 误删后从自动备份找回
+        val card = store.characters()[0]
+        com.aicoc.core.data.AutoBackup.run(store, app.backups)
+        store.deleteCharacter(card.id)
+        // 等提示条消失，免得截图只拍到它
+        wait("提示消失") {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5))
+            count(hasText("接口已保存")) == 0
+        }
+        tap("从自动备份恢复")
+        see("用哪一天的备份")
+        shot("restore")
+        tap("恢复")
+        see("恢复完成：找回 1")
+        assertEquals(card, store.character(card.id))
     }
 
     /** 检查更新：启动时自动检查、提醒与忽略、下载校验、交给系统安装。 */
@@ -298,12 +316,26 @@ class FlowTest {
         find(hasText("我检查码头的木板")).performTouchInput { longClick() }
         tap("撤回到这里之前")
         tap("撤回")
-        wait("撤回完成") { count(hasText("我检查码头的木板")) == 0 }
+        wait("撤回完成，原文回到输入框") { count(hasText("我检查码头的木板") and hasSetTextAction()) == 1 && count(hasText("我检查码头的木板")) == 1 }
+        type("输入内容", "我检查码头的缆绳")
+        shot("take-back")
+        tap("返回")
+        tap("雾钟（示例模组）")
+        wait("没发出的文字还在") { count(hasText("我检查码头的缆绳") and hasSetTextAction()) == 1 }
+        type("输入内容", "")
+        wait("清空后不再保留") {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+            store.rawSetting("unsent:${store.games().single().id}") == null
+        }
         tap("结团")
         see("幕后成长")
         ui.onAllNodesWithText("结算").onFirst().performClick()
         see("已写回角色卡")
         shot("end")
+        tap("返回")
+        tap("结团")
+        see("已写回角色卡")
+        wait("只剩队友没有结算") { count(hasText("结算") and hasClickAction()) == 1 }
         tap("返回")
         tap("返回")
         see("AI 主持")

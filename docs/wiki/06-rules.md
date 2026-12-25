@@ -1,0 +1,87 @@
+# 6. 规则与工具
+
+[目录](README.md) · 上一页：[一轮游戏的过程](05-turn.md) · 下一页：[模型接口](07-llm.md)
+
+涉及的文件：[Dice.cs](../../windows/AiCoc.Core/Dice.cs)、[Rules.cs](../../windows/AiCoc.Core/Rules.cs)、[RpgRules.cs](../../windows/AiCoc.Core/Rpg/RpgRules.cs)、[Actions.cs](../../windows/AiCoc.Core/Engine/Actions.cs)、[Actions.Rpg.cs](../../windows/AiCoc.Core/Engine/Actions.Rpg.cs)、[shared/data](../../shared/data)
+
+## 三层分工
+
+```mermaid
+flowchart LR
+    AI["AI 的工具调用"] --> Run["Actions.Run<br/>检查参数 · 写事件"]
+    KP["真人 KP 的表单"] --> Run
+    PC["玩家点技能"] --> Run
+    Run --> R["Rules / RpgRules<br/>只计算，不改状态"]
+    R --> D["Dice<br/>掷骰"]
+```
+
+- **`Dice`**：解析 `2D6+1` 这样的式子并掷骰。默认使用系统的加密级随机数；测试时可以注入固定的点数。一次最多 100 颗、每颗最多 1000 面。
+- **`Rules`、`RpgRules`**：纯计算。给定点数和数值，返回判定结果。
+- **`Actions`**：检查参数，请玩家确认，调用规则，再把结果写成事件。
+
+## 四套规则
+
+| 规则 | 检定方式 | 程序负责的重点 |
+|---|---|---|
+| COC7 | 百分骰，不高于目标值成功 | 奖惩骰、对抗、孤注一掷、花费幸运、理智与疯狂、重伤、成长 |
+| D&D 5e | D20 加值，达到难度成功 | 优势劣势、护甲等级、重击、死亡豁免、长短休、资源、升级 |
+| 赛博朋克 RED | 属性 + 技能 + 1D10，**高于**难度成功 | 掷 10 加掷、掷 1 减掷、护甲磨损、重创、死亡豁免 |
+| 通用规则 | 由规则书决定，掷高或掷低 | 按给定的骰子和目标值判定，管理生命与资源 |
+
+规则在开局时选定，之后不能更换。
+
+容易弄错的细节：
+
+- D&D 重击时翻倍的是**骰子**，固定加值不翻倍。
+- 赛博朋克的总值**等于**难度算失败；伤害骰里有两枚以上的 6 时为重创，额外加 5 点伤害。
+- COC 用了奖励骰或花费幸运才成功的检定，不计入幕后成长。
+
+## AI 能用的工具
+
+工具的名称、说明和参数写在 [tools.json](../../shared/data/tools.json)（COC）、[tools-rpg.json](../../shared/data/tools-rpg.json)（其他规则）和 [tool-rules.json](../../shared/data/tool-rules.json)（查规则书）里。
+
+| 工具 | 作用 | COC | D&D | 赛博朋克 | 通用 |
+|---|---|:-:|:-:|:-:|:-:|
+| `request_check` | 请一名角色检定 | ✓ | ✓ | ✓ | ✓ |
+| `npc_check` | 为 NPC 检定 | ✓ | ✓ | ✓ | ✓ |
+| `opposed_check` | 角色与 NPC 对抗 | ✓ | ✓ | ✓ | |
+| `attack`、`npc_attack` | 攻击，一次算完命中和伤害 | | ✓ | ✓ | |
+| `apply_damage` | 对角色造成伤害 | ✓ | ✓ | ✓ | ✓ |
+| `update_status` | 治疗，增减物品、资源和状态 | ✓ | ✓ | ✓ | ✓ |
+| `san_check` | 理智检定 | ✓ | | | |
+| `new_day` | 新的一天，重置当日理智损失 | ✓ | | | |
+| `death_save` | 死亡豁免 | | ✓ | ✓ | |
+| `rest` | 休息与恢复 | | ✓ | ✓ | ✓ |
+| `roll_dice` | 掷任意骰子 | ✓ | ✓ | ✓ | ✓ |
+| `combat` | 开始、推进、结束战斗轮 | ✓ | ✓ | ✓ | ✓ |
+| `give_clue` | 记入线索板 | ✓ | ✓ | ✓ | ✓ |
+| `set_scene` | 切换场景 | ✓ | ✓ | ✓ | ✓ |
+| `whisper` | 只告诉某些角色 | ✓ | ✓ | ✓ | ✓ |
+| `lookup_module` | 查模组 | ✓ | ✓ | ✓ | ✓ |
+| `lookup_lore` | 查故事书 | ✓ | ✓ | ✓ | ✓ |
+
+COC 共 14 个，D&D 和赛博朋克各 16 个，通用规则 12 个。这一局选了规则书时，再加一个 `lookup_rules`。
+
+### 对模型宽容一点
+
+模型写的参数不总是规范。`Args` 接受写成字符串的数字，角色名允许不完整，只要能唯一确定是谁。实在不行就返回明确的错误，例如“没有叫‘老王’的调查员。在场的有：……”，模型通常下一步就能改对。
+
+## 敌人的生命
+
+攻击 NPC 时，程序负责命中和伤害，但**不记录敌人还剩多少生命**，这由 AI 在对话里自己记。玩家角色的生命则完全由程序管理。
+
+## 角色创建
+
+- COC：`Chargen` 处理掷骰或购点、年龄修正、职业与兴趣点数。
+- D&D、赛博朋克：`RpgChargen` 负责推荐配置、检查点数和升级。
+- AI 车卡：模型负责人物设定和分配。COC 的属性由程序掷；D&D 和赛博朋克的属性由模型按固定点数分配，再由程序检查。分配不合规则时先让模型改正，仍不行就由程序按它的意图调整，并在结果里说明。
+
+职业、技能和装备表在 [rules.json](../../shared/data/rules.json) 与 [systems.json](../../shared/data/systems.json)。
+
+## 怎样改一条规则
+
+1. 先在 `shared/spec` 里改或加用例，写明输入、点数和期望结果。
+2. 改 Windows 和 Android 的实现；iOS 仍在维护时一并修改。
+3. 跑各端的核心测试。
+
+具体做法见[测试](13-testing.md)。只改工具说明或提示词时，改 `shared/data` 就行，不用动代码。

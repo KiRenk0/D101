@@ -138,6 +138,7 @@ class Store(private val db: Sql) : AutoCloseable {
     fun save(g: Game, updated: Long = now()) = put(GAME, g.id, json.encodeToString(g), updated)
     fun deleteGame(id: String) = transaction {
         exec("DELETE FROM events WHERE game = ?", id)
+        removeSetting("unsent:$id")
         remove(GAME, id)
     }
 
@@ -145,6 +146,9 @@ class Store(private val db: Sql) : AutoCloseable {
     fun profile(id: String): LlmProfile? = one<LlmProfile>(PROFILE, id)?.value
     fun save(p: LlmProfile) = put(PROFILE, p.id, json.encodeToString(p), now())
     fun deleteProfile(id: String) = remove(PROFILE, id)
+
+    /** 有没有角色卡、资料或存档 */
+    val hasContent: Boolean get() = synchronized(lock) { db.query("SELECT EXISTS (SELECT 1 FROM docs WHERE kind <> ?)", PROFILE) { it.long(0) } }.first() == 1L
 
     // ---------- 事件 ----------
 
@@ -168,6 +172,10 @@ class Store(private val db: Sql) : AutoCloseable {
     fun rawSetting(key: String): String? = synchronized(lock) { db.query("SELECT json FROM settings WHERE key = ?", key) { it.string(0) } }.firstOrNull()
     fun setRawSetting(key: String, value: String) {
         exec("INSERT OR REPLACE INTO settings (key, json) VALUES (?, ?)", key, value)
+    }
+
+    fun removeSetting(key: String) {
+        exec("DELETE FROM settings WHERE key = ?", key)
     }
 
     inline fun <reified T> setting(key: String): T? = rawSetting(key)?.let { json.decodeFromString<T>(it) }

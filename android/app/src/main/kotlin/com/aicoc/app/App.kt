@@ -69,6 +69,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.aicoc.core.CocException
 import com.aicoc.core.RuleSystem
+import com.aicoc.core.data.AutoBackup
 import com.aicoc.core.data.Store
 import com.aicoc.core.importer.Importer
 import com.aicoc.core.llm.LlmClient
@@ -96,6 +97,11 @@ open class AicocApp : Application() {
 
     val updater: Updater by lazy { Updater(updateHttp(), services.store, packageManager.getPackageInfo(packageName, 0).versionName.orEmpty(), File(cacheDir, "update")) }
 
+    val backups: File get() = File(filesDir, "backups")
+
+    /** 数据库损坏、已用备份重建时，要告诉用户的话 */
+    var notice: String? = null
+
     protected open fun updateHttp(): OkHttpClient = services.http
     open fun installUpdate(apk: File) = openInstaller(apk)
 
@@ -104,7 +110,9 @@ open class AicocApp : Application() {
         val http = LlmClient.defaultHttp()
         val secrets = KeystoreSecrets(this)
         val file = getDatabasePath("aicoc.db").apply { parentFile?.mkdirs() }
-        return Services(Store(BundledSql(file.path)), secrets, http, LlmClient(http, secrets))
+        val opened = AutoBackup.open(file, backups, secrets, ::BundledSql, ::isDamaged)
+        notice = opened.notice
+        return Services(opened.store, secrets, http, LlmClient(http, secrets))
     }
 }
 
@@ -168,6 +176,26 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     init {
         stack += HomeScreen(this)
         viewModelScope.launch { checkQuietly() }
+        (application as AicocApp).notice?.let { text ->
+            application.notice = null
+            viewModelScope.launch { confirm("数据已从备份恢复", text, "知道了") }
+        }
+    }
+
+    val backups: File get() = getApplication<AicocApp>().backups
+
+    /** 每天第一次打开时自动备份。平时不打扰，失败才提示。 */
+    fun backUpToday() {
+        viewModelScope.launch {
+            try {
+                io { AutoBackup.run(services.store, backups) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("AiCoc", "自动备份失败", e)
+                say("今天的自动备份没有成功：${e.message ?: e.javaClass.simpleName}")
+            }
+        }
     }
 
     /** 启动时检查新版本。失败不打扰用户。 */
@@ -339,6 +367,12 @@ class MainActivity : ComponentActivity() {
             }
             CocTheme(prefs) { Shell(app) }
         }
+    }
+
+    /** 进程可能好几天都不退出，所以每次回到前台都看一眼 */
+    override fun onStart() {
+        super.onStart()
+        app.backUpToday()
     }
 
     override fun onNewIntent(intent: Intent) {

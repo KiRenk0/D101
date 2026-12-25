@@ -101,10 +101,43 @@ public sealed class Shell : FluentWindow
                 await Ui.Attempt(Back);
             }
         };
-        Closing += (_, _) =>
+        Closing += async (_, e) =>
         {
-            foreach (var p in _stack) p.Closed();
+            if (_asking && !_leaving) e.Cancel = true;
+            if (_asking) return;
+            var ask = _leaving ? Task.FromResult(true) : MayClose();
+            if (ask.IsCompleted && ask.Result)
+            {
+                foreach (var p in _stack) p.Closed();
+                return;
+            }
+            // 要等用户回答，先不关
+            e.Cancel = true;
+            _asking = true;
+            try
+            {
+                if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+                Activate();
+                _leaving = await ask;
+            }
+            finally
+            {
+                _asking = false;
+            }
+            if (_leaving) Close();
         };
+        // 系统关机或注销时来不及问
+        Application.Current.SessionEnding += (_, _) => _leaving = true;
+    }
+
+    private bool _asking, _leaving;
+
+    /// <summary>与“返回”用同一套确认，从最上面的页面问起。</summary>
+    private async Task<bool> MayClose()
+    {
+        foreach (var p in _stack.AsEnumerable().Reverse().ToList())
+            if (!await p.CanLeave()) return false;
+        return true;
     }
 
     // ---------- 导航 ----------

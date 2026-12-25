@@ -385,7 +385,11 @@ OD *CharacterFrom(id x) {
         @"attrs", a, @"luck", @(jintOr(x, @"luck", 50)), @"hp", @(jint(x, @"hp")), @"mp", @(jint(x, @"mp")), @"san", @(jint(x, @"san")),
         @"hpMax", jnum(x, @"hpMax"), @"mpMax", jnum(x, @"mpMax"), @"skills", ints(x, @"skills"), @"weapons", Each(jarr(x, @"weapons"), ^id(id w) { return WeaponFrom(w); }),
         @"items", jstrs(x, @"items"), @"cash", jstr(x, @"cash"), @"backstory", jstr(x, @"backstory"), @"avatar", jtext(x, @"avatar"), @"source", jtext(x, @"source") ?: @"manual",
-        @"system", [system isEqual:@"coc7"] ? nil : system, @"rpg", jget(x, @"rpg") ? RpgSheetFrom(x[@"rpg"]) : nil, nil);
+        @"system", [system isEqual:@"coc7"] ? nil : system, @"rpg", jget(x, @"rpg") ? RpgSheetFrom(x[@"rpg"]) : nil,
+        @"settled", jget(x, @"settled") ? Each(jarr(x, @"settled"), ^id(id r) {
+            NSArray *lines = Each(jarr(r, @"lines"), ^id(id l) { return Obj(@"skill", jstr(l, @"skill"), @"roll", @(jint(l, @"roll")), @"before", @(jint(l, @"before")), @"after", @(jint(l, @"after")), nil); });
+            return Obj(@"game", jstr(r, @"game"), @"status", StatusFrom(jget(r, @"status")), @"lines", lines.count ? lines : nil, nil);
+        }) : nil, nil);
 }
 
 OD *Validated(NSDictionary *x) {
@@ -410,6 +414,8 @@ OD *Validated(NSDictionary *x) {
     need(text(@"backstory", 20000), @"背景");
     need([SystemOf(c) isEqual:@"coc7"] ? !c[@"rpg"] : c[@"rpg"] && jint(c, @"hpMax") > 0 && RpgSheetValid(c[@"rpg"]), @"规则数据");
     need(text(@"avatar", 400000), @"头像");
+    need(jarr(c, @"settled").count <= SETTLED_KEEP, @"结算记录");
+    for (OD *r in jarr(c, @"settled")) need(jstr(r, @"game").length >= 1 && jstr(r, @"game").length <= 100 && jarr(r, @"lines").count <= 500, @"结算记录");
     return c;
 }
 
@@ -467,32 +473,83 @@ NSString *WeaponDamage(NSDictionary *c, NSString *damage) {
     return s.length ? s : @"0";
 }
 
-OD *Settle(NSDictionary *c, NSDictionary *s, Rng rng) {
-    BOOL dead = [jstr(s, @"life") isEqual:@"dead"];
-    if (jget(c, @"rpg")) {
-        OD *rpg = c[@"rpg"], *now = jmap(jget(s, @"rpg"), @"resources");
-        NSArray *res = Each(rpg[@"resources"], ^id(OD *r) { return With(r, @"cur", @(Clamp(jintOr(now, r[@"name"], jint(r, @"cur")), 0, jint(r, @"max"))), nil); });
-        int luck = [SystemOf(c) isEqual:@"cpred"] ? jint(rpg[@"stats"], @"幸运") : jint(s, @"luck");
-        return Obj(@"character", With(c, @"hp", @(dead ? 0 : MIN(jint(DerivedOf(c), @"hpMax"), MAX(1, jint(s, @"hp")))), @"luck", @(luck), @"items", jarr(s, @"items"),
-            @"rpg", With(rpg, @"resources", res, nil), nil), @"lines", @[], @"sanGain", @0, nil);
+/// 把 before 到 now 的变化加到 latest 上。只有一边改过时，结果就是改过的那个值。
+static int merge(int latest, int before, int now, int max) {
+    return now == before ? latest : latest == before ? now : Clamp(latest + now - before, 0, MAX(max, MAX(latest, now)));
+}
+static NSArray *mergeItems(NSArray *latest, NSArray *before, NSArray *now) {
+    if ([latest isEqual:before]) return now;
+    NSMutableArray *result = [latest mutableCopy], *gained = [now mutableCopy];
+    for (NSString *x in before) {
+        NSUInteger i = [gained indexOfObject:x], j = [result indexOfObject:x];
+        if (i != NSNotFound) [gained removeObjectAtIndex:i];
+        else if (j != NSNotFound) [result removeObjectAtIndex:j];
     }
-    OD *skills = Copy(jmap(c, @"skills")), *extra = jmap(s, @"skills");
-    for (id k in extra) skills[k] = extra[k];
+    return [result arrayByAddingObjectsFromArray:gained];
+}
+
+/// 卡上这一局的结算记录
+static OD *settledIn(NSDictionary *c, NSString *game) { return game.length ? First(jarr(c, @"settled"), ^BOOL(OD *x) { return [x[@"game"] isEqual:game]; }) : nil; }
+
+OD *Settle(NSDictionary *start, NSDictionary *s, Rng rng, NSDictionary *latest, NSString *game) {
+    NSDictionary *c = latest && [SystemOf(latest) isEqual:SystemOf(start)] ? latest : start;
+    OD *last = settledIn(c, game), *old = last[@"status"];
+    OD *from = old ?: InitialStatus(start);
+    BOOL dead = [jstr(s, @"life") isEqual:@"dead"], wasDead = [jstr(old, @"life") isEqual:@"dead"];
+    int hpMax = jint(DerivedOf(c), @"hpMax"), hp0 = jint(from, @"hp");
+    // 活着的角色写回时至少有 1 点生命，比较时也按写回的数算
+    int hp = dead ? (wasDead ? jint(c, @"hp") : 0) : MIN(hpMax, MAX(1, merge(jint(c, @"hp"), !old || wasDead ? hp0 : MAX(1, hp0), jint(s, @"hp"), hpMax)));
+    NSArray *(^record)(NSArray *) = ^NSArray *(NSArray *added) {
+        NSArray *all = jget(c, @"settled");
+        if (!game.length) return all;
+        NSArray *rest = Where(all, ^BOOL(OD *x) { return ![x[@"game"] isEqual:game]; });
+        if (rest.count >= SETTLED_KEEP) rest = [rest subarrayWithRange:NSMakeRange(rest.count - SETTLED_KEEP + 1, SETTLED_KEEP - 1)];
+        NSArray *more = Where(jstrs(s, @"ticked"), ^BOOL(NSString *k) { return ![jstrs(from, @"ticked") containsObject:k]; });
+        NSArray *lines = [jarr(last, @"lines") arrayByAddingObjectsFromArray:added];
+        return [rest arrayByAddingObject:Obj(@"game", game, @"status", StatusFrom(With(s, @"ticked", [jstrs(from, @"ticked") arrayByAddingObjectsFromArray:more], nil)), @"lines", lines.count ? lines : nil, nil)];
+    };
+    OD *next = With(c, @"hp", @(hp), @"luck", @(merge(jint(c, @"luck"), jint(from, @"luck"), jint(s, @"luck"), 99)),
+        @"items", mergeItems(jstrs(c, @"items"), jstrs(from, @"items"), jstrs(s, @"items")), nil);
+    if (jget(c, @"rpg")) {
+        OD *rpg = c[@"rpg"], *now = jmap(jget(s, @"rpg"), @"resources"), *was = jmap(jget(from, @"rpg"), @"resources");
+        NSArray *res = Each(rpg[@"resources"], ^id(OD *r) {
+            int cur = jint(r, @"cur"), max = jint(r, @"max"), v = jintOr(now, r[@"name"], cur);
+            if (jnum(now, r[@"name"])) cur = merge(cur, jintOr(was, r[@"name"], v), v, max);
+            return With(r, @"cur", @(Clamp(cur, 0, max)), nil);
+        });
+        next[@"rpg"] = With(rpg, @"resources", res, nil);
+        next = With(next, @"settled", record(@[]), nil);
+        if ([SystemOf(c) isEqual:@"cpred"]) next[@"luck"] = @(jint(rpg[@"stats"], @"幸运"));
+        return Obj(@"character", next, @"lines", @[], @"sanGain", @0, nil);
+    }
+    OD *skills = Copy(jmap(c, @"skills")), *names = Copy(jmap(s, @"skills")), *before0 = jmap(from, @"skills");
+    for (id k in before0) names[k] = @0;
+    for (NSString *k in names) skills[k] = @(merge(jint(ResolveValue(c, k, nil), @"value"), jint(ResolveValue(start, k, from), @"value"), jint(ResolveValue(start, k, s), @"value"), 99));
     int sanGain = 0;
     NSMutableArray *lines = [NSMutableArray new];
     for (NSString *skill in jstrs(s, @"ticked")) {
+        if ([jstrs(from, @"ticked") containsObject:skill]) continue;
         int before = jint(ResolveValue(With(c, @"skills", skills, nil), skill, nil), @"value");
         OD *r = ImproveSkill(before, rng);
         sanGain += jint(r, @"sanGain");
         if (jint(r, @"gain") > 0) skills[skill] = r[@"value"];
         [lines addObject:Obj(@"skill", skill, @"roll", r[@"roll"], @"before", @(before), @"after", r[@"value"], nil)];
     }
-    OD *next = With(c, @"skills", skills, @"items", jarr(s, @"items"), @"luck", @(jint(s, @"luck")), nil), *d = DerivedOf(next);
-    int san = jint(s, @"san");
-    next[@"hp"] = @(dead ? 0 : MIN(jint(d, @"hpMax"), MAX(1, jint(s, @"hp"))));
-    next[@"mp"] = d[@"mpMax"];
+    next[@"skills"] = skills;
+    next = With(next, @"settled", record(lines), nil);
+    int san = merge(jint(c, @"san"), jint(from, @"san"), jint(s, @"san"), 99);
+    next[@"mp"] = DerivedOf(next)[@"mpMax"];
     next[@"san"] = @(MIN(SanMax(next), san + (san > 0 ? sanGain : 0)));
     return Obj(@"character", next, @"lines", lines, @"sanGain", @(sanGain), nil);
+}
+
+OD *SettleState(NSDictionary *start, NSDictionary *s, NSDictionary *latest, NSString *game) {
+    OD *last = latest && [SystemOf(latest) isEqual:SystemOf(start)] ? settledIn(latest, game) : nil;
+    NSArray *done = jstrs(jget(last, @"status"), @"ticked");
+    NSArray *pending = Where(jstrs(s, @"ticked"), ^BOOL(NSString *k) { return ![done containsObject:k]; });
+    // 没有要做的成长检定时，结算不掷骰，可以直接比较结果
+    BOOL changed = !last || pending.count || ![With(Settle(start, s, CryptoRng, latest, game)[@"character"], @"settled", nil, nil) isEqual:With(latest, @"settled", nil, nil)];
+    return Obj(@"settled", Bool(last != nil), @"lines", jarr(last, @"lines"), @"pending", pending, @"changed", Bool(changed), nil);
 }
 
 // ---------- 车卡 ----------

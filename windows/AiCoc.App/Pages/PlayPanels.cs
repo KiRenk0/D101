@@ -524,23 +524,32 @@ internal static class PlayDialogs
         var coc = t.System == RuleSystem.Coc7;
         return Shell.Current.Dialog(coc ? "结团与幕后成长" : "结团", Ui.Col(12, [
             Ui.Text(coc ? "对这一局成功用过的技能做成长检定，并把生命、理智、幸运、物品写回角色卡。" : $"把生命、资源和物品写回角色卡。{(t.System == RuleSystem.Dnd5e ? "需要升级时，请到角色卡里点“升一级”。" : "")}"),
-            Ui.Muted("每名角色结算一次即可；重复结算会用这一局的状态重新覆盖。存档会保留，可以继续玩。"),
+            Ui.Muted("只合并这一局的变化，开局后在角色卡里改过的内容会保留。存档也会保留，可以继续玩；再次结算时只算新增的变化。"),
             .. seats.Select(x =>
             {
                 var st = s.Status[x.Id];
-                var result = Ui.Muted("");
-                result.Visibility = Visibility.Collapsed;
+                var (stats, result) = (Ui.Muted(""), Ui.Muted(""));
                 UiButton settle = null!;
+                // 关掉再打开时也从角色卡上的记录显示，不会忘记结算过
+                void Show()
+                {
+                    var now = Sheet.Settled(x.Character!, st, Program.Services.Store.Character(x.Character!.Id), t.SettleKey);
+                    stats.Text = !coc ? $"生命 {st.Hp}　{string.Join("　", (st.Rpg?.Resources ?? []).Select(p => $"{p.Key} {p.Value}"))}"
+                        : $"生命 {st.Hp}　理智 {st.San}　幸运 {st.Luck}{(now.Pending.Count > 0 ? $"\n可成长：{string.Join('、', now.Pending)}" : "")}";
+                    var grown = now.Lines.Select(l => $"\n{l.Skill}：掷 {l.Roll}，{(l.After > l.Before ? $"{l.Before} → {l.After}" : "没有提升")}");
+                    result.Text = t.SettleKey.Length == 0 ? "这一局还没有开始。" : !now.Settled ? ""
+                        : $"已写回角色卡{(coc && now.Lines.Count == 0 && now.Pending.Count == 0 ? "，没有需要成长的技能" : "")}。{string.Concat(grown)}{(now.Changed ? "\n之后又有新的变化，可以再次结算。" : "")}";
+                    result.Visibility = result.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+                    settle.Visibility = now.Changed && t.SettleKey.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+                }
                 settle = Ui.Btn("结算", () =>
                 {
-                    var r = Sheet.Settle(x.Character!, st);
-                    Program.Services.Store.Save(r.Character);
-                    result.Text = !coc ? "已写回角色卡。" : r.Lines.Count == 0 ? "已写回角色卡，没有需要成长的技能。"
-                        : string.Join('\n', r.Lines.Select(l => $"{l.Skill}：掷 {l.Roll}，{(l.After > l.Before ? $"{l.Before} → {l.After}" : "没有提升")}").Prepend("已写回角色卡。"));
-                    result.Visibility = Visibility.Visible;
-                    settle.Visibility = Visibility.Collapsed;
+                    var store = Program.Services.Store;
+                    store.Save(Sheet.Settle(x.Character!, st, latest: store.Character(x.Character!.Id), game: t.SettleKey).Character);
+                    Show();
                 }, Look.Primary);
-                return Ui.Line(Ui.Col(4, Ui.Head(x.DisplayName, 15), Ui.Muted(!coc ? $"生命 {st.Hp}　{string.Join("　", (st.Rpg?.Resources ?? []).Select(p => $"{p.Key} {p.Value}"))}" : $"生命 {st.Hp}　理智 {st.San}　幸运 {st.Luck}{(st.Ticked.Count > 0 ? $"\n可成长：{string.Join('、', st.Ticked)}" : "")}"), result), settle);
+                Show();
+                return Ui.Line(Ui.Col(4, Ui.Head(x.DisplayName, 15), stats, result), settle);
             }),
         ]));
     }

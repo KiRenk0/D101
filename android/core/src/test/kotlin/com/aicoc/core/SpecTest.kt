@@ -96,7 +96,9 @@ class SpecTest {
         "initialStatus" -> out(Status.initial(x.to()))
         "resolveValue" -> out(Sheet.resolve(x.at("character"), x.at("name")))
         "weaponDamage" -> JsonPrimitive(Sheet.weaponDamage(x.at("character"), x.at("damage")))
-        "settle" -> out(Sheet.settle(x.at("character"), x.at("status"), r))
+        "settle" -> out(Sheet.settle(x.at("character"), x.at("status"), r, x.opt("latest"), x.opt("game") ?: ""))
+
+        "settleState" -> out(Sheet.settled(x.at("character"), x.at("status"), x.opt("latest"), x.opt("game") ?: ""))
 
         "rollAttrs" -> out(Chargen.rollAttrs(r))
         "rollLuck" -> JsonPrimitive(Chargen.rollLuck(x.jsonPrimitive.int, r))

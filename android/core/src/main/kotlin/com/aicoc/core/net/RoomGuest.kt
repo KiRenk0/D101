@@ -176,7 +176,7 @@ class RoomGuest(
         send(m)
     }
 
-    fun sit(seatId: String, character: Character?) = send(SitMsg(seatId, character))
+    fun sit(seatId: String, character: Character?) = send(SitMsg(seatId, character?.copy(settled = null)))
 
     fun answer(id: String, ok: Boolean) {
         act(AnswerMsg(id, ok))

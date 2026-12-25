@@ -1,12 +1,15 @@
 package com.aicoc.core
 
+import com.aicoc.core.data.AutoBackup
 import com.aicoc.core.data.Backup
 import com.aicoc.core.data.Game
+import com.aicoc.core.data.ImportReport
 import com.aicoc.core.engine.*
 import com.aicoc.core.importer.CardDraft
 import com.aicoc.core.importer.RpgText
 import com.aicoc.core.llm.ChatRequest
 import com.aicoc.core.llm.ChatResult
+import com.aicoc.core.llm.LlmProfile
 import com.aicoc.core.llm.ToolCall
 import com.aicoc.core.llm.ToolMessage
 import com.aicoc.core.llm.UserMessage
@@ -19,6 +22,7 @@ import com.aicoc.core.net.logForDevice
 import com.aicoc.core.play.HostTable
 import com.aicoc.core.play.Prefs
 import com.aicoc.core.play.Services
+import com.aicoc.core.play.Unsent
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -327,6 +331,120 @@ class RpgTest {
         val f = fighter(5)
         val next = Sheet.settle(f, Status.initial(f).copy(hp = 9, items = listOf("绳子"), rpg = RpgState(mapOf(RpgRules.HIT_DICE to 2)))).character.validated()
         assertEquals(listOf(9, "绳子", 2, 1), listOf(next.hp, next.items.single(), next.rpg!!.resources[0].cur, next.rpg.resources[1].cur))
+    }
+
+    @Test fun settlingMergesIntoLatestCard() = runBlocking {
+        val store = memoryStore()
+        val card = Character.create("林晚").copy(id = "c", items = listOf("怀表"), backstory = "旧背景", luck = 50)
+        store.save(card)
+        store.save(Game("g", "夜班", listOf(Seat(Seat.KP, "KP"), Seat("p1", "我", character = card)), createdAt = 1))
+        val mock = MockLlm { _, _ -> Reply("好。") }
+        val services = Services(store, MemorySecrets(), mock.http, mock.client())
+        fun settle(t: HostTable) = store.save(Sheet.settle(t.view.state.seats[1].character!!, t.view.state.status.getValue("p1"), latest = store.character("c"), game = t.settleKey).character)
+        val t = HostTable.open(services, "g")
+        assertEquals("", t.settleKey)
+        t.session.act("update_status", json.decodeFromString("""{"investigator":"p1","luck":-5,"add_items":["SECRET_KEY"]}"""))
+        // 开局后又在角色卡里改过
+        store.save(card.copy(backstory = "新背景", items = listOf("怀表", "绷带")))
+        settle(t)
+        settle(t)
+        val again = HostTable.open(services, "g")
+        settle(again)
+        again.session.act("update_status", json.decodeFromString("""{"investigator":"p1","luck":-1}"""))
+        settle(again)
+        val c = store.character("c")!!
+        assertEquals(listOf<Any>("新背景", 44, listOf("怀表", "绷带", "SECRET_KEY"), 1), listOf(c.backstory, c.luck, c.items, c.settled!!.size))
+
+        val copy = memoryStore()
+        Backup.import(copy, Backup.export(store))
+        assertEquals(c, copy.character("c"))
+        // 别的玩家看不到结算记录；没有结算过的卡不多写字段
+        val sent = json.encodeToString<List<GameEvent>>(logForDevice(listOf(SeatEvent(Seat("p1", "我", character = c), seq = 1)), "p2"))
+        lacks("SECRET", sent)
+        lacks("settled", json.encodeToString(card))
+    }
+
+    private fun withDir(run: (java.io.File) -> Unit) {
+        val dir = java.nio.file.Files.createTempDirectory("aicoc-test-").toFile()
+        try {
+            run(dir)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    private fun filled() = memoryStore().apply {
+        installSamples()
+        save(Game("g", "夜班", listOf(Seat(Seat.KP, "KP"), Seat("p1", "我", character = characters()[0])), createdAt = 1))
+        append("g", listOf(MessageEvent(Channel.Narration, "KP", "起雾了")), Seat.KP)
+        save(LlmProfile("x", "n", baseUrl = "http://a", model = "m", hasKey = true))
+    }
+
+    @Test fun autoBackupKeepsRecentDaysAndRestores() = withDir { root ->
+        val dir = java.io.File(root, "backups")
+        assertEquals(false, AutoBackup.run(memoryStore(), dir, "2026-12-25"))
+        val s = filled()
+        val days = (24..31).map { "2026-12-$it" } + "2027-01-01"
+        for (d in days) assertEquals(true, AutoBackup.run(s, dir, d))
+        assertEquals(false, AutoBackup.run(s, dir, days.last()))
+        val all = AutoBackup.list(dir)
+        assertEquals(days.reversed().take(7), all.map { it.day })
+        assertEquals("1月1日", all[0].label)
+        // 误删后找回；改过的默认不动，要求时才另存旧版本
+        val secrets = MemorySecrets().apply { set("llm-x", "k") }
+        val card = s.characters()[0]
+        s.append("g", listOf(MessageEvent(Channel.Narration, "KP", "新进度")), Seat.KP)
+        s.save(card.copy(backstory = "改过"))
+        s.deleteCharacter(s.characters()[1].id)
+        s.deleteProfile("x")
+        assertEquals(ImportReport(2, 0, 3), AutoBackup.restore(s, secrets, all[0].file))
+        assertEquals(listOf(2, 1, true, "改过"), listOf(s.characters().size, s.games().size, s.profile("x")!!.hasKey, s.character(card.id)!!.backstory))
+        assertEquals(ImportReport(0, 2, 3), AutoBackup.restore(s, secrets, all[0].file, true))
+    }
+
+    @Test fun damagedDatabaseIsRebuiltFromBackup() = withDir { root ->
+        val dir = java.io.File(root, "backups")
+        val db = java.io.File(root, "main.db")
+        val bad = "坏".repeat(3000)
+        fun open() = AutoBackup.open(db, dir, MemorySecrets(), ::JdbcSql) { "NOTADB" in it.message.orEmpty() }
+        fun refuse() {
+            assertTrue(runCatching { open() }.isFailure)
+            assertEquals(bad, db.readText())
+        }
+        db.writeText(bad)
+        // 没有备份时不碰原来的文件
+        refuse()
+        AutoBackup.run(filled(), dir, "2026-12-24")
+        java.io.File(dir, "auto-2026-12-25.zip").writeText("读不了的备份")
+        val opened = open()
+        has("12月24日", opened.notice)
+        assertEquals(1, opened.store.log("g").size)
+        opened.store.close()
+        assertEquals(bad, root.listFiles()!!.single { ".damaged-" in it.name }.readText())
+        open().let {
+            assertEquals(null, it.notice)
+            it.store.close()
+        }
+        // 备份全都读不了时恢复原状
+        db.writeText(bad)
+        java.io.File(dir, "auto-2026-12-24.zip").delete()
+        refuse()
+    }
+
+    @Test fun unsentTextStaysWithItsGame() = runBlocking {
+        val store = filled()
+        store.save(Game("h", "别的局", listOf(Seat(Seat.KP, "KP")), createdAt = 1))
+        val mock = MockLlm { _, _ -> Reply("好。") }
+        val services = Services(store, MemorySecrets(), mock.http, mock.client())
+        val text = Unsent("SECRET_DRAFT", "p1", Channel.Say, secret = true)
+        HostTable.open(services, "g").unsent = text
+        assertEquals(text, HostTable.open(services, "g").unsent)
+        assertEquals(null, HostTable.open(services, "h").unsent)
+        val copy = memoryStore()
+        Backup.import(copy, Backup.export(store))
+        assertEquals(null, copy.rawSetting("unsent:g"))
+        store.deleteGame("g")
+        assertEquals(null, store.rawSetting("unsent:g"))
     }
 
     @Test fun formatsStayCompatible() {

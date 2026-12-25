@@ -64,7 +64,9 @@ public partial class SpecTests
         ["initialStatus"] = (x, _) => Status.Initial(Get<Character>(x)),
         ["resolveValue"] = (x, _) => Sheet.Resolve(Get<Character>(x, "character"), Get<string>(x, "name")),
         ["weaponDamage"] = (x, _) => Sheet.WeaponDamage(Get<Character>(x, "character"), Get<string>(x, "damage")),
-        ["settle"] = (x, r) => Sheet.Settle(Get<Character>(x, "character"), Get<Status>(x, "status"), r),
+        ["settle"] = (x, r) => Sheet.Settle(Get<Character>(x, "character"), Get<Status>(x, "status"), r, Opt<Character>(x, "latest"), Opt<string>(x, "game") ?? ""),
+
+        ["settleState"] = (x, _) => Sheet.Settled(Get<Character>(x, "character"), Get<Status>(x, "status"), Opt<Character>(x, "latest"), Opt<string>(x, "game") ?? ""),
 
         ["rollAttrs"] = (_, r) => Chargen.RollAttrs(r),
         ["rollLuck"] = (x, r) => Chargen.RollLuck(x.GetInt32(), r),

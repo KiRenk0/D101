@@ -301,6 +301,11 @@ static void sticky(Layout *l, NSString *title, NSString *text) {
 @property (nonatomic, copy) void (^resized)(void);
 - (void)update;
 - (CGFloat)wanted;
+/// 放回上次没发出的内容
+- (void)restore;
+- (void)save;
+/// 撤回自己的发言后，把原文和发言方式放回来
+- (void)takeBack:(OD *)e;
 @end
 
 @interface PlayRoom () <UITableViewDataSource, UITableViewDelegate, UIGestureRecognizerDelegate>
@@ -318,6 +323,7 @@ static void sticky(Layout *l, NSString *title, NSString *text) {
     NSString *_seat, *_to, *_flowKey, *_modeKey;
     int _mode;
     BOOL _secret, _open;
+    OD *_saved;
 }
 - (id)initWithRoom:(PlayRoom *)room {
     if (!(self = [super initWithFrame:CGRectMake(0, 0, 320, 86)])) return nil;
@@ -382,6 +388,7 @@ static void sticky(Layout *l, NSString *title, NSString *text) {
     _npc.contentVerticalAlignment = UIControlContentVerticalAlignmentCenter;
     _npc.autocorrectionType = UITextAutocorrectionTypeNo;
     if (DarkTheme()) _text.keyboardAppearance = _npc.keyboardAppearance = UIKeyboardAppearanceAlert;
+    [_npc addTarget:self action:@selector(later) forControlEvents:UIControlEventEditingChanged];
     _send = GlossButton(@"发送", 1, ^{ [me send]; });
     _send.titleLabel.font = [UIFont boldSystemFontOfSize:15];
     _send.contentEdgeInsets = UIEdgeInsetsMake(0, 2, 2, 2);
@@ -478,9 +485,60 @@ static void sticky(Layout *l, NSString *title, NSString *text) {
     CGFloat was = self.bounds.size.height;
     [self typed];
     [self setNeedsLayout];
+    [self later];
     if (was != self.wanted && _resized) _resized();
 }
-- (void)changed { [self update]; if (_resized) _resized(); }
+- (void)changed { [self update]; [self later]; if (_resized) _resized(); }
+
+// 停下来一秒后再存，不必每个字都写数据库
+- (void)later {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(save) object:nil];
+    [self performSelector:@selector(save) withObject:nil afterDelay:1];
+}
+- (OD *)now {
+    NSString *seat = self.me[@"id"];
+    return _text.text.blank || !seat ? nil : Obj(@"text", _text.text, @"seat", seat, @"mode", self.channel, @"to", _to, @"npc", _npc.text ?: @"", @"secret", Bool(_secret), nil);
+}
+- (void)save {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(save) object:nil];
+    Table *t = _room.t;
+    OD *now = self.now;
+    // 座位还没同步过来时说不清是谁的话，先不动已存的
+    if (!t || (!self.me && !_text.text.blank) || now == _saved || [now isEqual:_saved]) return;
+    NSString *e = Try(^{ t.unsent = now; });
+    if (e) NSLog(@"没能保存还没发出的内容：%@", e); else _saved = now;
+}
+- (void)put:(OD *)x {
+    _seat = jstr(x, @"seat");
+    _to = jtext(x, @"to") ?: @"public";
+    _secret = jbool(x, @"secret");
+    _npc.text = jstr(x, @"npc");
+    _text.text = jstr(x, @"text");
+    // 先按发言角色换好频道按钮，再选中原来的频道
+    [self update];
+    NSUInteger i = [(self.kp ? @[@"narration", @"npc", @"ooc"] : @[@"action", @"say", @"ooc"]) indexOfObject:jstr(x, @"mode")];
+    _modes.selectedSegmentIndex = _mode = i == NSNotFound ? 0 : (int)i;
+    [self update];
+}
+- (void)restore {
+    __block OD *x;
+    Try(^{ x = _room.t.unsent; });
+    if (!x) return;
+    _saved = x;
+    [self put:x];
+}
+/// 已经写了别的内容时接在后面，不丢掉；其中有一段是私密的，就都按私密处理
+- (void)takeBack:(OD *)e {
+    NSString *rest = _text.text.trimmed;
+    id vis = e[@"vis"];
+    NSArray *only = jarr(vis, @"seats");
+    BOOL kp = [e[@"by"] isEqual:KP], open = [vis isEqual:@"public"], npc = IS(e[@"channel"], "npc");
+    NSString *back = open ? (rest.length ? _to : @"public") : only.count == 1 ? only[0] : @"kp";
+    [self put:Obj(@"text", rest.length ? F(@"%@\n%@", e[@"text"], rest) : e[@"text"], @"seat", e[@"by"], @"mode", e[@"channel"], @"to", kp ? back : _to, @"npc", npc ? jstr(e, @"speaker") : _npc.text ?: @"",
+        @"secret", Bool(kp ? _secret : !open || (rest.length && _secret)), nil)];
+    [self textViewDidChange:_text];
+    if (_resized) _resized();
+}
 - (void)modeChanged { _mode = (int)_modes.selectedSegmentIndex; [self changed]; }
 - (void)toggleDice { _open = !_open; [self changed]; }
 - (void)pickWho {
@@ -652,6 +710,7 @@ static void sticky(Layout *l, NSString *title, NSString *text) {
     [n addObserver:self selector:@selector(woke) name:UIApplicationWillEnterForegroundNotification object:nil];
     _t.onNotice = ^(NSString *s) { Say(s); };
     _t.onChanged = ^{ [me changed]; };
+    [_input restore];
     [self show];
 }
 - (void)viewWillAppear:(BOOL)a { [super viewWillAppear:a]; [self show]; }
@@ -659,6 +718,7 @@ static void sticky(Layout *l, NSString *title, NSString *text) {
     [super didMoveToParentViewController:parent];
     if (parent || _closed) return;
     _closed = YES;
+    [_input save];
     _t.onChanged = nil;
     _t.onNotice = nil;
     [_t close];
@@ -678,6 +738,7 @@ static void sticky(Layout *l, NSString *title, NSString *text) {
         });
     } });
 }
+- (void)takeBack:(OD *)e { [_input takeBack:e]; }
 - (void)talk {
     UINavigationController *nav = self.navigationController;
     if (nav.topViewController != self && [nav.viewControllers containsObject:self]) [nav popToViewController:self animated:YES];
@@ -689,6 +750,7 @@ static void sticky(Layout *l, NSString *title, NSString *text) {
 
 /// 切到别的程序时，再争取几分钟让这一轮生成完
 - (void)slept {
+    [_input save];
     if (!_t.busy || _task != UIBackgroundTaskInvalid) return;
     _task = [[UIApplication sharedApplication] beginBackgroundTaskWithExpirationHandler:^{ [self woke]; }];
 }
@@ -1066,7 +1128,9 @@ static void sticky(Layout *l, NSString *title, NSString *text) {
     if (host) [a addObject:@[@"撤回到这里之前", ^{
         // 等上一张操作表收起再弹
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-            Confirm(@"撤回到这里之前？", @"这一条以及之后的所有内容都会作废，包括掷骰和伤害。", @"撤回", YES, ^{ [me run:^{ [host.session retractFrom:jint(e, @"seq")]; } done:nil]; });
+            BOOL own = IS(e[@"type"], "message") && [host.mine containsObject:e[@"by"]];
+            Confirm(@"撤回到这里之前？", F(@"这一条以及之后的所有内容都会作废，包括掷骰和伤害。%@", own ? @"你的原文会放回输入框，可以改了再发。" : @""), @"撤回", YES,
+                ^{ [me run:^{ [host.session retractFrom:jint(e, @"seq")]; } done:^(BOOL ok) { if (ok && own) [me takeBack:e]; }]; });
         });
     }]];
     Menu(nil, a, host ? 1 : -1);

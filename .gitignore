@@ -11,3 +11,4 @@ windows/**/bin/
 windows/**/obj/
 /build/
 /HANDOFF.md
+/docs/cards/

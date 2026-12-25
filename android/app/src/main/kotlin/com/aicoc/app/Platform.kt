@@ -67,6 +67,9 @@ class BundledSql(path: String) : Sql {
     override fun close() = c.close()
 }
 
+/** 数据库文件已损坏（11）或不是数据库（26）。自带的 SQLite 只把错误码写在文字里。 */
+fun isDamaged(e: Exception): Boolean = Regex("""Error code: (\d+)""").find(e.message.orEmpty())?.let { it.groupValues[1].toInt() and 0xff } in listOf(11, 26)
+
 /** API 密钥用系统 Keystore 里的 AES 密钥加密，主密钥无法导出。 */
 class KeystoreSecrets(context: Context) : SecretStore {
     private companion object {

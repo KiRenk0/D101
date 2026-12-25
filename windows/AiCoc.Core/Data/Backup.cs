@@ -78,7 +78,8 @@ public static class Backup
     private static string NewId() => Guid.NewGuid().ToString();
 
     /// <summary>只增不改：相同的跳过，同一条目但内容不同则另存为副本，绝不覆盖现有数据。</summary>
-    public static ImportReport Import(Store store, byte[] file)
+    /// <param name="onlyMissing">只加回现在没有的，内容不同的不另存副本</param>
+    public static ImportReport Import(Store store, byte[] file, bool onlyMissing = false)
     {
         var data = Read(file);
         List<(string Game, GameEvent Event)> events;
@@ -102,7 +103,7 @@ public static class Backup
                     store.Save(c, row.UpdatedAt);
                     added++;
                 }
-                else if (Same(old, c)) skipped++;
+                else if (onlyMissing || Same(old, c)) skipped++;
                 else
                 {
                     var name = $"{c.Name}（导入）";
@@ -120,7 +121,7 @@ public static class Backup
                     added++;
                 }
                 // 加入时间不算内容：两台设备各自载入的示例应视为相同
-                else if (Same(old with { CreatedAt = b.CreatedAt }, b)) skipped++;
+                else if (onlyMissing || Same(old with { CreatedAt = b.CreatedAt }, b)) skipped++;
                 else
                 {
                     bookId[b.Id] = NewId();
@@ -133,7 +134,7 @@ public static class Backup
             {
                 var log = byGame[g.Id].OrderBy(e => e.Seq).ToList();
                 var exists = store.Game(g.Id) is not null;
-                if (exists && store.Log(g.Id).Select(e => e.Id).SequenceEqual(log.Select(e => e.Id)))
+                if (exists && (onlyMissing || store.Log(g.Id).Select(e => e.Id).SequenceEqual(log.Select(e => e.Id))))
                 {
                     skipped++;
                     continue;
