@@ -143,6 +143,10 @@ public abstract class Table : IDisposable
     /// <summary>输入框里还没发出的内容；没有时为空</summary>
     public abstract Unsent? Unsent { get; set; }
 
+    /// <summary>常用检定：固定在输入框上方的技能名（按角色卡保存）。</summary>
+    public virtual IReadOnlyList<string> PinnedSkills(string characterId) => [];
+    public virtual void TogglePin(string characterId, string skill) { }
+
     /// <summary>本机可见的日志与由它推出的状态</summary>
     public View View => _view ??= MakeView();
     protected abstract View MakeView();
@@ -331,14 +335,31 @@ public sealed class HostTable : Table, IGates
         }
     }
 
+    public override IReadOnlyList<string> PinnedSkills(string characterId) =>
+        _s.Store.Setting<List<string>>($"pins:{characterId}") ?? [];
+
+    public override void TogglePin(string characterId, string skill)
+    {
+        var list = new List<string>(PinnedSkills(characterId));
+        if (!list.Remove(skill))
+        {
+            if (list.Count >= 8) list.RemoveAt(0);
+            list.Add(skill);
+        }
+        if (list.Count == 0) _s.Store.RemoveSetting($"pins:{characterId}");
+        else _s.Store.SetSetting($"pins:{characterId}", list);
+        Bump();
+    }
+
     protected override View MakeView()
     {
         var log = Session.Log.ToArray();
         var mine = Mine;
         if (mine.Contains(Seat.KpId)) return new(log, Session.State);
-        // 多名本机玩家共用屏幕：合并各自可见的事件，私密内容由界面再遮一层
+        // 多名本机玩家共用屏幕：合并各自可见的事件，私密内容由界面再遮一层；敌人精确数值对玩家隐藏
         var seen = mine.DefaultIfEmpty("-").SelectMany(id => GameLog.Visible(log, id)).Select(e => e.Seq).ToHashSet();
-        GameEvent[] visible = [.. log.Where(e => seen.Contains(e.Seq))];
+        var viewer = mine.FirstOrDefault() ?? "viewer";
+        GameEvent[] visible = [.. log.Where(e => seen.Contains(e.Seq)).Select(e => e is CombatEvent { Combat: { } c } ce ? ce with { Combat = c.PublicFor(viewer) } : e)];
         return new(visible, GameLog.Replay(Game.Seats, visible));
     }
 
@@ -407,15 +428,47 @@ public sealed class HostTable : Table, IGates
         }
     }
 
-    /// <summary>AI KP 推进：先让 AI 队友行动，再由 KP 回应。</summary>
+    /// <summary>当前战斗行动者若为可行动的 AI 队友，返回该座位；否则返回 null。</summary>
+    public Seat? CurrentCombatAiMate(GameState s)
+    {
+        if (s.Combat is not { } c || c.Order.Count == 0) return null;
+        var cur = c.Order[Math.Clamp(c.Turn, 0, c.Order.Count - 1)];
+        if (cur.SeatId is not { } id) return null;
+        return Mates.Find(m => m.Id == id);
+    }
+
+    /// <summary>AI KP 推进：非战斗时让未发言 AI 队友行动再由 KP 回应；战斗中严格按行动顺序。</summary>
     private Task Run(bool ooc = false) => Work(async () =>
     {
-        var events = Session.State.Events;
-        var lastKp = events.LastOrDefault(e => e is MessageEvent { By: Seat.KpId })?.Seq ?? 0;
-        var spoke = events.Where(e => e.Seq > lastKp && e is MessageEvent).Select(e => e.By).ToHashSet();
-        if (!ooc && lastKp > 0 && spoke.Count > 0 && _s.Prefs.AutoMates)
-            foreach (var m in Mates.Where(m => !spoke.Contains(m.Id))) await Session.PlayerTurn(m.Id);
-        if (await Session.KpTurn(ooc ? "请简短回答玩家刚才的场外问题，不要推进剧情，不要剧透。" : null)) Notify("这段叙述因为长度上限被截断，可以在设置里调大“最大输出”");
+        if (ooc || Session.State.Combat is null)
+        {
+            var events = Session.State.Events;
+            var lastKp = events.LastOrDefault(e => e is MessageEvent { By: Seat.KpId })?.Seq ?? 0;
+            var spoke = events.Where(e => e.Seq > lastKp && e is MessageEvent).Select(e => e.By).ToHashSet();
+            if (!ooc && lastKp > 0 && spoke.Count > 0 && _s.Prefs.AutoMates)
+                foreach (var m in Mates.Where(m => !spoke.Contains(m.Id))) await Session.PlayerTurn(m.Id);
+            if (await Session.KpTurn(ooc ? "请简短回答玩家刚才的场外问题，不要推进剧情，不要剧透。" : null)) Notify("这段叙述因为长度上限被截断，可以在设置里调大“最大输出”");
+            return;
+        }
+        // 战斗中：只让当前行动者（若是 AI 队友）行动
+        var acted = new HashSet<string>();
+        var events0 = Session.State.Events;
+        var lastKp0 = events0.LastOrDefault(e => e is MessageEvent { By: Seat.KpId })?.Seq ?? 0;
+        var spoke0 = events0.Where(e => e.Seq > lastKp0 && e is MessageEvent).Select(e => e.By).ToHashSet();
+        if (_s.Prefs.AutoMates && CurrentCombatAiMate(Session.State) is { } first && !spoke0.Contains(first.Id))
+        {
+            acted.Add(first.Id);
+            await Session.PlayerTurn(first.Id);
+        }
+        if (await Session.KpTurn()) Notify("这段叙述因为长度上限被截断，可以在设置里调大“最大输出”");
+        // KP 推进后若已轮到下一名 AI 队友且尚未行动，则按顺序继续（设上限防模型忘调 combat next）
+        var limit = Mates.Count;
+        for (var i = 0; i < limit && _s.Prefs.AutoMates; i++)
+        {
+            if (CurrentCombatAiMate(Session.State) is not { } next || !acted.Add(next.Id)) break;
+            await Session.PlayerTurn(next.Id);
+            if (await Session.KpTurn()) Notify("这段叙述因为长度上限被截断，可以在设置里调大“最大输出”");
+        }
     });
 
     /// <summary>目前能行动的 AI 调查员</summary>
@@ -430,6 +483,13 @@ public sealed class HostTable : Table, IGates
     }
     public override Task Advance() => AiKp ? Run() : Work(async () =>
     {
+        if (Session.State.Combat is { } c)
+        {
+            var cur = c.Order[Math.Clamp(c.Turn, 0, c.Order.Count - 1)];
+            var mate = CurrentCombatAiMate(Session.State) ?? throw new CocException($"当前战斗轮到 {cur.Name}，不是 AI 队友的回合");
+            await Session.PlayerTurn(mate.Id);
+            return;
+        }
         foreach (var m in Mates) await Session.PlayerTurn(m.Id);
     });
     public Task MateTurn(string seatId) => Work(() => Session.PlayerTurn(seatId));
@@ -662,6 +722,20 @@ public sealed class GuestTable : Table
             if (value is null) _store.RemoveSetting(UnsentKey);
             else _store.SetSetting(UnsentKey, value with { Room = _room });
         }
+    }
+    public override IReadOnlyList<string> PinnedSkills(string characterId) =>
+        _store.Setting<List<string>>($"pins:{characterId}") ?? [];
+    public override void TogglePin(string characterId, string skill)
+    {
+        var list = new List<string>(PinnedSkills(characterId));
+        if (!list.Remove(skill))
+        {
+            if (list.Count >= 8) list.RemoveAt(0);
+            list.Add(skill);
+        }
+        if (list.Count == 0) _store.RemoveSetting($"pins:{characterId}");
+        else _store.SetSetting($"pins:{characterId}", list);
+        Bump();
     }
     protected override View MakeView()
     {

@@ -51,10 +51,18 @@ private object KpForms {
     // ---------- COC ----------
 
     private val who = F("investigator", "调查员", Kind.Seat)
+    private val arms = F("weapon", "武器", Kind.Weapon)
     private val hard = select("difficulty", "难度", "regular" to "普通", "hard" to "困难", "extreme" to "极难")
     private val bonus = select("bonus", "奖惩骰", "0" to "无", "1" to "奖励 1", "2" to "奖励 2", "-1" to "惩罚 1", "-2" to "惩罚 2")
     private val coc = listOf(
         KpForm("request_check", "检定", "要求检定", who, text("skill", "技能或属性", "侦查", true), hard, bonus, why, hidden),
+        KpForm(
+            "attack", "角色攻击", "攻击", who, arms, text("target", "目标", need = true),
+            select("mode", "方式", "" to "自动", "single" to "单发", "multi" to "速射", "auto" to "连发", "melee" to "近战"),
+            num("shots", "发数", hint = "速射 2–3 或连发子弹数"), hard, bonus,
+            select("defense", "近战防守", "none" to "无", "dodge" to "闪避", "fightback" to "反击"),
+            num("npc_value", "对手技能值"), num("armor", "目标护甲", hint = "已登记敌人可留空"), flag("reload", "只装填弹药"),
+        ),
         KpForm("san_check", "理智", "理智检定", who, text("loss", "损失（成功/失败）", "0/1D3", true), why),
         KpForm("apply_damage", "伤害", "造成伤害", who, text("damage", "伤害", "1D6", true), num("armor", "护甲", "0"), why),
         KpForm(
@@ -66,11 +74,11 @@ private object KpForms {
         roll,
         KpForm(
             "update_status", "调整状态", "应用", who, num("hp", "生命增减", hint = "可以填负数"), num("mp", "魔法增减"), num("san", "理智增减"), num("luck", "幸运增减"), num("mythos", "克苏鲁神话增加"),
-            list("add_items", "获得物品"), list("remove_items", "失去物品"), list("add_conditions", "添加状态"), list("remove_conditions", "移除状态"),
+            list("add_items", "获得物品"), list("remove_items", "失去物品"), F("add_conditions", "添加状态", Kind.List, hint = "可写 名称:轮数，如 中毒:3"), list("remove_conditions", "移除状态"),
             flag("heal_major_wound", "重伤痊愈"), flag("recover_sanity", "恢复神智"), why,
         ),
         clue, scene,
-        KpForm("combat", "开始战斗", "开始战斗", F("npcs", "敌人与敏捷", Kind.Npcs, hint = "每行一个，例如：食尸鬼 65"), action = "start"),
+        KpForm("combat", "开始战斗", "开始战斗", F("npcs", "敌人与敏捷 [生命] [护甲]", Kind.Npcs, hint = "每行一个，如：食尸鬼 65 13 1"), action = "start"),
     )
 
     // ---------- 其他规则 ----------
@@ -80,18 +88,17 @@ private object KpForms {
     private val edge = select("advantage", "优势", "0" to "普通", "1" to "优势", "-1" to "劣势")
     private val extra = num("modifier", "临时调整", hint = "可以填负数")
     private val luck = num("luck", "花费幸运")
-    private val arms = F("weapon", "武器", Kind.Weapon)
     private val dice = text("dice", "检定骰", "1D20", true)
     private val way = select("compare", "成功条件", "at_least" to "总值不低于目标", "at_most" to "骰子不高于数值")
     private val heal = num("hp", "生命增减", hint = "治疗填正数")
     private fun change(hint: String) = listOf(
-        F("resources", "资源增减", Kind.Map, hint = hint), list("add_items", "获得物品"), list("remove_items", "失去物品"), list("add_conditions", "添加状态"), list("remove_conditions", "移除状态"), why,
+        F("resources", "资源增减", Kind.Map, hint = hint), list("add_items", "获得物品"), list("remove_items", "失去物品"), F("add_conditions", "添加状态", Kind.List, hint = "可写 名称:轮数，如 中毒:3"), list("remove_conditions", "移除状态"), why,
     )
     private fun fight(hint: String) = KpForm("combat", "开始战斗", "掷先攻", F("npcs", "敌人与先攻加值", Kind.Npcs, hint = hint), action = "start")
 
     private val dnd = listOf(
         KpForm("request_check", "检定", "要求检定", pc, text("name", "技能、属性或豁免", "察觉", true), num("dc", "难度 DC", "15", need = true), edge, extra, why, hidden),
-        KpForm("attack", "角色攻击", "攻击", pc, arms, text("target", "目标", need = true), num("target_ac", "目标护甲等级", "13", need = true), edge, extra),
+        KpForm("attack", "角色攻击", "攻击", pc, arms, text("target", "目标", need = true), num("target_ac", "目标护甲等级", "13", hint = "已登记敌人可留空"), edge, extra),
         KpForm("npc_attack", "敌人攻击", "攻击", npc, text("attack", "招式", "攻击"), num("to_hit", "命中加值", "4", need = true), text("damage", "伤害", "1D6+2", true), target, edge),
         KpForm("apply_damage", "伤害", "造成伤害", pc, text("damage", "伤害", "2D6", true), flag("half", "豁免成功，减半"), why),
         KpForm("update_status", "调整状态", "应用", listOf(pc, heal, num("temp_hp", "临时生命")) + change("例如：1环法术位 -1，生命骰 +1")),
@@ -104,7 +111,7 @@ private object KpForms {
         KpForm("request_check", "检定", "要求检定", pc, text("name", "技能或属性", "察觉", true), num("dv", "难度 DV", "13", need = true), extra, luck, why, hidden),
         KpForm(
             "attack", "角色攻击", "攻击", pc, arms, text("target", "目标", need = true), num("dv", "射击难度 DV", hint = "按距离：近处 13–15，远处 20 以上"),
-            num("defense_base", "目标闪避基础值", hint = "近战或目标能闪避时填，填了就不用 DV"), num("target_sp", "目标护甲值", "7"), luck, extra, flag("head", "瞄准头部（-8，穿透伤害翻倍）"),
+            num("defense_base", "目标闪避基础值", hint = "近战或目标能闪避时填，填了就不用 DV"), num("target_sp", "目标护甲值", hint = "已登记敌人可留空"), luck, extra, flag("head", "瞄准头部（-8，穿透伤害翻倍）"),
         ),
         KpForm(
             "npc_attack", "敌人攻击", "攻击", npc, text("attack", "武器", "手枪"), num("base", "攻击基础值", "10", need = true), text("damage", "伤害", "3D6", true), target,
@@ -159,7 +166,7 @@ private object KpForms {
 /** 主持工具，与 AI KP 共用同一组动作，规则完全一致。 */
 class KpTools(private val page: PlayScreen, private val host: HostTable) {
     private companion object {
-        val npcLine = Regex("(.+?)[ \\t:：,，]+([+-]?[0-9]{1,3})")
+        val npcLine = Regex("(.+?)[ \\t:：,，]+([+-]?[0-9]{1,3})(?:[ \\t,，]+([0-9]{1,4})(?:[ \\t,，]+([0-9]{1,3}))?)?")
         val mapPart = Regex("(.+?)[ \\t]*([+-]?[0-9]{1,4})")
     }
 
@@ -174,7 +181,8 @@ class KpTools(private val page: PlayScreen, private val host: HostTable) {
     }
 
     private fun weapons(form: KpForm): List<String> {
-        val id = values["${form.name}.character"]
+        val whoKey = if (host.system == RuleSystem.Coc7) "${form.name}.investigator" else "${form.name}.character"
+        val id = values[whoKey]
         return ((people.find { it.id == id } ?: people.firstOrNull())?.character?.weapons.orEmpty().map { it.name } + "徒手").distinct()
     }
 
@@ -224,7 +232,7 @@ class KpTools(private val page: PlayScreen, private val host: HostTable) {
             Kind.Select -> Pick(f.label, f.options, v, onChange = ::set)
             Kind.Weapon -> Pick(f.label, weapons(form).map { it to it }, v, onChange = ::set)
             Kind.Area, Kind.Npcs -> Field(f.label, v, hint = f.hint, max = 4000, lines = 3, onChange = ::set)
-            Kind.List -> Field(f.label, v, hint = "多项用逗号分隔", max = 4000, onChange = ::set)
+            Kind.List -> Field(f.label, v, hint = f.hint ?: "多项用逗号分隔", max = 4000, onChange = ::set)
             // 数字键盘在部分输入法里没有负号，所以用普通键盘
             else -> Field(f.label, v, hint = f.hint, max = 4000, onChange = ::set)
         }
@@ -234,9 +242,26 @@ class KpTools(private val page: PlayScreen, private val host: HostTable) {
 
     private fun npc(line: String): JsonObject {
         val m = npcLine.matchEntire(line)
-        if (host.system != RuleSystem.Coc7) return JsonObject(mapOf("name" to JsonPrimitive(m?.groupValues?.get(1) ?: line), "initiative" to JsonPrimitive(m?.groupValues?.get(2)?.toInt() ?: 0)))
-        if (m == null) throw CocException("“$line”缺少敏捷，写法例如：食尸鬼 65")
-        return JsonObject(mapOf("name" to JsonPrimitive(m.groupValues[1]), "dex" to JsonPrimitive(m.groupValues[2])))
+        if (host.system != RuleSystem.Coc7) {
+            val map = linkedMapOf<String, JsonElement>(
+                "name" to JsonPrimitive(m?.groupValues?.get(1) ?: line),
+                "initiative" to JsonPrimitive(m?.groupValues?.get(2)?.toInt() ?: 0),
+            )
+            m?.groupValues?.get(3)?.takeIf { it.isNotEmpty() }?.let { map["hp"] = JsonPrimitive(it.toInt()) }
+            m?.groupValues?.get(4)?.takeIf { it.isNotEmpty() }?.let {
+                map[when (host.system) {
+                    RuleSystem.Dnd5e -> "ac"
+                    RuleSystem.Cpred -> "sp"
+                    else -> "armor"
+                }] = JsonPrimitive(it.toInt())
+            }
+            return JsonObject(map)
+        }
+        if (m == null) throw CocException("“$line”缺少敏捷，写法例如：食尸鬼 65 或 食尸鬼 65 13 1")
+        val map = linkedMapOf<String, JsonElement>("name" to JsonPrimitive(m.groupValues[1]), "dex" to JsonPrimitive(m.groupValues[2]))
+        m.groupValues[3].takeIf { it.isNotEmpty() }?.let { map["hp"] = JsonPrimitive(it.toInt()) }
+        m.groupValues[4].takeIf { it.isNotEmpty() }?.let { map["armor"] = JsonPrimitive(it.toInt()) }
+        return JsonObject(map)
     }
 
     private suspend fun submit(form: KpForm) {

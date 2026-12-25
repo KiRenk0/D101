@@ -71,8 +71,33 @@ public sealed record Seat
     };
 }
 
-public sealed record Combatant(string Id, string Name, int Dex, string? SeatId = null);
-public sealed record Combat(int Round, int Turn, IReadOnlyList<Combatant> Order);
+public sealed record Combatant(
+    string Id,
+    string Name,
+    int Dex,
+    string? SeatId = null,
+    int? Hp = null,
+    int? HpMax = null,
+    int? Armor = null,
+    int? HeadArmor = null,
+    string? Injury = null,
+    List<string>? Conditions = null,
+    Dictionary<string, int>? ConditionRounds = null)
+{
+    /// <summary>非 KP 视角下隐藏敌人的精确生命与护甲，仅保留伤势等级。</summary>
+    public Combatant PublicFor(string viewer)
+    {
+        if (viewer == Seat.KpId || SeatId is not null) return this;
+        if (Hp is null && HpMax is null && Armor is null && HeadArmor is null) return this;
+        var injury = Hp is { } h && HpMax is { } m && m > 0 ? Rules.EnemyInjury(h, m) : Injury;
+        return this with { Hp = null, HpMax = null, Armor = null, HeadArmor = null, Injury = injury };
+    }
+}
+
+public sealed record Combat(int Round, int Turn, IReadOnlyList<Combatant> Order)
+{
+    public Combat PublicFor(string viewer) => viewer == Seat.KpId ? this : this with { Order = [.. Order.Select(x => x.PublicFor(viewer))] };
+}
 public sealed record Scene(string Title, string Description, string? Time);
 public sealed record Summary(int UpToSeq, string Text);
 
@@ -89,6 +114,8 @@ public sealed record StatusPatch
     public int? DayStartSan { get; init; }
     public int? SanLostToday { get; init; }
     public List<string>? Conditions { get; init; }
+    public Dictionary<string, int>? ConditionRounds { get; init; }
+    public Dictionary<string, int>? Ammo { get; init; }
     public Dictionary<string, int>? Skills { get; init; }
     public List<string>? Ticked { get; init; }
     public List<string>? Items { get; init; }
@@ -99,7 +126,10 @@ public sealed record StatusPatch
         Hp = Hp ?? s.Hp, Mp = Mp ?? s.Mp, San = San ?? s.San, Luck = Luck ?? s.Luck,
         MajorWound = MajorWound ?? s.MajorWound, Life = Life ?? s.Life, Sanity = Sanity ?? s.Sanity,
         DayStartSan = DayStartSan ?? s.DayStartSan, SanLostToday = SanLostToday ?? s.SanLostToday,
-        Conditions = Conditions ?? s.Conditions, Skills = Skills ?? s.Skills, Ticked = Ticked ?? s.Ticked, Items = Items ?? s.Items, Rpg = Rpg ?? s.Rpg,
+        Conditions = Conditions ?? s.Conditions,
+        ConditionRounds = ConditionRounds is null ? s.ConditionRounds : ConditionRounds.Count == 0 ? null : ConditionRounds,
+        Ammo = Ammo is null ? s.Ammo : Ammo.Count == 0 ? null : Ammo,
+        Skills = Skills ?? s.Skills, Ticked = Ticked ?? s.Ticked, Items = Items ?? s.Items, Rpg = Rpg ?? s.Rpg,
     };
 }
 
@@ -141,7 +171,7 @@ public sealed record SanEvent(string SeatId, string Reason, string Expr, SanResu
 public sealed record StatusEvent(string SeatId, StatusPatch Set, string Note) : GameEvent;
 public sealed record ClueEvent(string ClueId, string Title, string Text) : GameEvent;
 public sealed record SceneEvent(string Title, string Description, string? Time = null) : GameEvent;
-public sealed record CombatEvent(Combat? Combat) : GameEvent;
+public sealed record CombatEvent(Combat? Combat, string? Note = null) : GameEvent;
 public sealed record SummaryEvent(int UpToSeq, string Text) : GameEvent;
 /// <param name="Role">user 或 assistant</param>
 public sealed record AssistantEvent(string Role, string Text) : GameEvent;
@@ -234,7 +264,8 @@ public static class GameLog
         [.. Visible(log, viewer).Where(e => e.Seq > after).Select(e => e switch
         {
             SeatEvent x => x with { Seat = x.Seat.PublicFor(viewer) },
-            StatusEvent x when x.SeatId != viewer => x with { Set = x.Set with { Ticked = null, Skills = null, Items = null, Rpg = x.Set.Rpg is { } r ? r with { Resources = [] } : null } },
+            CombatEvent x when x.Combat is not null => x with { Combat = x.Combat.PublicFor(viewer) },
+            StatusEvent x when x.SeatId != viewer => x with { Set = x.Set with { Ticked = null, Skills = null, Items = null, Ammo = null, Rpg = x.Set.Rpg is { } r ? r with { Resources = [] } : null } },
             _ => e,
         })];
 

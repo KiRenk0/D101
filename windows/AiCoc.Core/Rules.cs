@@ -65,6 +65,11 @@ public sealed record SanResult(
 /// <param name="NeedsConCheck">新受重伤且仍清醒，需要体质检定，失败则昏迷</param>
 public sealed record DamageResult(int Damage, int Hp, int HpMax, bool MajorWound, LifeState Life, bool NewMajorWound, bool NeedsConCheck);
 public sealed record Improvement(int Roll, int Gain, int Value, int SanGain);
+public sealed record CocDamageResult(int Total, int MaxPart, DiceResult? Roll, bool Impaled, bool Maxed);
+public sealed record VolleyResult(CheckResult Check, int Bullets, int NormalHits, int ImpaleHits, bool Malfunctioned, bool Impossible);
+public sealed record FirearmResult(IReadOnlyList<VolleyResult> Volleys, int NormalHits, int ImpaleHits, int AmmoUsed, bool Malfunctioned);
+public sealed record MadnessResult(int SymptomRoll, string Symptom, string Description, int Rounds);
+public sealed record TickResult(List<string> Conditions, Dictionary<string, int>? Rounds, List<string> Expired);
 
 public static partial class Rules
 {
@@ -235,5 +240,206 @@ public static partial class Rules
         var gain = roll > value || roll > 95 ? rng(10) : 0;
         var next = value + gain;
         return new(roll, gain, next, value < 90 && next >= 90 ? rng(6) + rng(6) : 0);
+    }
+
+    // ---------- 战斗、枪械、疯狂与限时状态 ----------
+
+    [GeneratedRegex(@"([+\-])?\s*(?:1/2|½|半)\s*(?:DB|伤害加值)", RegexOptions.IgnoreCase)] private static partial Regex HalfDbPattern();
+    [GeneratedRegex(@"([+\-])?\s*(?:DB|伤害加值)", RegexOptions.IgnoreCase)] private static partial Regex FullDbPattern();
+    [GeneratedRegex(@"^\s*(\d+)")] private static partial Regex LeadingIntPattern();
+    [GeneratedRegex(@"^(.+?)\s*[:：]\s*(\d+)\s*$")] private static partial Regex CondColonPattern();
+    [GeneratedRegex(@"^(.+?)\s*[（(]\s*(?:剩\s*)?(\d+)\s*轮\s*[）)]\s*$")] private static partial Regex CondParenPattern();
+    [GeneratedRegex(@"枪|炮|弓|弩|箭|刀|匕首|剑|矛|斧|刺|叉|钉|锯")] private static partial Regex ImpaleWordPattern();
+    [GeneratedRegex(@"^(\d+)D(\d+)$", RegexOptions.IgnoreCase)] private static partial Regex SimpleDicePattern();
+
+    public static string EnemyInjury(int hp, int hpMax) =>
+        hp <= 0 ? "已倒下"
+        : hpMax <= 0 || hp >= hpMax ? "未受伤"
+        : hp * 2 > hpMax ? "轻伤"
+        : hp * 4 > hpMax ? "重伤"
+        : "濒死";
+
+    /// <summary>COC7 半伤害加值（如投掷武器）。</summary>
+    public static string HalfDb(string db)
+    {
+        var s = Dice.Normalize(db);
+        if (s is "-2" or "-1") return "-1";
+        if (s == "0") return "0";
+        if (s == "1D4") return "1D2";
+        if (s == "1D6") return "1D3";
+        if (SimpleDicePattern().Match(s) is { Success: true } m && m.Groups[2].Value == "6")
+        {
+            var n = int.Parse(m.Groups[1].Value);
+            return n % 2 == 0 ? $"{n / 2}D6" : $"{n}D3";
+        }
+        return s;
+    }
+
+    public static int ParseWeaponInt(string? raw, int fallback = 0) =>
+        !string.IsNullOrWhiteSpace(raw) && LeadingIntPattern().Match(raw) is { Success: true } m ? int.Parse(m.Groups[1].Value) : fallback;
+
+    public static bool IsImpaling(Weapon w)
+    {
+        if (w.Skill.StartsWith("射击:", StringComparison.Ordinal) || w.Skill is "格斗:剑" or "格斗:斧" or "格斗:矛" or "格斗:链锯") return true;
+        if (w.Skill is "格斗:斗殴" or "格斗:鞭" or "格斗:连枷" or "格斗:绞索") return false;
+        return ImpaleWordPattern().IsMatch(w.Name);
+    }
+
+    public static string ReplaceDb(string expr, string db)
+    {
+        var half = HalfDb(db);
+        var s = HalfDbPattern().Replace(expr, m => half == "0" ? "" : $"{m.Groups[1].Value}({half})");
+        s = FullDbPattern().Replace(s, m => db == "0" ? "" : $"{m.Groups[1].Value}({db})").Trim();
+        return s.Length > 0 ? s : "0";
+    }
+
+    private static string StripDb(string expr)
+    {
+        var s = HalfDbPattern().Replace(expr, "");
+        s = FullDbPattern().Replace(s, "").Trim();
+        if (s.EndsWith('+') || s.EndsWith('-')) s = s[..^1].Trim();
+        return s.Length > 0 ? s : "0";
+    }
+
+    /// <summary>COC7 伤害计算：支持普通、钝器极难满伤与贯穿极难（满伤 + 最大 DB + 再掷武器基础伤害）。</summary>
+    public static CocDamageResult CocDamage(string expr, string db, bool extreme, bool impale, Rng? rng = null)
+    {
+        var fullExpr = ReplaceDb(expr, db);
+        if (!extreme)
+        {
+            var r = Dice.Roll(fullExpr, rng);
+            return new(Math.Max(0, r.Total), 0, r, false, false);
+        }
+        var maxPart = Math.Max(0, Dice.Range(fullExpr).Max);
+        if (!impale) return new(maxPart, maxPart, null, false, true);
+        var baseExpr = StripDb(expr);
+        var extra = Dice.Roll(baseExpr, rng);
+        return new(Math.Max(0, maxPart + extra.Total), maxPart, extra, true, true);
+    }
+
+    /// <summary>COC7 枪械射击：single 单发 / multi 速射 / auto 全自动连发。</summary>
+    public static FirearmResult CocFirearm(int skill, Difficulty difficulty, int bonus, int malfunction, string mode, int shots, Rng? rng = null)
+    {
+        var malThreshold = malfunction > 0 ? malfunction : 100;
+        var count = Math.Max(1, shots);
+        var volleys = new List<VolleyResult>();
+        int normalTotal = 0, impaleTotal = 0, ammoUsed = 0;
+        var mal = false;
+
+        CheckResult RollOne(Difficulty diff, int effBonus, out bool hitMal)
+        {
+            var clamped = Math.Clamp(effBonus, -2, 2);
+            var roll = Dice.Percentile(clamped, rng);
+            var j = Judge(roll.Value, skill, diff);
+            hitMal = roll.Value >= malThreshold;
+            var level = hitMal ? (j.Level == Level.Fumble ? Level.Fumble : Level.Fail) : j.Level;
+            return new(roll, skill, diff, TargetFor(skill, diff), level, !hitMal && j.Success);
+        }
+
+        if (mode == "multi")
+        {
+            for (var i = 0; i < count; i++)
+            {
+                var c = RollOne(difficulty, bonus - 1, out var hitMal);
+                ammoUsed++;
+                var imp = c.Success && c.Level is Level.Extreme or Level.Critical ? 1 : 0;
+                var nor = c.Success && imp == 0 ? 1 : 0;
+                normalTotal += nor;
+                impaleTotal += imp;
+                volleys.Add(new(c, 1, nor, imp, hitMal, false));
+                if (hitMal) { mal = true; break; }
+            }
+            return new(volleys, normalTotal, impaleTotal, ammoUsed, mal);
+        }
+
+        if (mode == "auto")
+        {
+            var volleySize = Math.Max(3, skill / 10);
+            var left = count;
+            for (var i = 0; left > 0; i++)
+            {
+                var bullets = Math.Min(volleySize, left);
+                left -= bullets;
+                ammoUsed += bullets;
+                var eff = bonus - i;
+                var diffSteps = eff < -2 ? -2 - eff : 0;
+                var targetDiffIdx = (int)difficulty + diffSteps;
+                if (targetDiffIdx > (int)Difficulty.Extreme)
+                {
+                    var impossibleCheck = new CheckResult(new(0, 0, [], 0), skill, Difficulty.Extreme, TargetFor(skill, Difficulty.Extreme), Level.Fail, false);
+                    volleys.Add(new(impossibleCheck, bullets, 0, 0, false, true));
+                    continue;
+                }
+                var effDiff = (Difficulty)targetDiffIdx;
+                var effBonus = eff < -2 ? -2 : eff;
+                var c = RollOne(effDiff, effBonus, out var hitMal);
+                var half = Math.Max(1, bullets / 2);
+                int imp = 0, nor = 0;
+                if (c.Success)
+                {
+                    if (c.Level is Level.Extreme or Level.Critical)
+                    {
+                        imp = half;
+                        nor = bullets - half;
+                    }
+                    else nor = half;
+                }
+                normalTotal += nor;
+                impaleTotal += imp;
+                volleys.Add(new(c, bullets, nor, imp, hitMal, false));
+                if (hitMal) { mal = true; break; }
+            }
+            return new(volleys, normalTotal, impaleTotal, ammoUsed, mal);
+        }
+
+        // single 或其他单发
+        {
+            var c = RollOne(difficulty, bonus, out var hitMal);
+            var imp = c.Success && c.Level is Level.Extreme or Level.Critical ? 1 : 0;
+            var nor = c.Success && imp == 0 ? 1 : 0;
+            volleys.Add(new(c, 1, nor, imp, hitMal, false));
+            return new(volleys, nor, imp, 1, hitMal);
+        }
+    }
+
+    public static MadnessResult RollMadness(Rng? rng = null)
+    {
+        rng ??= Dice.Crypto;
+        var table = GameData.Rules.MadnessSymptoms;
+        var sRoll = rng(Math.Max(1, table.Length));
+        var sym = table.Length > 0 ? table[Math.Clamp(sRoll - 1, 0, table.Length - 1)] : new MadnessSymptom("失控", "陷入短暂的疯狂状态。");
+        var rounds = rng(10);
+        return new(sRoll, sym.Name, sym.Desc, rounds);
+    }
+
+    public static TickResult TickConditions(IReadOnlyList<string> conditions, IReadOnlyDictionary<string, int>? rounds)
+    {
+        if (rounds is null || rounds.Count == 0) return new([.. conditions], null, []);
+        var nextCond = new List<string>();
+        var nextRounds = new Dictionary<string, int>();
+        var expired = new List<string>();
+        var expiredSet = new HashSet<string>();
+        foreach (var (k, v) in rounds)
+        {
+            if (v <= 1)
+            {
+                expired.Add(k);
+                expiredSet.Add(k);
+            }
+            else nextRounds[k] = v - 1;
+        }
+        foreach (var c in conditions)
+            if (!expiredSet.Contains(c)) nextCond.Add(c);
+        return new(nextCond, nextRounds.Count > 0 ? nextRounds : null, expired);
+    }
+
+    public static (string Name, int? Rounds) ParseCondition(string raw)
+    {
+        var s = raw.Trim();
+        if (CondColonPattern().Match(s) is { Success: true } m1 && int.TryParse(m1.Groups[2].Value, out var r1) && r1 > 0)
+            return (m1.Groups[1].Value.Trim(), r1);
+        if (CondParenPattern().Match(s) is { Success: true } m2 && int.TryParse(m2.Groups[2].Value, out var r2) && r2 > 0)
+            return (m2.Groups[1].Value.Trim(), r2);
+        return (s, null);
     }
 }

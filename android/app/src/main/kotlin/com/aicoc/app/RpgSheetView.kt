@@ -121,12 +121,19 @@ class RpgSheetView(private val page: PlayScreen) {
         val def = RpgSystem.of(c.system)
         val dnd = c.system == RuleSystem.Dnd5e
         val names = (r.skills.keys + (if (dnd || q.isNotEmpty()) def.skills.keys else emptySet()) + (if (dnd) def.stats.map { "${it}豁免" } else emptyList())).filter { q in it }
+        val pins = page.t.pinnedSkills(c.id)
         items(names.map { RpgRules.resolve(c, it, st) }.sortedWith(compareBy({ it.name.endsWith("豁免") }, { -it.modifier })), { "s-${it.name}" }) { x ->
-            Surface({ ask(seat, x.name) }, shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                Row(Modifier.fillMaxWidth().padding(14.dp, 12.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-                    Text(x.name, Modifier.weight(1f))
-                    if (c.system != RuleSystem.Custom) Muted(x.parts)
-                    Text(if (dnd) RpgRules.signed(x.modifier) else "${x.modifier}", fontWeight = FontWeight.SemiBold)
+            val pinned = x.name in pins
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+                Surface({ ask(seat, x.name) }, Modifier.weight(1f), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                    Row(Modifier.fillMaxWidth().padding(14.dp, 12.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                        Text(x.name, Modifier.weight(1f))
+                        if (c.system != RuleSystem.Custom) Muted(x.parts)
+                        Text(if (dnd) RpgRules.signed(x.modifier) else "${x.modifier}", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                androidx.compose.material3.IconButton({ page.t.togglePin(c.id, x.name) }) {
+                    androidx.compose.material3.Icon(Icons.Pin, if (pinned) "取消固定 ${x.name}" else "固定 ${x.name}", tint = if (pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }

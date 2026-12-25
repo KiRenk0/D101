@@ -26,8 +26,7 @@ public static partial class Transcript
         StatusEvent e => $"{Who(seats, e.SeatId)}：{e.Note}",
         ClueEvent e => $"线索 · {e.Title}\n{e.Text}",
         SceneEvent e => $"{e.Title}{(e.Time is { Length: > 0 } ? $"（{e.Time}）" : "")}{(e.Description.Length > 0 ? $"\n{e.Description}" : "")}",
-        CombatEvent { Combat: { } c } => $"战斗第 {c.Round} 轮，轮到 {c.Order[c.Turn].Name}",
-        CombatEvent => "战斗结束",
+        CombatEvent e => !string.IsNullOrEmpty(e.Note) ? e.Note : e.Combat is { } c ? $"战斗第 {c.Round} 轮，轮到 {c.Order[c.Turn].Name}" : "战斗结束",
         _ => "",
     };
 

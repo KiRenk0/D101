@@ -40,6 +40,7 @@ public sealed record Occupation
 
 public sealed record SkillChoice(int Pick, string[] From);
 public sealed record PointBuyRule(int Total, int Min, int Max);
+public sealed record MadnessSymptom(string Name, string Desc);
 
 public sealed record RuleTables
 {
@@ -60,6 +61,7 @@ public sealed record RuleTables
     public required Dictionary<string, string> TextFields { get; init; }
     public required string[] StoryFields { get; init; }
     public required Dictionary<string, string> Vitals { get; init; }
+    public MadnessSymptom[] MadnessSymptoms { get; init; } = [];
 }
 
 /// <summary>随程序内嵌的规则表。来源是 shared/data，两端共用。</summary>

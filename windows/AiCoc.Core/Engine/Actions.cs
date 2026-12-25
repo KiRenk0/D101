@@ -105,6 +105,110 @@ public static partial class Actions
 
     public static IEnumerable<Seat> Investigators(GameState s) => s.Seats.Where(x => x.Id != Seat.KpId && x.Character is not null);
 
+    public static Combatant? FindEnemy(GameState s, string name)
+    {
+        if (s.Combat is not { } c) return null;
+        var n = name.Trim();
+        var npcs = c.Order.Where(x => x.SeatId is null).ToList();
+        if (npcs.Find(x => x.Id == n || x.Name == n) is { } exact) return exact;
+        var near = n.Length > 0 ? npcs.Where(x => x.Name.Contains(n) || n.Contains(x.Name)).ToList() : [];
+        return near.Count == 1 ? near[0] : null;
+    }
+
+    private static (Combat Combat, Combatant Updated, int Taken, string Injury, int ArmorBlocked, bool ArmorWorn) ApplyEnemyHurt(
+        RuleSystem system, Combat combat, Combatant enemy, int amount, int? armorOverride,
+        bool half = false, bool head = false, bool halfArmor = false, bool ignoreArmor = false, bool critical = false)
+    {
+        var raw = half ? amount / 2 : amount;
+        var hp = enemy.Hp ?? 0;
+        var hpMax = enemy.HpMax ?? hp;
+        int taken = raw, blocked = 0;
+        var armor = enemy.Armor;
+        var headArmor = enemy.HeadArmor;
+        var worn = false;
+
+        if (system == RuleSystem.Cpred)
+        {
+            var curSp = ignoreArmor ? 0 : (armorOverride ?? (head ? (headArmor ?? armor ?? 0) : (armor ?? 0)));
+            var effSp = halfArmor ? (curSp + 1) / 2 : curSp;
+            var through = Math.Max(0, raw - effSp);
+            blocked = Math.Min(effSp, raw);
+            if (through > 0 && effSp > 0 && !ignoreArmor && armorOverride is null)
+            {
+                if (head && headArmor is > 0) { headArmor--; worn = true; }
+                else if (!head && armor is > 0) { armor--; worn = true; }
+            }
+            if (head) through *= 2;
+            taken = through + (critical ? 5 : 0);
+        }
+        else if (system is RuleSystem.Coc7 or RuleSystem.Custom)
+        {
+            var effArmor = ignoreArmor ? 0 : Math.Max(0, armorOverride ?? armor ?? 0);
+            blocked = Math.Min(effArmor, raw);
+            taken = Math.Max(0, raw - effArmor);
+        }
+
+        var nextHp = Math.Max(0, hp - taken);
+        var injury = Rules.EnemyInjury(nextHp, hpMax);
+        var updated = enemy with { Hp = nextHp, Armor = armor, HeadArmor = headArmor, Injury = injury };
+        var order = combat.Order.Select(x => x.Id == enemy.Id ? updated : x).ToList();
+        return (combat with { Order = order }, updated, taken, injury, blocked, worn);
+    }
+
+    private static async Task<string> HurtEnemy(ActionContext ctx, Combatant enemy, int amount, int? armorOverride,
+        bool half = false, bool head = false, bool halfArmor = false, bool ignoreArmor = false, bool critical = false)
+    {
+        if (ctx.State().Combat is not { } combat || enemy.Hp is null || enemy.HpMax is null) return "";
+        var (nextCombat, updated, taken, injury, blocked, worn) = ApplyEnemyHurt(ctx.System, combat, enemy, amount, armorOverride, half, head, halfArmor, ignoreArmor, critical);
+        await ctx.Emit([new CombatEvent(nextCombat, $"{enemy.Name}：{injury}")]);
+        var armorNote = blocked > 0 ? $"护甲挡下 {blocked} 点，" : "";
+        var wearNote = worn ? $"，护甲磨损为 {(head ? updated.HeadArmor : updated.Armor)}" : "";
+        return $"{enemy.Name} {armorNote}失去 {taken} 点生命（剩余 {updated.Hp}/{updated.HpMax}，{injury}{wearNote}）";
+    }
+
+    private static Weapon FindCocWeapon(Seat seat, string name)
+    {
+        var all = seat.Character!.Weapons;
+        var n = name.Trim();
+        if (all.Find(w => w.Name == n) is { } exact) return exact;
+        if (n.Length > 0 && all.Find(w => w.Name.Contains(n) || n.Contains(w.Name)) is { } near) return near;
+        if (n is "徒手" or "拳头" or "斗殴") return new() { Name = "徒手", Skill = Skills.Brawl, Damage = "1D3+DB" };
+        throw new CocException($"{seat.DisplayName}没有“{name}”。可用武器：{string.Join('、', all.Select(w => w.Name).Append("徒手"))}");
+    }
+
+    private static (List<string> Conditions, Dictionary<string, int>? Rounds, List<string> Added, List<string> Removed) MergeConditions(
+        IReadOnlyList<string> cur, IReadOnlyDictionary<string, int>? curRounds,
+        IReadOnlyList<string> addRaw, IReadOnlyList<string> delRaw, IReadOnlyDictionary<string, int> explicitRounds)
+    {
+        var list = new List<string>(cur);
+        var rounds = curRounds is null ? new Dictionary<string, int>() : new Dictionary<string, int>(curRounds);
+        var added = new List<string>();
+        var removed = new List<string>();
+        foreach (var d in delRaw)
+        {
+            var (name, _) = Rules.ParseCondition(d);
+            if (list.RemoveAll(x => x == name || x == d) > 0) removed.Add(name);
+            rounds.Remove(name);
+            rounds.Remove(d);
+        }
+        foreach (var raw in addRaw)
+        {
+            var (name, parsed) = Rules.ParseCondition(raw);
+            if (name.Length == 0) continue;
+            if (!list.Contains(name)) list.Add(name);
+            if (parsed is > 0) rounds[name] = parsed.Value;
+            added.Add(Status.FormatCondition(name, parsed is > 0 ? new Dictionary<string, int> { [name] = parsed.Value } : null));
+        }
+        foreach (var (rawKey, rVal) in explicitRounds)
+        {
+            var (name, _) = Rules.ParseCondition(rawKey);
+            if (name.Length == 0 || rVal <= 0) continue;
+            if (!list.Contains(name)) list.Add(name);
+            rounds[name] = rVal;
+        }
+        return (list, rounds.Count > 0 ? rounds : null, added, removed);
+    }
+
     public static Seat FindSeat(GameState s, string name)
     {
         var n = name.Trim();
@@ -200,6 +304,7 @@ public static partial class Actions
             "request_check" => RequestCheck(ctx, a),
             "npc_check" => NpcCheck(ctx, a),
             "opposed_check" => OpposedCheck(ctx, a),
+            "attack" => CocAttack(ctx, a),
             "roll_dice" => RollDice(ctx, a),
             "san_check" => SanCheck(ctx, a),
             "apply_damage" => ApplyDamage(ctx, a),
@@ -273,6 +378,150 @@ public static partial class Actions
         return $"{label}：{r.Expr} = {r.Total}";
     }
 
+    private static async Task<string> CocAttack(ActionContext ctx, Args a)
+    {
+        var seat = FindSeat(ctx.State(), a.Str("investigator"));
+        var w = FindCocWeapon(seat, a.Str("weapon"));
+        var c = seat.Character!;
+        var me = seat.DisplayName;
+        var st = StatusOf(ctx, seat);
+        var maxAmmo = Rules.ParseWeaponInt(w.Ammo);
+
+        if (a.Bool("reload"))
+        {
+            if (maxAmmo <= 0) throw new CocException($"{w.Name}不需要装填弹药");
+            var ammo = new Dictionary<string, int>(st.Ammo ?? []) { [w.Name] = maxAmmo };
+            await ctx.Emit([Change(seat, new() { Ammo = ammo }, $"{w.Name}装填弹药至 {maxAmmo}/{maxAmmo}")]);
+            return $"{me}为{w.Name}装填弹药至 {maxAmmo}/{maxAmmo}";
+        }
+
+        var target = a.Str("target");
+        var enemy = FindEnemy(ctx.State(), target);
+        int? armorOverride = a.Has("armor") ? a.Int("armor", 0, 999) : null;
+        var impale = a.Has("impale") ? a.Bool("impale") : Rules.IsImpaling(w);
+        var isFirearm = (w.Skill.StartsWith("射击:", StringComparison.Ordinal) && !w.Skill.Contains('弓')) || maxAmmo > 0;
+        var mode = a.Has("mode") ? a.Choice("mode", "single", "single", "multi", "auto", "melee") : (isFirearm ? "single" : "melee");
+        var skillName = w.Skill.Length > 0 ? w.Skill : (isFirearm ? "射击:手枪" : Skills.Brawl);
+        var db = c.Derived.Db;
+        var damageExpr = w.Damage.Length > 0 ? w.Damage : "1D3+DB";
+
+        // 校验表达式合法性
+        Dice.Range(Rules.ReplaceDb(damageExpr, db));
+
+        async Task<string> ResolveDamage(int normalHits, int impaleHits)
+        {
+            var totalHits = normalHits + impaleHits;
+            var totalDmg = 0;
+            var details = new List<string>();
+            for (var i = 0; i < normalHits; i++)
+            {
+                var d = Rules.CocDamage(damageExpr, db, false, impale, ctx.Rng);
+                totalDmg += d.Total;
+                details.Add($"普通 {d.Total}");
+            }
+            for (var i = 0; i < impaleHits; i++)
+            {
+                var d = Rules.CocDamage(damageExpr, db, true, impale, ctx.Rng);
+                totalDmg += d.Total;
+                details.Add(d.Impaled ? $"贯穿 {d.Total}（满伤 {d.MaxPart}+掷 {d.Roll?.Total}）" : $"极难满伤 {d.Total}");
+            }
+            var label = $"{w.Name}伤害{(totalHits > 1 ? $"（命中 {totalHits} 发）" : impaleHits > 0 ? (impale ? "（贯穿）" : "（满伤）") : "")}";
+            await ctx.Emit([new RollEvent(label, new(Rules.ReplaceDb(damageExpr, db), totalDmg, []))]);
+            var msg = $"造成 {totalDmg} 点伤害{(details.Count > 1 || impaleHits > 0 ? $"（{string.Join("，", details)}）" : "")}";
+            if (enemy is { Hp: not null })
+            {
+                var hurtLine = await HurtEnemy(ctx, enemy, totalDmg, armorOverride);
+                if (hurtLine.Length > 0) return $"{msg}。{hurtLine}";
+            }
+            return $"{msg}，请结合{target}的护甲处理";
+        }
+
+        if (mode != "melee")
+        {
+            var defaultShots = mode == "auto" ? 3 : mode == "multi" ? 2 : 1;
+            var shots = a.Int("shots", 1, 100, defaultShots);
+            if (maxAmmo > 0)
+            {
+                var curAmmo = st.Ammo?.GetValueOrDefault(w.Name, maxAmmo) ?? maxAmmo;
+                if (curAmmo < shots) throw new CocException($"{w.Name}弹药不足（剩余 {curAmmo}/{maxAmmo}），请先装填或减少发数");
+            }
+            var v = Sheet.Resolve(c, skillName, st);
+            if (seat.Control != Control.Ai && ctx.Gates is { } g)
+                await g.ConfirmRoll(seat, $"{w.Name}射击（{target}）", ctx.Ct);
+            st = StatusOf(ctx, seat);
+            v = Sheet.Resolve(c, skillName, st);
+            var mal = Rules.ParseWeaponInt(w.Malfunction, 100);
+            var res = Rules.CocFirearm(v.Value, a.Difficulty, a.Bonus, mal, mode, shots, ctx.Rng);
+            var lines = new List<string>();
+            for (var i = 0; i < res.Volleys.Count; i++)
+            {
+                var vol = res.Volleys[i];
+                if (vol.Impossible)
+                {
+                    lines.Add($"第 {i + 1} 轮点射（{vol.Bullets} 发）：难度过高无法命中");
+                    continue;
+                }
+                var checkId = NewId();
+                var reason = mode == "single" ? $"射击{target}" : $"射击{target}（第 {i + 1} 轮，{vol.Bullets} 发）";
+                await ctx.Emit([new CheckEvent(checkId, seat.Id, me, v.Name, vol.Check) { Final = mode != "single", Reason = reason }]);
+                lines.Add($"{(mode == "single" ? $"{me} {v.Name}" : $"第 {i + 1} 轮点射（{vol.Bullets} 发）")}：{Describe(vol.Check)}{(vol.Malfunctioned ? "【故障卡壳！】" : "")}");
+            }
+            if (mode == "single" && res.Volleys.Count == 1 && !res.Malfunctioned && !res.Volleys[0].Check.Success
+                && seat.Control != Control.Ai && Rules.LuckCost(res.Volleys[0].Check) is { } cost && cost <= st.Luck && ctx.Gates is { } gates
+                && await gates.OfferLuck(seat, res.Volleys[0].Check, cost, ctx.Ct))
+            {
+                var luck = StatusOf(ctx, seat).Luck;
+                var upgraded = res.Volleys[0].Check with
+                {
+                    Success = true,
+                    Level = res.Volleys[0].Check.Difficulty switch { Difficulty.Extreme => Level.Extreme, Difficulty.Hard => Level.Hard, _ => Level.Regular },
+                };
+                await ctx.Emit([new CheckEvent(NewId(), seat.Id, me, v.Name, upgraded) { LuckSpent = cost, Reason = $"射击{target}" }, Change(seat, new() { Luck = Math.Max(0, luck - cost) }, $"花费 {cost} 点幸运")]);
+                res = new([new(upgraded, 1, upgraded.Level is Level.Extreme or Level.Critical ? 0 : 1, upgraded.Level is Level.Extreme or Level.Critical ? 1 : 0, false, false)],
+                    upgraded.Level is Level.Extreme or Level.Critical ? 0 : 1,
+                    upgraded.Level is Level.Extreme or Level.Critical ? 1 : 0, 1, false);
+                lines[^1] = $"{me} {v.Name}：{Describe(upgraded)}（花费 {cost} 点幸运改为成功）";
+            }
+            if (maxAmmo > 0)
+            {
+                var curAmmo = StatusOf(ctx, seat).Ammo?.GetValueOrDefault(w.Name, maxAmmo) ?? maxAmmo;
+                var leftAmmo = Math.Max(0, curAmmo - res.AmmoUsed);
+                var nextAmmo = new Dictionary<string, int>(StatusOf(ctx, seat).Ammo ?? []) { [w.Name] = leftAmmo };
+                await ctx.Emit([Change(seat, new() { Ammo = nextAmmo }, $"{w.Name}弹药 {curAmmo} → {leftAmmo}")]);
+                lines.Add($"弹药 {curAmmo} → {leftAmmo}/{maxAmmo}");
+            }
+            if (res.Malfunctioned) lines.Add($"{w.Name}发生故障卡壳，剩余子弹未能射出");
+            if (res.NormalHits + res.ImpaleHits > 0) lines.Add(await ResolveDamage(res.NormalHits, res.ImpaleHits));
+            else lines.Add("没有命中");
+            return string.Join('\n', lines);
+        }
+
+        // 近战攻击
+        var defense = a.Choice("defense", "none", "none", "dodge", "fightback");
+        var hasDef = defense != "none" && a.Has("npc_value");
+        if (!hasDef)
+        {
+            var r = await DoCheck(ctx, seat, skillName, new() { Difficulty = a.Difficulty, Bonus = a.Bonus, Reason = $"攻击{target}" });
+            if (!r.Result.Success) return $"{me}用{w.Name}攻击{target}：{Describe(r.Result)}，没有命中";
+            var ext = r.Result.Level is Level.Extreme or Level.Critical;
+            return $"{me}用{w.Name}攻击{target}：{Describe(r.Result)}。\n{await ResolveDamage(ext ? 0 : 1, ext ? 1 : 0)}";
+        }
+        var npcSkill = a.Str("npc_skill", defense == "dodge" ? "闪避" : "格斗");
+        var npcValue = a.Int("npc_value", 1, 999);
+        var dodge = defense == "dodge";
+        var mine = await DoCheck(ctx, seat, skillName, new() { Bonus = a.Bonus, Final = true, Reason = $"用{w.Name}攻击{target}" });
+        var theirs = Rules.Check(npcValue, rng: ctx.Rng);
+        await ctx.Emit([NpcEvent(target, npcSkill, theirs, false)]);
+        var winner = Rules.ResolveMelee(mine.Result.Level, theirs.Level, dodge);
+        var head = $"{me} {mine.Name}：{Describe(mine.Result)}\n{target} {npcSkill}：{Describe(theirs)}";
+        if (winner == "attacker")
+        {
+            var ext = mine.Result.Level is Level.Extreme or Level.Critical;
+            return $"{head}\n判定：{me}命中。\n{await ResolveDamage(ext ? 0 : 1, ext ? 1 : 0)}";
+        }
+        return $"{head}\n判定：{(winner == "none" ? "双方都没有命中" : dodge ? $"{target}成功闪避" : $"{target}反击命中，应对{me}调用 apply_damage")}";
+    }
+
     private static async Task<string> SanCheck(ActionContext ctx, Args a)
     {
         var seat = FindSeat(ctx.State(), a.Str("investigator"));
@@ -295,26 +544,63 @@ public static partial class Actions
         if (r.Permanent) notes.Add($"{me}理智归零，陷入永久疯狂，不再受玩家控制");
         else
         {
+            var bout = false;
             if (r.NeedsIntCheck)
             {
                 var check = await DoCheck(ctx, seat, "智力", new() { Reason = "是否理解了眼前的恐怖", Final = true });
                 if (check.Result.Success)
                 {
-                    var rounds = Dice.Roll("1D10", ctx.Rng).Total;
-                    if (!r.Indefinite && StatusOf(ctx, seat).Sanity == Sanity.Ok) await ctx.Emit([Change(seat, new() { Sanity = Sanity.Temporary }, "陷入临时疯狂")]);
-                    notes.Add($"智力检定成功，{me}陷入疯狂发作，持续 {rounds} 轮，请描述其症状");
+                    bout = true;
+                    var mad = Rules.RollMadness(ctx.Rng);
+                    var cur = StatusOf(ctx, seat);
+                    var condName = $"疯狂发作：{mad.Symptom}";
+                    var nextConds = cur.Conditions.Contains(condName) ? cur.Conditions : [.. cur.Conditions, condName];
+                    var nextRounds = new Dictionary<string, int>(cur.ConditionRounds ?? []) { [condName] = mad.Rounds };
+                    await ctx.Emit([Change(seat, new()
+                    {
+                        Sanity = !r.Indefinite && cur.Sanity == Sanity.Ok ? Sanity.Temporary : null,
+                        Conditions = nextConds,
+                        ConditionRounds = nextRounds,
+                    }, $"陷入疯狂发作：{mad.Symptom}（{mad.Rounds} 轮）")]);
+                    notes.Add($"智力检定成功，{me}陷入疯狂发作：{mad.Symptom}（{mad.Description}），持续 {mad.Rounds} 轮");
                 }
                 else notes.Add("智力检定失败，压抑了记忆，没有陷入临时疯狂");
             }
-            if (r.Indefinite) notes.Add($"当日损失已达五分之一，{me}陷入不定期疯狂");
+            if (r.Indefinite)
+            {
+                notes.Add($"当日损失已达五分之一，{me}陷入不定期疯狂");
+                if (!bout)
+                {
+                    var mad = Rules.RollMadness(ctx.Rng);
+                    var cur = StatusOf(ctx, seat);
+                    var condName = $"疯狂发作：{mad.Symptom}";
+                    var nextConds = cur.Conditions.Contains(condName) ? cur.Conditions : [.. cur.Conditions, condName];
+                    var nextRounds = new Dictionary<string, int>(cur.ConditionRounds ?? []) { [condName] = mad.Rounds };
+                    await ctx.Emit([Change(seat, new() { Conditions = nextConds, ConditionRounds = nextRounds }, $"疯狂发作：{mad.Symptom}（{mad.Rounds} 轮）")]);
+                    notes.Add($"发作症状：{mad.Symptom}（{mad.Description}），持续 {mad.Rounds} 轮");
+                }
+            }
         }
         return string.Join('。', notes);
     }
 
     private static async Task<string> ApplyDamage(ActionContext ctx, Args a)
     {
-        var seat = FindSeat(ctx.State(), a.Str("investigator"));
+        var who = a.Str("investigator");
         var armor = a.Int("armor", 0, 999, 0);
+        var hasArmor = a.Has("armor");
+        Seat? seat = null;
+        try { seat = FindSeat(ctx.State(), who); }
+        catch (CocException)
+        {
+            if (FindEnemy(ctx.State(), who) is { Hp: not null } enemy)
+            {
+                var r = Dice.Roll(a.Str("damage"), ctx.Rng);
+                if (r.Groups.Count > 0) await ctx.Emit([new RollEvent($"对{enemy.Name}的伤害", r)]);
+                return await HurtEnemy(ctx, enemy, r.Total, hasArmor ? armor : null);
+            }
+            throw;
+        }
         var roll = Dice.Roll(a.Str("damage"), ctx.Rng);
         return await Hurt(ctx, seat, roll.Total, armor, a.Str("reason", ""), roll.Groups.Count > 0 ? new RollEvent($"对{seat.DisplayName}的伤害", roll) : null);
     }
@@ -346,6 +632,8 @@ public static partial class Actions
         int Delta(string key) => a.Int(key, -999, 999, 0);
         int hp = Delta("hp"), mp = Delta("mp"), sanDelta = Delta("san"), luck = Delta("luck"), mythos = a.Int("mythos", 0, 99, 0);
         string[] addC = a.List("add_conditions"), delC = a.List("remove_conditions"), addI = a.List("add_items"), delI = a.List("remove_items");
+        var condRounds = a.Map("condition_rounds");
+        var reloadName = a.Str("reload_weapon", "");
         bool heal = a.Bool("heal_major_wound"), recover = a.Bool("recover_sanity");
         var reason = a.Str("reason", "");
 
@@ -388,11 +676,27 @@ public static partial class Actions
         if (recover && st.Sanity != Sanity.Permanent && san > 0)
         {
             set = set with { Sanity = Sanity.Ok };
-            if (st.Sanity != Sanity.Ok) notes.Add("恢复神智");
+            var madConds = st.Conditions.Where(x => x.StartsWith("疯狂发作", StringComparison.Ordinal)).ToArray();
+            if (madConds.Length > 0) delC = [.. delC, .. madConds];
+            if (st.Sanity != Sanity.Ok || madConds.Length > 0) notes.Add("恢复神智");
         }
-        if (addC.Length + delC.Length > 0) set = set with { Conditions = [.. st.Conditions.Except(delC).Union(addC)] };
+        if (addC.Length + delC.Length + condRounds.Count > 0)
+        {
+            var (nextC, nextR, added, removed) = MergeConditions(st.Conditions, st.ConditionRounds, addC, delC, condRounds);
+            set = set with { Conditions = nextC, ConditionRounds = nextR ?? (st.ConditionRounds is null ? null : []) };
+            if (added.Count > 0) notes.Add($"状态：{string.Join('、', added)}");
+            if (removed.Count > 0) notes.Add($"解除：{string.Join('、', removed)}");
+        }
+        if (reloadName.Length > 0)
+        {
+            var w = FindCocWeapon(seat, reloadName);
+            var maxAmmo = Rules.ParseWeaponInt(w.Ammo);
+            if (maxAmmo <= 0) throw new CocException($"{w.Name}不需要装填弹药");
+            set = set with { Ammo = new(st.Ammo ?? []) { [w.Name] = maxAmmo } };
+            notes.Add($"{w.Name}装填至 {maxAmmo}/{maxAmmo}");
+        }
         if (addI.Length + delI.Length > 0) set = set with { Items = [.. st.Items.Where(x => !delI.Contains(x)), .. addI] };
-        foreach (var (label, xs) in new[] { ("获得", addI), ("失去", delI), ("状态", addC), ("解除", delC) })
+        foreach (var (label, xs) in new[] { ("获得", addI), ("失去", delI) })
             if (xs.Length > 0) notes.Add($"{label}：{string.Join('、', xs)}");
         if (set != new StatusPatch()) await ctx.Emit([Change(seat, set, string.Join('；', notes.Prepend(reason).Where(x => x.Length > 0)))]);
         return $"{me}：{(notes.Count > 0 ? string.Join('；', notes) : "没有变化")}";
@@ -431,10 +735,25 @@ public static partial class Actions
         return "已私下告知";
     }
 
+    private static Combatant MakeNpc(RuleSystem system, string id, Args n, int dex)
+    {
+        var hp = n.Has("hp") ? n.Int("hp", 1, 9999) : (int?)null;
+        int? armor = system switch
+        {
+            RuleSystem.Dnd5e => n.Has("ac") ? n.Int("ac", 1, 40) : null,
+            RuleSystem.Cpred => n.Has("sp") ? n.Int("sp", 0, 30) : null,
+            _ => n.Has("armor") ? n.Int("armor", 0, 999) : null,
+        };
+        int? headArmor = system == RuleSystem.Cpred
+            ? (n.Has("head_sp") ? n.Int("head_sp", 0, 30) : armor)
+            : null;
+        return new(id, n.Str("name"), dex, null, hp, hp, armor, headArmor, hp is not null ? Rules.EnemyInjury(hp.Value, hp.Value) : null);
+    }
+
     private static async Task<string> DoCombat(ActionContext ctx, Args a)
     {
         var s = ctx.State();
-        switch (a.Choice("action", "", "start", "next", "end"))
+        switch (a.Choice("action", "", "start", "next", "end", "add", "update"))
         {
             case "end":
                 if (s.Combat is not null) await ctx.Emit([new CombatEvent((Combat?)null)]);
@@ -447,16 +766,82 @@ public static partial class Actions
                     await ctx.Emit([new CombatEvent(new Combat(1, 0, rolled))]);
                     return $"第 1 轮，先攻顺序：{string.Join(" → ", rolled.Select(x => $"{x.Name}({x.Dex})"))}。现在轮到 {rolled[0].Name}";
                 }
-                var npcs = a.Objects("npcs").Select((n, i) => new Combatant($"npc{i}", n.Str("name"), n.Int("dex", 0, 999)));
+                var npcs = a.Objects("npcs").Select((n, i) => MakeNpc(ctx.System, $"npc{i}", n, n.Int("dex", 0, 999)));
                 var order = Investigators(s).Where(x => s.Status[x.Id].Life == LifeState.Ok)
                     .Select(x => new Combatant(x.Id, x.DisplayName, x.Character!.Attrs.DEX, x.Id)).Concat(npcs).OrderByDescending(x => x.Dex).ToList();
                 if (order.Count == 0) throw new CocException("没有可以参战的角色");
                 await ctx.Emit([new CombatEvent(new Combat(1, 0, order))]);
                 return $"第 1 轮，行动顺序：{string.Join(" → ", order.Select(x => $"{x.Name}({x.Dex})"))}。现在轮到 {order[0].Name}";
+            case "add":
+            {
+                if (s.Combat is not { } cur) throw new CocException("当前没有战斗，请先 start");
+                var currentId = cur.Order[cur.Turn].Id;
+                var existing = cur.Order.Count(x => x.SeatId is null);
+                var added = a.Objects("npcs").Select((n, i) =>
+                {
+                    var init = ctx.System == RuleSystem.Coc7
+                        ? n.Int("dex", 0, 999)
+                        : ctx.Rng(ctx.System == RuleSystem.Cpred ? 10 : 20) + n.Int("initiative", -99, 99, 0);
+                    return MakeNpc(ctx.System, $"npc{existing + i}_{Guid.NewGuid().ToString("N")[..4]}", n, init);
+                }).ToList();
+                if (added.Count == 0) throw new CocException("请提供要加入战斗的敌人");
+                var nextOrder = cur.Order.Concat(added).OrderByDescending(x => x.Dex).ToList();
+                var nextTurn = Math.Max(0, nextOrder.FindIndex(x => x.Id == currentId));
+                var note = $"敌人加入战斗：{string.Join('、', added.Select(x => x.Name))}";
+                await ctx.Emit([new CombatEvent(new Combat(cur.Round, nextTurn, nextOrder), note)]);
+                return $"{note}。当前仍轮到 {nextOrder[nextTurn].Name}";
+            }
+            case "update":
+            {
+                if (s.Combat is not { } cur) throw new CocException("当前没有战斗，请先 start");
+                var enemy = FindEnemy(s, a.Str("target")) ?? throw new CocException($"战斗中没有叫“{a.Str("target")}”的敌人");
+                var hp = enemy.Hp;
+                var hpMax = enemy.HpMax;
+                var armor = enemy.Armor;
+                var headArmor = enemy.HeadArmor;
+                var notes = new List<string>();
+                if (a.Has("hp"))
+                {
+                    var delta = a.Int("hp", -999, 999);
+                    if (hp is not null && hpMax is not null)
+                    {
+                        hp = Math.Clamp(hp.Value + delta, 0, hpMax.Value);
+                        notes.Add($"{Rules.EnemyInjury(hp.Value, hpMax.Value)}");
+                    }
+                }
+                if (ctx.System == RuleSystem.Dnd5e && a.Has("ac")) armor = a.Int("ac", 1, 40);
+                else if (ctx.System == RuleSystem.Cpred)
+                {
+                    if (a.Has("sp")) armor = a.Int("sp", 0, 30);
+                    if (a.Has("head_sp")) headArmor = a.Int("head_sp", 0, 30);
+                }
+                else if (a.Has("armor")) armor = a.Int("armor", 0, 999);
+
+                var conds = enemy.Conditions;
+                var condRounds = enemy.ConditionRounds;
+                var addC = a.List("add_conditions");
+                var delC = a.List("remove_conditions");
+                var expR = a.Map("condition_rounds");
+                if (addC.Length + delC.Length + expR.Count > 0)
+                {
+                    var (nextC, nextR, added, removed) = MergeConditions(conds ?? [], condRounds, addC, delC, expR);
+                    conds = nextC.Count > 0 ? nextC : null;
+                    condRounds = nextR;
+                    if (added.Count > 0) notes.Add($"状态：{string.Join('、', added)}");
+                    if (removed.Count > 0) notes.Add($"解除：{string.Join('、', removed)}");
+                }
+                var injury = hp is not null && hpMax is not null ? Rules.EnemyInjury(hp.Value, hpMax.Value) : enemy.Injury;
+                var updated = enemy with { Hp = hp, Armor = armor, HeadArmor = headArmor, Injury = injury, Conditions = conds, ConditionRounds = condRounds };
+                var nextOrder = cur.Order.Select(x => x.Id == enemy.Id ? updated : x).ToList();
+                var note = notes.Count > 0 ? $"{enemy.Name}：{string.Join('；', notes)}" : $"{enemy.Name}状态已更新";
+                await ctx.Emit([new CombatEvent(cur with { Order = nextOrder }, note)]);
+                var kpInfo = hp is not null && hpMax is not null ? $"（生命 {hp}/{hpMax}）" : "";
+                return $"{note}{kpInfo}";
+            }
         }
         if (s.Combat is not { } c) throw new CocException("当前没有战斗，请先 start");
         var (round, turn) = (c.Round, c.Turn);
-        // 跳过已倒下的调查员；濒死的角色在 COC 以外的规则里轮到时要做死亡豁免
+        // 跳过已倒下的调查员与敌人；濒死的角色在 COC 以外的规则里轮到时要做死亡豁免
         for (var i = 0; i < c.Order.Count; i++)
         {
             if (++turn >= c.Order.Count)
@@ -464,10 +849,41 @@ public static partial class Actions
                 turn = 0;
                 round++;
             }
-            if (c.Order[turn].SeatId is not { } id || (s.Status.TryGetValue(id, out var st) && (st.Life == LifeState.Ok || (ctx.System != RuleSystem.Coc7 && st.Life == LifeState.Dying)))) break;
+            var who = c.Order[turn];
+            if (who.SeatId is null)
+            {
+                if (who.Hp is not <= 0) break;
+                continue;
+            }
+            if (s.Status.TryGetValue(who.SeatId, out var st) && (st.Life == LifeState.Ok || (ctx.System != RuleSystem.Coc7 && st.Life == LifeState.Dying))) break;
         }
-        await ctx.Emit([new CombatEvent(new Combat(round, turn, c.Order))]);
-        var dying = ctx.System != RuleSystem.Coc7 && c.Order[turn].SeatId is { } now && s.Status.TryGetValue(now, out var ns) && ns.Life == LifeState.Dying;
-        return $"第 {round} 轮，轮到 {c.Order[turn].Name}{(dying ? "（濒死，请用 death_save）" : "")}";
+        var orderNow = c.Order;
+        var expiredNotes = new List<string>();
+        var eventsToEmit = new List<GameEvent>();
+        if (round > c.Round)
+        {
+            // 跨轮：倒数所有角色和敌人的限时状态
+            foreach (var seat in Investigators(s))
+            {
+                var st = s.Status[seat.Id];
+                if (st.ConditionRounds is not { Count: > 0 }) continue;
+                var ticked = Rules.TickConditions(st.Conditions, st.ConditionRounds);
+                var expNote = ticked.Expired.Count > 0 ? $"状态到期已解除：{string.Join('、', ticked.Expired)}" : "";
+                if (ticked.Expired.Count > 0) expiredNotes.Add($"{seat.DisplayName}的「{string.Join('、', ticked.Expired)}」已到期");
+                eventsToEmit.Add(Change(seat, new() { Conditions = ticked.Conditions, ConditionRounds = ticked.Rounds ?? [] }, expNote));
+            }
+            orderNow = [.. orderNow.Select(x =>
+            {
+                if (x.SeatId is not null || x.ConditionRounds is not { Count: > 0 }) return x;
+                var ticked = Rules.TickConditions(x.Conditions ?? [], x.ConditionRounds);
+                if (ticked.Expired.Count > 0) expiredNotes.Add($"{x.Name}的「{string.Join('、', ticked.Expired)}」已到期");
+                return x with { Conditions = ticked.Conditions.Count > 0 ? ticked.Conditions : null, ConditionRounds = ticked.Rounds };
+            })];
+        }
+        eventsToEmit.Insert(0, new CombatEvent(new Combat(round, turn, orderNow)));
+        await ctx.Emit(eventsToEmit);
+        var dying = ctx.System != RuleSystem.Coc7 && orderNow[turn].SeatId is { } now && s.Status.TryGetValue(now, out var ns) && ns.Life == LifeState.Dying;
+        var tail = expiredNotes.Count > 0 ? $"。提醒：{string.Join('；', expiredNotes)}" : "";
+        return $"第 {round} 轮，轮到 {orderNow[turn].Name}{(dying ? "（濒死，请用 death_save）" : "")}{tail}";
     }
 }

@@ -114,12 +114,19 @@ public sealed record Status
     public int DayStartSan { get; init; }
     public int SanLostToday { get; init; }
     public List<string> Conditions { get; init; } = [];
+    /// <summary>限时状态的剩余轮数；没有限时状态时为 null</summary>
+    public Dictionary<string, int>? ConditionRounds { get; init; }
+    /// <summary>武器当前剩余弹药（键为武器名）；未开枪时为 null</summary>
+    public Dictionary<string, int>? Ammo { get; init; }
     /// <summary>局内技能变化，如克苏鲁神话增长</summary>
     public Dictionary<string, int> Skills { get; init; } = [];
     /// <summary>本局成功使用过的技能，供幕后成长</summary>
     public List<string> Ticked { get; init; } = [];
     public List<string> Items { get; init; } = [];
     public RpgState? Rpg { get; init; }
+
+    public static string FormatCondition(string name, IReadOnlyDictionary<string, int>? rounds) =>
+        rounds is not null && rounds.TryGetValue(name, out var r) && r > 0 ? $"{name}（剩 {r} 轮）" : name;
 
     public static Status Initial(Character c) => new()
     {
@@ -169,10 +176,12 @@ public sealed record Status
             parts.Add($"状态 {(before.Life == LifeState.Ok ? "正常" : Engine.Prompts.Name(before.Life))} → {(after.Life == LifeState.Ok ? "正常" : Engine.Prompts.Name(after.Life))}");
         }
 
-        if (!before.Conditions.SequenceEqual(after.Conditions))
+        if (!before.Conditions.SequenceEqual(after.Conditions) || !SameRounds(before.ConditionRounds, after.ConditionRounds))
         {
-            patch = patch with { Conditions = [.. after.Conditions] };
-            parts.Add($"异常状态：{(after.Conditions.Count > 0 ? string.Join('、', after.Conditions) : "无")}");
+            var cleanedRounds = after.ConditionRounds?.Where(kv => after.Conditions.Contains(kv.Key) && kv.Value > 0).ToDictionary(kv => kv.Key, kv => kv.Value);
+            if (cleanedRounds is { Count: 0 }) cleanedRounds = null;
+            patch = patch with { Conditions = [.. after.Conditions], ConditionRounds = cleanedRounds ?? (before.ConditionRounds is null ? null : []) };
+            parts.Add($"异常状态：{(after.Conditions.Count > 0 ? string.Join('、', after.Conditions.Select(x => FormatCondition(x, cleanedRounds))) : "无")}");
         }
 
         if (!before.Items.SequenceEqual(after.Items))
@@ -218,6 +227,13 @@ public sealed record Status
         if (reason.Trim() is { Length: > 0 } why) parts.Insert(0, why);
         return (patch, $"（手动修正）{string.Join('；', parts)}");
     }
+
+    private static bool SameRounds(Dictionary<string, int>? a, Dictionary<string, int>? b)
+    {
+        if (a is null || a.Count == 0) return b is null || b.Count == 0;
+        if (b is null || a.Count != b.Count) return false;
+        return a.All(kv => b.TryGetValue(kv.Key, out var v) && v == kv.Value);
+    }
 }
 
 /// <summary>某一局结算时的状态。含理智、物品等私密内容，不能发给别的设备。</summary>
@@ -242,8 +258,6 @@ public sealed record SettleState(bool Settled, List<GrowthLine> Lines, List<stri
 
 public static partial class Sheet
 {
-    [GeneratedRegex(@"([+\-])?\s*(?:DB|伤害加值)", RegexOptions.IgnoreCase)] private static partial Regex DbPattern();
-
     /// <summary>把“侦查”“力量”“幸运”等名称解析为当前数值。</summary>
     public static Resolved Resolve(Character c, string raw, Status? status = null)
     {
@@ -258,13 +272,8 @@ public static partial class Sheet
         return new(name, value, ValueKind.Skill);
     }
 
-    /// <summary>把武器伤害中的 DB 换成实际加值。</summary>
-    public static string WeaponDamage(Character c, string damage)
-    {
-        var db = c.Derived.Db;
-        var s = DbPattern().Replace(damage, m => db == "0" ? "" : $"{m.Groups[1].Value}({db})").Trim();
-        return s.Length > 0 ? s : "0";
-    }
+    /// <summary>把武器伤害中的 DB（含 1/2DB / 半DB）换成实际加值。</summary>
+    public static string WeaponDamage(Character c, string damage) => Rules.ReplaceDb(damage, c.Derived.Db);
 
     /// <summary>
     /// 幕后成长：把一局的变化合并进角色卡，并对成功用过的技能做成长检定。

@@ -182,6 +182,10 @@ abstract class Table {
     /** 输入框里还没发出的内容；没有时为空 */
     abstract var unsent: Unsent?
 
+    /** 常用检定：固定在输入框上方的技能名（按角色卡保存）。 */
+    open fun pinnedSkills(characterId: String): List<String> = emptyList()
+    open fun togglePin(characterId: String, skill: String) {}
+
     /** 本机可见的日志与由它推出的状态 */
     val view: View get() = cached ?: makeView().also { cached = it }
     protected abstract fun makeView(): View
@@ -335,13 +339,29 @@ class HostTable private constructor(private val s: Services, game: Game, library
         get() = s.store.setting<Unsent>("unsent:${game.id}")
         set(v) = if (v == null) s.store.removeSetting("unsent:${game.id}") else s.store.setSetting("unsent:${game.id}", v)
 
+    override fun pinnedSkills(characterId: String): List<String> =
+        s.store.setting<List<String>>("pins:$characterId") ?: emptyList()
+
+    override fun togglePin(characterId: String, skill: String) {
+        val list = pinnedSkills(characterId).toMutableList()
+        if (!list.remove(skill)) {
+            if (list.size >= 8) list.removeAt(0)
+            list += skill
+        }
+        if (list.isEmpty()) s.store.removeSetting("pins:$characterId") else s.store.setSetting("pins:$characterId", list)
+        bump(logChanged = false)
+    }
+
     override fun makeView(): View {
         val log = session.log
         val mine = mine
         if (Seat.KP in mine) return View(log, session.state)
-        // 多名本机玩家共用屏幕：合并各自可见的事件，私密内容由界面再遮一层
+        // 多名本机玩家共用屏幕：合并各自可见的事件，私密内容由界面再遮一层；敌人精确数值对玩家隐藏
         val seen = mine.ifEmpty { listOf("-") }.flatMapTo(HashSet()) { id -> GameLog.visible(log, id).map { it.seq } }
-        val visible = log.filter { it.seq in seen }
+        val viewer = mine.firstOrNull() ?: "viewer"
+        val visible = log.filter { it.seq in seen }.map { e ->
+            if (e is CombatEvent && e.combat != null) e.copy(combat = e.combat.publicFor(viewer)) else e
+        }
         return View(visible, GameLog.replay(game.seats, visible))
     }
 
@@ -406,13 +426,42 @@ class HostTable private constructor(private val s: Services, game: Game, library
         }
     }
 
-    /** AI KP 推进：先让 AI 队友行动，再由 KP 回应。 */
+    /** 当前战斗行动者若为可行动的 AI 队友，返回该座位；否则返回 null。 */
+    fun currentCombatAiMate(s: GameState): Seat? {
+        val c = s.combat ?: return null
+        if (c.order.isEmpty()) return null
+        val id = c.order[c.turn.coerceIn(0, c.order.lastIndex)].seatId ?: return null
+        return mates.find { it.id == id }
+    }
+
+    /** AI KP 推进：非战斗时让未发言 AI 队友行动再由 KP 回应；战斗中严格按行动顺序。 */
     private suspend fun run(ooc: Boolean = false) = work {
-        val messages = session.state.events.filterIsInstance<MessageEvent>()
-        val lastKp = messages.lastOrNull { it.by == Seat.KP }?.seq ?: 0
-        val spoke = messages.filter { it.seq > lastKp }.map { it.by }.toSet()
-        if (!ooc && lastKp > 0 && spoke.isNotEmpty() && s.prefs.value.autoMates) for (m in mates) if (m.id !in spoke) session.playerTurn(m.id)
-        if (session.kpTurn(if (ooc) "请简短回答玩家刚才的场外问题，不要推进剧情，不要剧透。" else null)) notify("这段叙述因为长度上限被截断，可以在设置里调大“最大输出”")
+        if (ooc || session.state.combat == null) {
+            val messages = session.state.events.filterIsInstance<MessageEvent>()
+            val lastKp = messages.lastOrNull { it.by == Seat.KP }?.seq ?: 0
+            val spoke = messages.filter { it.seq > lastKp }.map { it.by }.toSet()
+            if (!ooc && lastKp > 0 && spoke.isNotEmpty() && s.prefs.value.autoMates) for (m in mates) if (m.id !in spoke) session.playerTurn(m.id)
+            if (session.kpTurn(if (ooc) "请简短回答玩家刚才的场外问题，不要推进剧情，不要剧透。" else null)) notify("这段叙述因为长度上限被截断，可以在设置里调大“最大输出”")
+            return@work
+        }
+        val acted = HashSet<String>()
+        val messages0 = session.state.events.filterIsInstance<MessageEvent>()
+        val lastKp0 = messages0.lastOrNull { it.by == Seat.KP }?.seq ?: 0
+        val spoke0 = messages0.filter { it.seq > lastKp0 }.map { it.by }.toSet()
+        val first = if (s.prefs.value.autoMates) currentCombatAiMate(session.state) else null
+        if (first != null && first.id !in spoke0) {
+            acted += first.id
+            session.playerTurn(first.id)
+        }
+        if (session.kpTurn()) notify("这段叙述因为长度上限被截断，可以在设置里调大“最大输出”")
+        val limit = mates.size
+        var i = 0
+        while (i++ < limit && s.prefs.value.autoMates) {
+            val next = currentCombatAiMate(session.state) ?: break
+            if (!acted.add(next.id)) break
+            session.playerTurn(next.id)
+            if (session.kpTurn()) notify("这段叙述因为长度上限被截断，可以在设置里调大“最大输出”")
+        }
     }
 
     /** 目前能行动的 AI 调查员 */
@@ -426,7 +475,16 @@ class HostTable private constructor(private val s: Services, game: Game, library
         if (autoRun) run(channel == Channel.Ooc)
     }
 
-    override suspend fun advance() = if (aiKp) run() else work { for (m in mates) session.playerTurn(m.id) }
+    override suspend fun advance() = if (aiKp) run() else work {
+        val c = session.state.combat
+        if (c != null) {
+            val cur = c.order[c.turn.coerceIn(0, c.order.lastIndex)]
+            val mate = currentCombatAiMate(session.state) ?: throw CocException("当前战斗轮到 ${cur.name}，不是 AI 队友的回合")
+            session.playerTurn(mate.id)
+            return@work
+        }
+        for (m in mates) session.playerTurn(m.id)
+    }
     suspend fun mateTurn(seatId: String) = work { session.playerTurn(seatId) }
     suspend fun ask(question: String) = work { session.ask(question) }
     fun stop() = session.stop()
@@ -578,6 +636,19 @@ class GuestTable(private val s: Services, info: JoinInfo, scope: CoroutineScope,
     override var unsent: Unsent?
         get() = s.store.setting<Unsent>("unsent:guest")?.takeIf { it.room == room }
         set(v) = if (v == null) s.store.removeSetting("unsent:guest") else s.store.setSetting("unsent:guest", v.copy(room = room))
+
+    override fun pinnedSkills(characterId: String): List<String> =
+        s.store.setting<List<String>>("pins:$characterId") ?: emptyList()
+
+    override fun togglePin(characterId: String, skill: String) {
+        val list = pinnedSkills(characterId).toMutableList()
+        if (!list.remove(skill)) {
+            if (list.size >= 8) list.removeAt(0)
+            list += skill
+        }
+        if (list.isEmpty()) s.store.removeSetting("pins:$characterId") else s.store.setSetting("pins:$characterId", list)
+        bump(logChanged = false)
+    }
 
     override fun makeView() = View(guest.log, GameLog.replay(guest.seats, guest.log))
 

@@ -34,6 +34,9 @@ data class Occupation(
 data class PointBuyRule(val total: Int, val min: Int, val max: Int)
 
 @Serializable
+data class MadnessSymptom(val name: String, val desc: String)
+
+@Serializable
 data class RuleTables(
     val attrNames: Map<Attr, String>,
     val attrDice: Map<String, String>,
@@ -52,6 +55,7 @@ data class RuleTables(
     val textFields: Map<String, String>,
     val storyFields: List<String>,
     val vitals: Map<String, String>,
+    val madnessSymptoms: List<MadnessSymptom> = emptyList(),
 )
 
 /** 随程序内嵌的规则表。来源是 shared/data，两端共用。 */

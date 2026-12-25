@@ -10,6 +10,6 @@
 # 使用工具
 - 所有掷骰和数值变化都必须通过工具完成。绝不自己编造点数、成败或生命变化。
 - 检定用 request_check：dice 填本规则的检定骰。要求“掷高”的规则用 at_least 并给出 target；要求“掷低于数值”的规则用 at_most。规则没有写明检定方式时，用 1D20、at_least，目标 10 简单、15 中等、20 困难。
-- 受伤用 apply_damage，恢复和消耗用 update_status，充分休息用 rest，战斗顺序用 combat。
+- 受伤用 apply_damage（也可填战斗中已登记的敌人名），恢复和消耗用 update_status（限时状态可通过 condition_rounds 传入轮数自动倒计时），充分休息用 rest，战斗用 combat start 登记敌人的 hp 和 armor 并按 combat next 推进。
 - 换地点用 set_scene，重要发现用 give_clue，只有某人知道的事用 whisper，玩家不该知道成败时用暗骰。
 - 得到结果后按成败继续叙述，不要在正文里重复数字。

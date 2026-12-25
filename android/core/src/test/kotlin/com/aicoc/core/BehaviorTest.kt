@@ -251,12 +251,14 @@ class EngineTest {
     }
 
     @Test fun sanityInjuryAndCombat() = runBlocking {
-        // 失败 99；损失 6；智力 11 成功；疯狂 4 轮
-        var t = Fixture(listOf(9, 9, 6, 1, 1, 4))
+        // 失败 99；损失 6；智力 11 成功；疯狂症状 4（偏执猜忌）；疯狂 4 轮
+        var t = Fixture(listOf(9, 9, 6, 1, 1, 4, 4))
         val text = t.act("san_check", """{"investigator":"林默","loss":"1/1D6"}""")
         has("理智 60 → 54", text)
+        has("偏执猜忌", text)
         has("持续 4 轮", text)
         assertEquals(Triple(54, 6, Sanity.Temporary), Triple(t.p1.san, t.p1.sanLostToday, t.p1.sanity))
+        assertEquals(4, t.p1.conditionRounds?.get("疯狂发作：偏执猜忌"))
 
         t = Fixture(listOf(6, 9, 9))
         has("昏迷", t.act("apply_damage", """{"investigator":"林默","damage":"1D6"}"""))
@@ -762,5 +764,126 @@ class DataTest {
 
         store.deleteGame("g")
         assertNull(store.setting<com.aicoc.core.play.GameUsage>("usage:g"))
+    }
+
+    @Test
+    fun combatEnemiesFirearmTimedStatusAndPins() = runBlocking {
+        val store = memoryStore()
+        val gun = Weapon(".38 左轮", "射击:手枪", "1D10", ammo = "6", malfunction = "96")
+        val c1 = Character.create("沈砚秋", Attrs(DEX = 60, STR = 60, SIZ = 60, CON = 60, INT = 60, POW = 60, EDU = 60, APP = 60),
+            skills = mapOf("射击:手枪" to 70, "侦查" to 65)).copy(id = "c1", weapons = listOf(gun))
+        val c2 = Character.create("顾长风", Attrs(DEX = 80, STR = 60, SIZ = 60, CON = 60, INT = 60, POW = 60, EDU = 60, APP = 60)).copy(id = "c2")
+        store.save(c1)
+        store.save(c2)
+        store.save(Game("g", "战斗局", listOf(Seat(Seat.KP, "KP", Control.Local), Seat("p1", "我", Control.Local, c1), Seat("p2", "AI", Control.Ai, c2))))
+        val s = Services(store, MemorySecrets(), okhttp3.OkHttpClient(), MockLlm { _, _ -> Reply("好。") }.client(MemorySecrets()))
+        s.setPrefs(Prefs(manualRoll = false))
+        val t = HostTable.open(s, "g")
+
+        t.togglePin("c1", "侦查")
+        t.togglePin("c1", "射击:手枪")
+        assertEquals(listOf("侦查", "射击:手枪"), t.pinnedSkills("c1"))
+        t.togglePin("c1", "侦查")
+        assertEquals(listOf("射击:手枪"), t.pinnedSkills("c1"))
+
+        val startMsg = t.session.act("combat", kotlinx.serialization.json.buildJsonObject {
+            put("action", kotlinx.serialization.json.JsonPrimitive("start"))
+            put("npcs", json.parseToJsonElement("""[{"name":"食尸鬼","dex":50,"hp":50,"armor":1}]"""))
+        })
+        has("顾长风", startMsg)
+        val kpEnemy = t.session.state.combat!!.order.single { it.seatId == null }
+        assertEquals(listOf(50, 50, 1, "未受伤"), listOf(kpEnemy.hp, kpEnemy.hpMax, kpEnemy.armor, kpEnemy.injury))
+        val plEnemy = com.aicoc.core.net.logForDevice(t.session.log, "p1").filterIsInstance<CombatEvent>().last().combat!!.order.single { it.seatId == null }
+        assertNull(plEnemy.hp)
+        assertNull(plEnemy.hpMax)
+        assertNull(plEnemy.armor)
+        assertEquals("未受伤", plEnemy.injury)
+
+        val dmgMsg = t.session.act("apply_damage", kotlinx.serialization.json.buildJsonObject {
+            put("investigator", kotlinx.serialization.json.JsonPrimitive("食尸鬼"))
+            put("damage", kotlinx.serialization.json.JsonPrimitive("26"))
+        })
+        has("护甲挡下 1 点", dmgMsg)
+        has("失去 25 点生命", dmgMsg)
+        has("剩余 25/50", dmgMsg)
+        has("重伤", dmgMsg)
+
+        t.session.act("attack", kotlinx.serialization.json.buildJsonObject {
+            put("investigator", kotlinx.serialization.json.JsonPrimitive("p1"))
+            put("weapon", kotlinx.serialization.json.JsonPrimitive(".38 左轮"))
+            put("target", kotlinx.serialization.json.JsonPrimitive("食尸鬼"))
+            put("shots", kotlinx.serialization.json.JsonPrimitive(2))
+            put("mode", kotlinx.serialization.json.JsonPrimitive("multi"))
+        })
+        assertEquals(4, t.session.state.status.getValue("p1").ammo?.get(".38 左轮"))
+        val reloadMsg = t.session.act("attack", kotlinx.serialization.json.buildJsonObject {
+            put("investigator", kotlinx.serialization.json.JsonPrimitive("p1"))
+            put("weapon", kotlinx.serialization.json.JsonPrimitive(".38 左轮"))
+            put("target", kotlinx.serialization.json.JsonPrimitive("食尸鬼"))
+            put("reload", kotlinx.serialization.json.JsonPrimitive(true))
+        })
+        has("6/6", reloadMsg)
+        assertEquals(6, t.session.state.status.getValue("p1").ammo?.get(".38 左轮"))
+
+        t.session.act("update_status", kotlinx.serialization.json.buildJsonObject {
+            put("investigator", kotlinx.serialization.json.JsonPrimitive("p1"))
+            put("add_conditions", json.parseToJsonElement("""["中毒:1"]"""))
+        })
+        t.session.act("combat", kotlinx.serialization.json.buildJsonObject {
+            put("action", kotlinx.serialization.json.JsonPrimitive("update"))
+            put("target", kotlinx.serialization.json.JsonPrimitive("食尸鬼"))
+            put("condition_rounds", json.parseToJsonElement("""{"眩晕":1}"""))
+        })
+        t.session.act("combat", kotlinx.serialization.json.buildJsonObject { put("action", kotlinx.serialization.json.JsonPrimitive("next")) })
+        assertNull(t.currentCombatAiMate(t.session.state))
+        fails<CocException> { t.advance() }
+        t.session.act("combat", kotlinx.serialization.json.buildJsonObject { put("action", kotlinx.serialization.json.JsonPrimitive("next")) })
+        val nextMsg = t.session.act("combat", kotlinx.serialization.json.buildJsonObject { put("action", kotlinx.serialization.json.JsonPrimitive("next")) })
+        has("第 2 轮", nextMsg)
+        has("中毒", nextMsg)
+        has("眩晕", nextMsg)
+        assertFalse("中毒" in t.session.state.status.getValue("p1").conditions)
+        assertNull(t.session.state.status.getValue("p1").conditionRounds)
+        assertNull(t.session.state.combat!!.order.single { it.seatId == null }.conditionRounds)
+        assertEquals("p2", t.currentCombatAiMate(t.session.state)?.id)
+    }
+
+    @Test
+    fun combatAiMateOrderAndRpgArmorWear() = runBlocking {
+        val store = memoryStore()
+        val c1 = Character.create("沈砚秋", Attrs(DEX = 90)).copy(id = "c1")
+        val c2 = Character.create("顾长风", Attrs(DEX = 50)).copy(id = "c2")
+        store.save(c1)
+        store.save(c2)
+        store.save(Game("g", "顺序局", listOf(Seat(Seat.KP, "KP", Control.Ai), Seat("p1", "我", Control.Local, c1), Seat("p2", "AI", Control.Ai, c2))))
+        store.save(com.aicoc.core.llm.LlmProfile("m1", "模拟", baseUrl = "http://mock/v1", model = "mock-1"))
+        val mock = MockLlm { r, _ -> if ("跑团里扮演调查员" in r.body) Reply("AI行动。") else Reply("KP回应。") }
+        val s = Services(store, MemorySecrets(), okhttp3.OkHttpClient(), mock.client(MemorySecrets()))
+        s.setPrefs(Prefs(manualRoll = false))
+        val t = HostTable.open(s, "g")
+        t.session.act("combat", kotlinx.serialization.json.buildJsonObject { put("action", kotlinx.serialization.json.JsonPrimitive("start")) })
+        t.say("p1", Channel.Action, "我先观察四周", false)
+        assertFalse("AI行动。" in texts(t.view.log))
+        t.session.act("combat", kotlinx.serialization.json.buildJsonObject { put("action", kotlinx.serialization.json.JsonPrimitive("next")) })
+        assertEquals("p2", t.currentCombatAiMate(t.session.state)?.id)
+        t.advance()
+        assertTrue("AI行动。" in texts(t.view.log))
+
+        store.installSamples(RuleSystem.Cpred)
+        val cpCard = store.characters().first { it.system == RuleSystem.Cpred }
+        store.save(Game("gc", "CP", listOf(Seat(Seat.KP, "KP", Control.Local), Seat("p1", "我", Control.Local, cpCard)), system = RuleSystem.Cpred))
+        val tc = HostTable.open(s, "gc")
+        tc.session.act("combat", kotlinx.serialization.json.buildJsonObject {
+            put("action", kotlinx.serialization.json.JsonPrimitive("start"))
+            put("npcs", json.parseToJsonElement("""[{"name":"安保","initiative":4,"hp":25,"sp":7,"head_sp":7}]"""))
+        })
+        val res = tc.session.act("apply_damage", kotlinx.serialization.json.buildJsonObject {
+            put("character", kotlinx.serialization.json.JsonPrimitive("安保"))
+            put("damage", kotlinx.serialization.json.JsonPrimitive("12"))
+        })
+        has("失去 5 点生命", res)
+        has("护甲磨损为 6", res)
+        val npc = tc.session.state.combat!!.order.single { it.seatId == null }
+        assertEquals(Triple(20, 6, 7), Triple(npc.hp, npc.armor, npc.headArmor))
     }
 }

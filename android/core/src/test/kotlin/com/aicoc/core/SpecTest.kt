@@ -84,6 +84,11 @@ class SpecTest {
         "sanCheck" -> out(Rules.sanCheck(x.int("san"), x.int("dayStartSan"), x.int("lostToday"), x.at("loss"), x.int("bonus"), r))
         "applyDamage" -> out(Rules.applyDamage(x.int("hp"), x.int("hpMax"), x.at("majorWound"), x.int("damage"), x.int("armor")))
         "improveSkill" -> out(Rules.improveSkill(x.jsonPrimitive.int, r))
+        "enemyInjury" -> out(Rules.enemyInjury(x.int("hp"), x.int("hpMax")))
+        "cocDamage" -> out(Rules.cocDamage(x.at("expr"), x.at("db"), x.at("extreme"), x.at("impale"), r))
+        "cocFirearm" -> out(Rules.cocFirearm(x.int("skill"), x.at("difficulty"), x.int("bonus"), x.int("malfunction"), x.at("mode"), x.int("shots"), r))
+        "rollMadness" -> out(Rules.rollMadness(r))
+        "tickConditions" -> out(Rules.tickConditions(x.at("conditions"), x.opt("rounds")))
 
         "normalizeSkill" -> {
             val name = Skills.normalize(x.s)

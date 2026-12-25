@@ -646,6 +646,142 @@ public class PlayTests : IDisposable
         s.Store.DeleteGame("g");
         Assert.Null(s.Store.Setting<GameUsage>("usage:g"));
     });
+
+    [Fact]
+    public Task CombatEnemiesFirearmMadnessTimedStatusAndPins() => Pump.Run(async () =>
+    {
+        var store = NewStore();
+        var gun = new Weapon { Name = ".38 左轮", Skill = "射击:手枪", Damage = "1D10", Ammo = "6", Malfunction = "96" };
+        var card1 = Character.Create("沈砚秋", new Attrs { DEX = 60, STR = 60, SIZ = 60, CON = 60, INT = 60, POW = 60, EDU = 60, APP = 60 },
+            skills: new() { ["射击:手枪"] = 70, ["侦查"] = 65 }) with { Id = "c1", Weapons = [gun] };
+        var card2 = Character.Create("顾长风", new Attrs { DEX = 80, STR = 60, SIZ = 60, CON = 60, INT = 60, POW = 60, EDU = 60, APP = 60 }) with { Id = "c2" };
+        store.Save(card1);
+        store.Save(card2);
+        store.Save(new Game { Id = "g", Title = "战斗局", Seats = [new() { Id = Seat.KpId, Name = "KP", Control = Control.Local }, new() { Id = "p1", Name = "我", Character = card1 }, new() { Id = "p2", Name = "AI", Control = Control.Ai, Character = card2 }] });
+        var services = new Services(store, new MemorySecrets(), new(new MockLlm((_, _) => new("好。")), new MemorySecrets()));
+        services.SetPrefs(services.Prefs with { ManualRoll = false });
+        using var t = new HostTable(services, "g");
+
+        // 1. 常用检定固定与取消固定
+        t.TogglePin("c1", "侦查");
+        t.TogglePin("c1", "射击:手枪");
+        Assert.Equal(["侦查", "射击:手枪"], t.PinnedSkills("c1"));
+        t.TogglePin("c1", "侦查");
+        Assert.Equal(["射击:手枪"], t.PinnedSkills("c1"));
+
+        // 2. 敌人数值入账与隐私过滤
+        var startMsg = await t.Session.Act("combat", new()
+        {
+            ["action"] = "start",
+            ["npcs"] = System.Text.Json.Nodes.JsonNode.Parse("""[{"name":"食尸鬼","dex":50,"hp":50,"armor":1}]"""),
+        });
+        Assert.Contains("顾长风", startMsg);
+        var kpEnemy = t.Session.State.Combat!.Order.Single(x => x.SeatId is null);
+        Assert.Equal((50, 50, 1, "未受伤"), (kpEnemy.Hp, kpEnemy.HpMax, kpEnemy.Armor, kpEnemy.Injury));
+        var dev = GameLog.ForDevice(t.Session.Log, "p1");
+        var plEnemy = dev.OfType<CombatEvent>().Last().Combat!.Order.Single(x => x.SeatId is null);
+        Assert.Null(plEnemy.Hp);
+        Assert.Null(plEnemy.HpMax);
+        Assert.Null(plEnemy.Armor);
+        Assert.Equal("未受伤", plEnemy.Injury);
+
+        // 3. apply_damage 直接打击敌人并自动扣除护甲与血量
+        var dmgMsg = await t.Session.Act("apply_damage", new() { ["investigator"] = "食尸鬼", ["damage"] = "26" });
+        Assert.Contains("护甲挡下 1 点", dmgMsg);
+        Assert.Contains("失去 25 点生命", dmgMsg);
+        Assert.Contains("剩余 25/50", dmgMsg);
+        Assert.Contains("重伤", dmgMsg);
+
+        // 4. COC7 attack：射击消耗弹药、装填弹药
+        await t.Session.Act("attack", new() { ["investigator"] = "p1", ["weapon"] = ".38 左轮", ["target"] = "食尸鬼", ["shots"] = 2, ["mode"] = "multi" });
+        Assert.Equal(4, t.Session.State.Status["p1"].Ammo![".38 左轮"]);
+        var reloadMsg = await t.Session.Act("attack", new() { ["investigator"] = "p1", ["weapon"] = ".38 左轮", ["target"] = "食尸鬼", ["reload"] = true });
+        Assert.Contains("6/6", reloadMsg);
+        Assert.Equal(6, t.Session.State.Status["p1"].Ammo![".38 左轮"]);
+
+        // 5. 限时状态倒计时与跨轮自动解除
+        await t.Session.Act("update_status", new() { ["investigator"] = "p1", ["add_conditions"] = new System.Text.Json.Nodes.JsonArray("中毒:1") });
+        Assert.Equal(1, t.Session.State.Status["p1"].ConditionRounds!["中毒"]);
+        await t.Session.Act("combat", new() { ["action"] = "update", ["target"] = "食尸鬼", ["condition_rounds"] = System.Text.Json.Nodes.JsonNode.Parse("""{"眩晕":1}""") });
+
+        // 轮转到新一轮（顾长风→沈砚秋→食尸鬼→新一轮顾长风）
+        await t.Session.Act("combat", new() { ["action"] = "next" });
+        Assert.Null(t.CurrentCombatAiMate(t.Session.State));
+        await Assert.ThrowsAsync<CocException>(() => t.Advance());
+        await t.Session.Act("combat", new() { ["action"] = "next" });
+        var nextRoundMsg = await t.Session.Act("combat", new() { ["action"] = "next" });
+        Assert.Contains("第 2 轮", nextRoundMsg);
+        Assert.Contains("中毒", nextRoundMsg);
+        Assert.Contains("眩晕", nextRoundMsg);
+        Assert.DoesNotContain("中毒", t.Session.State.Status["p1"].Conditions);
+        Assert.Null(t.Session.State.Status["p1"].ConditionRounds);
+        Assert.Null(t.Session.State.Combat!.Order.Single(x => x.SeatId is null).ConditionRounds);
+
+        // 真人 KP 下战斗中轮到 AI 队友时 CurrentCombatAiMate 正确指向它
+        Assert.Equal("p2", t.CurrentCombatAiMate(t.Session.State)?.Id);
+    });
+
+    [Fact]
+    public Task CombatAiMateFollowsTurnOrder() => Pump.Run(async () =>
+    {
+        var store = NewStore();
+        var c1 = Character.Create("沈砚秋", new Attrs { DEX = 90 }) with { Id = "c1" };
+        var c2 = Character.Create("顾长风", new Attrs { DEX = 50 }) with { Id = "c2" };
+        store.Save(c1);
+        store.Save(c2);
+        store.Save(new Game { Id = "g", Title = "顺序局", Seats = [new() { Id = Seat.KpId, Name = "KP", Control = Control.Ai }, new() { Id = "p1", Name = "我", Character = c1 }, new() { Id = "p2", Name = "AI", Control = Control.Ai, Character = c2 }] });
+        store.Save(new LlmProfile { Id = "m1", Name = "模拟", BaseUrl = "http://mock/v1", Model = "mock-1" });
+        var mock = new MockLlm((r, _) =>
+        {
+            var sys = r.Json["messages"]![0]!["content"]!.ToString();
+            return sys.Contains("跑团里扮演调查员") ? new("AI行动。") : new("KP回应。");
+        });
+        var s = new Services(store, new MemorySecrets(), new(mock, new MemorySecrets()));
+        s.SetPrefs(s.Prefs with { ManualRoll = false });
+        using var t = new HostTable(s, "g");
+        await t.Session.Act("combat", new() { ["action"] = "start" });
+        // 现在轮到沈砚秋（真人），她行动时顾长风（AI）不应抢跑
+        await t.Say("p1", Channel.Action, "我先观察四周", false);
+        Assert.DoesNotContain("AI行动。", Texts(t.View.Log));
+        // 切到顾长风回合后再推进，顾长风才会行动
+        await t.Session.Act("combat", new() { ["action"] = "next" });
+        Assert.Equal("p2", t.CurrentCombatAiMate(t.Session.State)?.Id);
+        await t.Advance();
+        Assert.Contains("AI行动。", Texts(t.View.Log));
+    });
+
+    [Fact]
+    public Task RpgCombatEnemyDamageAndArmorWear() => Pump.Run(async () =>
+    {
+        var store = NewStore();
+        store.InstallSamples(RuleSystem.Dnd5e);
+        store.InstallSamples(RuleSystem.Cpred);
+        var dndCard = store.Characters().First(c => c.System == RuleSystem.Dnd5e);
+        store.Save(new Game { Id = "gd", Title = "DND", System = RuleSystem.Dnd5e, Seats = [new() { Id = Seat.KpId, Name = "KP", Control = Control.Local }, new() { Id = "p1", Name = "我", Character = dndCard }] });
+        var services = new Services(store, new MemorySecrets(), new(new MockLlm((_, _) => new("好。")), new MemorySecrets()));
+        services.SetPrefs(services.Prefs with { ManualRoll = false });
+        using (var t = new HostTable(services, "gd"))
+        {
+            await t.Session.Act("combat", new() { ["action"] = "start", ["npcs"] = System.Text.Json.Nodes.JsonNode.Parse("""[{"name":"地精","initiative":0,"hp":10,"ac":15}]""") });
+            var res = await t.Session.Act("apply_damage", new() { ["character"] = "地精", ["damage"] = "6" });
+            Assert.Contains("剩余 4/10", res);
+            Assert.Contains("重伤", res);
+            Assert.Equal(15, t.Session.State.Combat!.Order.Single(x => x.SeatId is null).Armor);
+        }
+
+        // Cyberpunk RED 护甲磨损
+        var cpCard = store.Characters().First(c => c.System == RuleSystem.Cpred);
+        store.Save(new Game { Id = "gc", Title = "CP", System = RuleSystem.Cpred, Seats = [new() { Id = Seat.KpId, Name = "KP", Control = Control.Local }, new() { Id = "p1", Name = "我", Character = cpCard }] });
+        using (var t = new HostTable(services, "gc"))
+        {
+            await t.Session.Act("combat", new() { ["action"] = "start", ["npcs"] = System.Text.Json.Nodes.JsonNode.Parse("""[{"name":"安保","initiative":4,"hp":25,"sp":7,"head_sp":7}]""") });
+            var res = await t.Session.Act("apply_damage", new() { ["character"] = "安保", ["damage"] = "12" });
+            Assert.Contains("失去 5 点生命", res);
+            Assert.Contains("护甲磨损为 6", res);
+            var npc = t.Session.State.Combat!.Order.Single(x => x.SeatId is null);
+            Assert.Equal((20, 6, 7), (npc.Hp, npc.Armor, npc.HeadArmor));
+        }
+    });
 }
 
 internal static class FallbackTestExt

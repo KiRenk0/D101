@@ -81,10 +81,32 @@ data class Seat(
 }
 
 @Serializable
-data class Combatant(val id: String, val name: String, val dex: Int, val seatId: String? = null)
+data class Combatant(
+    val id: String,
+    val name: String,
+    val dex: Int,
+    val seatId: String? = null,
+    val hp: Int? = null,
+    val hpMax: Int? = null,
+    val armor: Int? = null,
+    val headArmor: Int? = null,
+    val injury: String? = null,
+    val conditions: List<String>? = null,
+    val conditionRounds: Map<String, Int>? = null,
+) {
+    /** 非 KP 视角下隐藏敌人的精确生命与护甲，仅保留伤势等级。 */
+    fun publicFor(viewer: String): Combatant {
+        if (viewer == Seat.KP || seatId != null) return this
+        if (hp == null && hpMax == null && armor == null && headArmor == null) return this
+        val nextInjury = if (hp != null && hpMax != null && hpMax > 0) Rules.enemyInjury(hp, hpMax) else injury
+        return copy(hp = null, hpMax = null, armor = null, headArmor = null, injury = nextInjury)
+    }
+}
 
 @Serializable
-data class Combat(val round: Int, val turn: Int, val order: List<Combatant>)
+data class Combat(val round: Int, val turn: Int, val order: List<Combatant>) {
+    fun publicFor(viewer: String): Combat = if (viewer == Seat.KP) this else copy(order = order.map { it.publicFor(viewer) })
+}
 
 @Serializable
 data class Scene(val title: String, val description: String, val time: String? = null)
@@ -105,6 +127,8 @@ data class StatusPatch(
     val dayStartSan: Int? = null,
     val sanLostToday: Int? = null,
     val conditions: List<String>? = null,
+    val conditionRounds: Map<String, Int>? = null,
+    val ammo: Map<String, Int>? = null,
     val skills: Map<String, Int>? = null,
     val ticked: List<String>? = null,
     val items: List<String>? = null,
@@ -112,7 +136,10 @@ data class StatusPatch(
 ) {
     fun applyTo(s: Status) = Status(
         hp ?: s.hp, mp ?: s.mp, san ?: s.san, luck ?: s.luck, majorWound ?: s.majorWound, life ?: s.life, sanity ?: s.sanity,
-        dayStartSan ?: s.dayStartSan, sanLostToday ?: s.sanLostToday, conditions ?: s.conditions, skills ?: s.skills, ticked ?: s.ticked, items ?: s.items, rpg ?: s.rpg,
+        dayStartSan ?: s.dayStartSan, sanLostToday ?: s.sanLostToday, conditions ?: s.conditions,
+        if (conditionRounds == null) s.conditionRounds else conditionRounds.ifEmpty { null },
+        if (ammo == null) s.ammo else ammo.ifEmpty { null },
+        skills ?: s.skills, ticked ?: s.ticked, items ?: s.items, rpg ?: s.rpg,
     )
 }
 
@@ -215,6 +242,7 @@ data class SceneEvent(
 @SerialName("combat")
 data class CombatEvent(
     val combat: Combat? = null,
+    val note: String? = null,
     override val vis: Visibility = Visibility.Public, override val by: String = KP, override val id: String = "", override val seq: Int = 0, override val ts: Long = 0,
 ) : GameEvent() {
     override fun stamped(id: String, seq: Int, ts: Long, by: String, vis: Visibility) = copy(id = id, seq = seq, ts = ts, by = by, vis = vis)

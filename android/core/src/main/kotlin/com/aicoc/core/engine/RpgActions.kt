@@ -143,19 +143,26 @@ internal object RpgActions {
         val seat = seat(a)
         val w = findWeapon(seat, a.str("weapon"))
         val target = a.str("target")
+        val enemy = Actions.findEnemy(state(), target)
         val me = seat.displayName
         val c = seat.character!!
         val value = { RpgRules.weaponHit(c, w, statusOf(seat)) }
         val damage = RpgRules.weaponDamage(c, w)
         Dice.range(damage)
         if (system == RuleSystem.Dnd5e) {
-            val hit = roll(seat, Roll(a.int("target_ac", 1, 40), mode(a), a.int("modifier", -20, 20, 0), attack = true, reason = "攻击$target"), value)
+            val ac = if (a.has("target_ac")) a.int("target_ac", 1, 40) else enemy?.armor ?: throw CocException("请提供目标护甲等级 target_ac，或在开战时登记${target}的 ac")
+            val hit = roll(seat, Roll(ac, mode(a), a.int("modifier", -20, 20, 0), attack = true, reason = "攻击$target"), value)
             val line = "${me}用${w.name}攻击$target：${RpgRules.describe(hit)}"
             if (!hit.success) return "$line，没有命中"
             val crit = hit.outcome == Outcome.Critical
             val d = Dice.roll(if (crit) RpgRules.doubleDice(damage) else damage, rng)
+            val dmg = maxOf(0, d.total)
             emit(listOf(RollEvent("${w.name}伤害${if (crit) "（重击）" else ""}", d)))
-            return "$line，造成 ${maxOf(0, d.total)} 点伤害，请从${target}的生命中扣除"
+            if (enemy?.hp != null) {
+                val hurtLine = Actions.hurtEnemy(this, enemy, dmg, null)
+                if (hurtLine.isNotEmpty()) return "$line，造成 $dmg 点伤害。$hurtLine"
+            }
+            return "$line，造成 $dmg 点伤害，请从${target}的生命中扣除"
         }
         val head = a.bool("head")
         val modifier = a.int("modifier", -20, 20, 0) - if (head) 8 else 0
@@ -163,7 +170,8 @@ internal object RpgActions {
         val defense = a.optInt("defense_base", 0, 40)
         if (defense == null && !a.has("dv")) throw CocException("远程攻击需要 dv，近战攻击需要 defense_base")
         var dv = if (defense == null) a.int("dv", 1, 60) else 0
-        val armor = a.optInt("target_sp", 0, 30)
+        val explicitSp = a.optInt("target_sp", 0, 30)
+        val armor = explicitSp ?: if (head) enemy?.headArmor ?: enemy?.armor else enemy?.armor
         val lines = mutableListOf<String>()
         if (defense != null) {
             val dodge = RpgRules.d10(defense, "", null, rng)
@@ -177,7 +185,10 @@ internal object RpgActions {
         val d = Dice.roll(damage, rng)
         emit(listOf(RollEvent("${w.name}伤害", d)))
         val injury = RpgRules.isCriticalInjury(d)
-        if (armor != null) {
+        if (enemy?.hp != null) {
+            val hurtLine = Actions.hurtEnemy(this, enemy, d.total, explicitSp, head = head, halfArmor = melee(w), critical = injury)
+            lines += "伤害 ${d.total}。$hurtLine"
+        } else if (armor != null) {
             val real = if (melee(w)) (armor + 1) / 2 else armor
             val through = maxOf(0, d.total - real) * if (head) 2 else 1
             lines += "伤害 ${d.total}，护甲挡下 ${minOf(real, d.total)}，${target}实际失去 ${through + if (injury) 5 else 0} 点生命${if (through > 0 && armor > 0) "，护甲值降为 ${armor - 1}" else ""}"
@@ -228,12 +239,20 @@ internal object RpgActions {
     }
 
     private suspend fun ActionContext.damage(a: Args): String {
-        val seat = seat(a)
+        val who = a.str("character")
         val half = a.bool("half")
         val head = a.bool("head")
         val ignore = a.bool("ignore_armor")
         val armor = a.int("armor", 0, 999, 0)
+        val hasArmor = a.has("armor")
         val reason = a.str("reason", "")
+        val seat = try { Actions.findSeat(state(), who) } catch (e: CocException) {
+            val enemy = Actions.findEnemy(state(), who)?.takeIf { it.hp != null } ?: throw e
+            val dr = Dice.roll(a.str("damage"), rng)
+            if (dr.groups.isNotEmpty()) emit(listOf(RollEvent("对${enemy.name}的伤害", dr)))
+            val crit = system == RuleSystem.Cpred && RpgRules.isCriticalInjury(dr)
+            return Actions.hurtEnemy(this, enemy, dr.total, if (system == RuleSystem.Custom && hasArmor) armor else null, half, head, ignoreArmor = ignore, critical = crit)
+        }
         val d = Dice.roll(a.str("damage"), rng)
         val o = HurtOptions(head, ignore, critical = system == RuleSystem.Cpred && RpgRules.isCriticalInjury(d), reduce = if (system == RuleSystem.Custom) armor else 0)
         return seat.displayName + hurt(seat, d, o, reason, if (half) d.total / 2 else d.total)
@@ -249,6 +268,7 @@ internal object RpgActions {
         val wanted = a.map("resources")
         val addC = a.list("add_conditions")
         val delC = a.list("remove_conditions")
+        val condRounds = a.map("condition_rounds")
         val addI = a.list("add_items")
         val delI = a.list("remove_items")
         val repair = a.bool("repair_armor")
@@ -292,9 +312,14 @@ internal object RpgActions {
             notes += "幸运 ${st.luck} → $to"
             set = set.copy(luck = to)
         }
-        if ((addC + delC).isNotEmpty()) set = set.copy(conditions = ((st.conditions - delC.toSet()) + addC).distinct())
+        if ((addC + delC).isNotEmpty() || condRounds.isNotEmpty()) {
+            val m = Actions.mergeConditions(st.conditions, st.conditionRounds, addC, delC, condRounds)
+            set = set.copy(conditions = m.conditions, conditionRounds = m.rounds ?: if (st.conditionRounds == null) null else emptyMap())
+            if (m.added.isNotEmpty()) notes += "状态：${m.added.joinToString("、")}"
+            if (m.removed.isNotEmpty()) notes += "解除：${m.removed.joinToString("、")}"
+        }
         if ((addI + delI).isNotEmpty()) set = set.copy(items = (st.items - delI.toSet()) + addI)
-        for ((label, xs) in listOf("获得" to addI, "失去" to delI, "状态" to addC, "解除" to delC)) if (xs.isNotEmpty()) notes += "$label：${xs.joinToString("、")}"
+        for ((label, xs) in listOf("获得" to addI, "失去" to delI)) if (xs.isNotEmpty()) notes += "$label：${xs.joinToString("、")}"
         // 失去生命的部分已经单独写过日志
         val shown = if (hp < 0) notes.drop(1) else listOf(reason) + notes
         if (set != StatusPatch()) emit(listOf(change(seat, set, shown.filter { it.isNotEmpty() }.joinToString("；"))))
@@ -327,10 +352,10 @@ internal object RpgActions {
     /** 掷先攻。NPC 只给加值，由系统掷骰。 */
     fun initiative(ctx: ActionContext, a: Args): List<Combatant> {
         val s = ctx.state()
-        val npcs = a.objects("npcs").mapIndexed { i, n -> Triple("npc$i", n.str("name"), n.int("initiative", -99, 99, 0)) }
+        val npcArgs = a.objects("npcs")
         val order = s.investigators.filter { s.status.getValue(it.id).life == LifeState.Ok }
             .map { Combatant(it.id, it.displayName, RpgRules.initiative(it.character!!, s.status[it.id], ctx.rng).total, it.id) } +
-            npcs.map { (id, name, bonus) -> Combatant(id, name, ctx.rng(if (ctx.system == RuleSystem.Cpred) 10 else 20) + bonus) }
+            npcArgs.mapIndexed { i, n -> Actions.makeNpc(ctx.system, "npc$i", n, ctx.rng(if (ctx.system == RuleSystem.Cpred) 10 else 20) + n.int("initiative", -99, 99, 0)) }
         return order.sortedByDescending { it.dex }
     }
 }

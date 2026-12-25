@@ -263,7 +263,28 @@ public sealed class PlayPage : PageView
         }
         if (s.Combat is not { } f) return;
         _party.Children.Add(Ui.Box(Ui.Col(4, [Ui.Text($"战斗 第 {f.Round} 轮", 14, true),
-            .. f.Order.Select((x, i) => Ui.Text($"{(i == f.Turn ? "▶ " : "　 ")}{x.Name}　{x.Dex}", 13, i == f.Turn, i == f.Turn ? "Mark" : "Ink"))]), "Panel2", null, 12, 6));
+            .. f.Order.Select((x, i) =>
+            {
+                var detail = "";
+                if (x.SeatId is null)
+                {
+                    var parts = new List<string>();
+                    if (_t.IsKp && x.Hp is { } hp && x.HpMax is { } hm) parts.Add($"生命 {hp}/{hm}");
+                    if (_t.IsKp && x.Armor is { } ar)
+                        parts.Add(s.Seats.Find(st => st.Character is not null)?.Character?.System switch
+                        {
+                            RuleSystem.Dnd5e => $"AC {ar}",
+                            RuleSystem.Cpred => x.HeadArmor is { } ha && ha != ar ? $"SP {ar}/头{ha}" : $"SP {ar}",
+                            _ => $"护甲 {ar}",
+                        });
+                    var inj = x.Hp is { } h2 && x.HpMax is { } m2 && m2 > 0 ? Rules.EnemyInjury(h2, m2) : x.Injury;
+                    if (!string.IsNullOrEmpty(inj) && (_t.IsKp || inj != "未受伤")) parts.Add(inj);
+                    if (x.Conditions is { Count: > 0 } cs) parts.Add(string.Join('、', cs.Select(cn => Status.FormatCondition(cn, x.ConditionRounds))));
+                    if (parts.Count > 0) detail = $"　{string.Join(" · ", parts)}";
+                }
+                var num = x.SeatId is null && !_t.IsKp ? "" : $"　{x.Dex}";
+                return Ui.Text($"{(i == f.Turn ? "▶ " : "　 ")}{x.Name}{num}{detail}", 13, i == f.Turn, i == f.Turn ? "Mark" : "Ink");
+            })]), "Panel2", null, 12, 6));
     }
 
     private static Grid Bar(string label, int value, int max, string color)
@@ -403,8 +424,8 @@ public sealed class PlayPage : PageView
             StatusEvent e => Small(Ui.Text($"{Who(e.SeatId)}：{e.Note}", 13)),
             ClueEvent e => Ui.Note(Ui.Col(2, Ui.Text($"发现线索　{e.Title}", 14, true), Ui.Text(e.Text).Story())),
             SceneEvent e => SceneLine(e),
-            CombatEvent { Combat: { } c } => Small(Ui.Text($"战斗第 {c.Round} 轮，轮到 {c.Order[c.Turn].Name}", 13)),
-            _ => Small(Ui.Text("战斗结束", 13)),
+            CombatEvent e => Small(Ui.Text(!string.IsNullOrEmpty(e.Note) ? e.Note : e.Combat is { } c ? $"战斗第 {c.Round} 轮，轮到 {c.Order[c.Turn].Name}" : "战斗结束", 13)),
+            _ => Small(Ui.Text("", 13)),
         };
         if (!ev.Vis.IsPublic)
             body = Ui.Col(4, body, Ui.Row(Ui.Text(ev.Vis.IsKp ? "仅 KP 可见" : $"仅 {only} 可见", 12, color: "Mark"), shared ? Ui.Btn("收起", () => Reveal(ev.Id, false)) : null));
@@ -511,6 +532,7 @@ internal sealed class Composer
     private readonly HostTable? _host;
     private readonly Action _onSend;
     private readonly Flow _tools = new() { Spacing = 6 };
+    private readonly Flow _pins = new() { Spacing = 6 };
     private readonly UiTextBox _text, _npc;
     private readonly UiButton _send;
     private readonly Flow _dice;
@@ -547,7 +569,8 @@ internal sealed class Composer
         expr.Width = 110;
         _dice = Ui.Row([.. new[] { "1D100", "1D20", "1D10", "1D8", "1D6", "1D4", "1D3" }.Select(x => Ui.Btn(x, () => _t.Roll(x))), expr, Ui.Btn("掷", () => _t.Roll(expr.Text))]);
         _dice.Visibility = Visibility.Collapsed;
-        View = new Border { Child = Ui.Col(8, _tools, _dice, Ui.Row(_text.Grow(160), _send)), Padding = new(16, 10, 16, 12) };
+        _pins.Visibility = Visibility.Collapsed;
+        View = new Border { Child = Ui.Col(8, _pins, _tools, _dice, Ui.Row(_text.Grow(160), _send)), Padding = new(16, 10, 16, 12) };
         _save.Tick += (_, _) => Save();
         _saved = t.Unsent;
         if (_saved is not null) Put(_saved);
@@ -615,9 +638,34 @@ internal sealed class Composer
         var aiKp = s.Seats.Find(x => x.Id == Seat.KpId)?.Control == SeatControl.Ai;
         var last = s.Events.OfType<MessageEvent>().LastOrDefault();
         var mates = _host?.Mates.Count ?? 0;
-        var sig = $"{me?.Id}|{_mode}|{string.Join(',', s.Seats.Select(x => x.Id + x.DisplayName + x.Control))}|{_t.Busy}|{last is null}|{last?.By}|{mates}|{_host?.CanRewrite}|{_host?.TurnHasMechanics}";
+        var combatAi = _host?.CurrentCombatAiMate(s);
+        var pinList = me?.Character is { } mc ? _t.PinnedSkills(mc.Id) : [];
+        var sig = $"{me?.Id}|{_mode}|{string.Join(',', s.Seats.Select(x => x.Id + x.DisplayName + x.Control))}|{_t.Busy}|{last is null}|{last?.By}|{mates}|{combatAi?.Id}|{s.Combat is not null}|{_host?.CanRewrite}|{_host?.TurnHasMechanics}|{string.Join(',', pinList)}";
         if (sig == _sig) return;
         _sig = sig;
+        _pins.Children.Clear();
+        if (me is { Character: { } charNow } && pinList.Count > 0)
+        {
+            var stNow = s.Status[me.Id];
+            _pins.Children.Add(Ui.Muted("常用检定：", 12));
+            foreach (var sk in pinList)
+            {
+                string label;
+                try
+                {
+                    if (charNow.Rpg is null) label = $"{sk} {Sheet.Resolve(charNow, sk, stNow).Value}";
+                    else
+                    {
+                        var rv = RpgRules.Resolve(charNow, sk, stNow);
+                        label = charNow.System == RuleSystem.Dnd5e ? $"{sk} {RpgRules.Signed(rv.Modifier)}" : $"{sk} {rv.Modifier}";
+                    }
+                }
+                catch (CocException) { label = sk; }
+                _pins.Children.Add(Ui.Btn(label, () => _t.Check(me.Id, sk, _t.DefaultCheck)).Enabled(!_t.Busy));
+            }
+            _pins.Visibility = Visibility.Visible;
+        }
+        else _pins.Visibility = Visibility.Collapsed;
         _tools.Children.Clear();
         _text.IsEnabled = me is not null;
         if (me is null)
@@ -675,7 +723,14 @@ internal sealed class Composer
                 await _host.Regenerate();
             }, icon: Icon.ArrowClockwise24));
         if (aiKp && last is not null) Add(Ui.Btn("KP 继续", _t.Advance, icon: Icon.Play24).Tip("不发言，直接让 KP 继续"));
-        if (_host is not null && kp && mates > 0) Add(Ui.Btn("AI 全体行动", _host.Advance));
+        if (_host is not null && kp && mates > 0)
+        {
+            if (s.Combat is not null)
+            {
+                if (combatAi is not null) Add(Ui.Btn($"AI 行动（{combatAi.DisplayName}）", _host.Advance));
+            }
+            else Add(Ui.Btn("AI 全体行动", _host.Advance));
+        }
     }
 
     private async Task Send()

@@ -54,7 +54,10 @@ class CorrectStatusScreen(app: AppModel, private val host: HostTable, private va
     private val res = mutableStateMapOf<String, Int>().apply {
         c.rpg?.resources?.forEach { def -> put(def.name, before.rpg?.resources?.get(def.name) ?: def.cur) }
     }
-    private var conditions by mutableStateOf(before.conditions.joinToString("、"))
+    private var conditions by mutableStateOf(before.conditions.joinToString("、") { x ->
+        val r = before.conditionRounds?.get(x) ?: 0
+        if (r > 0) "$x:$r" else x
+    })
     private var items by mutableStateOf(before.items.joinToString("、"))
     private var reason by mutableStateOf("")
 
@@ -70,9 +73,18 @@ class CorrectStatusScreen(app: AppModel, private val host: HostTable, private va
                 resources = LinkedHashMap(res),
             )
         }
+        val parsedConds = mutableListOf<String>()
+        val parsedRounds = LinkedHashMap<String, Int>()
+        for (raw in splitList(conditions)) {
+            val (cn, cr) = com.aicoc.core.Rules.parseCondition(raw)
+            if (cn.isEmpty()) continue
+            if (cn !in parsedConds) parsedConds += cn
+            if (cr != null && cr > 0) parsedRounds[cn] = cr
+            else if (':' !in raw && '：' !in raw && '轮' !in raw) before.conditionRounds?.get(cn)?.let { parsedRounds[cn] = it }
+        }
         val target = before.copy(
             hp = hp, mp = mp, san = san, luck = luck, majorWound = major, life = life, sanity = sanity,
-            conditions = splitList(conditions), items = splitList(items), rpg = nextRpg,
+            conditions = parsedConds, conditionRounds = parsedRounds.ifEmpty { null }, items = splitList(items), rpg = nextRpg,
         )
         host.session.correctStatus(seat.id, target, reason)
         app.say("已修正")
@@ -115,7 +127,7 @@ class CorrectStatusScreen(app: AppModel, private val host: HostTable, private va
                 Pick("存活状态", listOf("Ok" to "正常", "Unconscious" to "昏迷", "Dying" to "濒死", "Dead" to "死亡"), life.name) { life = LifeState.valueOf(it) }
                 if (coc) Pick("神智状态", listOf("Ok" to "正常", "Temporary" to "临时疯狂", "Indefinite" to "不定期疯狂", "Permanent" to "永久疯狂"), sanity.name) { sanity = Sanity.valueOf(it) }
                 if (coc || cp) CheckRow("重伤", major, Modifier.fillMaxWidth()) { major = it }
-                Field("异常状态", conditions, placeholder = "用逗号分隔，留空为无", max = 400) { conditions = it }
+                Field("异常状态", conditions, placeholder = "用逗号分隔；限时可写 名称:轮数，如 中毒:3", max = 400) { conditions = it }
                 Field("携带物品", items, placeholder = "用逗号分隔，留空为无", max = 1000, lines = 2) { items = it }
                 Field("备注（可选）", reason, placeholder = "例如：AI 少算了治疗", max = 200) { reason = it }
             }

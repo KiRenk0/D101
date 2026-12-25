@@ -199,14 +199,104 @@
   }
  },
  {
-  "name": "apply_damage",
-  "description": "对调查员造成伤害，系统掷伤害、扣生命并判定重伤和濒死。",
+  "name": "attack",
+  "description": "调查员使用武器（或徒手）攻击目标。自动计算伤害加值、贯穿/满伤、枪械弹药、故障卡壳和连发，若目标已在战斗中登记生命则自动扣血。reload 为 true 时改为装填弹药。",
   "parameters": {
    "type": "object",
    "properties": {
     "investigator": {
      "type": "string",
      "description": "调查员姓名"
+    },
+    "weapon": {
+     "type": "string",
+     "description": "角色卡上的武器名，或“徒手”"
+    },
+    "target": {
+     "type": "string",
+     "description": "目标名称"
+    },
+    "mode": {
+     "type": "string",
+     "enum": [
+      "single",
+      "multi",
+      "auto",
+      "melee"
+     ],
+     "description": "single 单发射击；multi 多发速射；auto 全自动连发；melee 近战。留空按武器自动识别"
+    },
+    "shots": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 100,
+     "description": "速射（2–3 发）或全自动连发子弹数"
+    },
+    "difficulty": {
+     "type": "string",
+     "enum": [
+      "regular",
+      "hard",
+      "extreme"
+     ],
+     "description": "难度：普通、困难、极难，默认普通"
+    },
+    "bonus": {
+     "type": "integer",
+     "minimum": -2,
+     "maximum": 2,
+     "description": "奖励骰为正，惩罚骰为负，默认 0"
+    },
+    "impale": {
+     "type": "boolean",
+     "description": "是否为贯穿武器，留空按武器自动判断"
+    },
+    "defense": {
+     "type": "string",
+     "enum": [
+      "none",
+      "dodge",
+      "fightback"
+     ],
+     "description": "近战防守方式：none 无防守，dodge 闪避，fightback 反击"
+    },
+    "npc_skill": {
+     "type": "string",
+     "description": "近战防守方使用的技能名"
+    },
+    "npc_value": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 999,
+     "description": "近战防守方的技能值"
+    },
+    "armor": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 999,
+     "description": "目标护甲值，留空优先使用战斗队列中已登记的值"
+    },
+    "reload": {
+     "type": "boolean",
+     "description": "为 true 时仅装填该武器弹药至满，不发动攻击"
+    }
+   },
+   "required": [
+    "investigator",
+    "weapon",
+    "target"
+   ]
+  }
+ },
+ {
+  "name": "apply_damage",
+  "description": "对调查员（或战斗中已登记的敌人）造成伤害，系统掷伤害、扣生命并判定重伤/濒死或伤势等级。",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "investigator": {
+     "type": "string",
+     "description": "调查员姓名，或当前战斗中的敌人名"
     },
     "damage": {
      "type": "string",
@@ -290,8 +380,21 @@
      "type": "boolean"
     },
     "recover_sanity": {
-     "description": "疯狂状态结束",
+     "description": "疯狂状态结束，同时清除疯狂发作状态与倒计时",
      "type": "boolean"
+    },
+    "condition_rounds": {
+     "description": "限时状态的剩余轮数，如 {\"中毒\": 3}",
+     "type": "object",
+     "additionalProperties": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 999
+     }
+    },
+    "reload_weapon": {
+     "description": "装填指定武器的弹药至满",
+     "type": "string"
     },
     "reason": {
      "type": "string"
@@ -385,7 +488,7 @@
  },
  {
   "name": "combat",
-  "description": "管理战斗轮。start 按敏捷排序全部调查员与给出的 NPC；next 轮到下一位；end 结束战斗。",
+  "description": "管理战斗轮。start 按敏捷排序调查员与 NPC（可登记 hp、armor）；add 添加增援；update 修改敌人生命/护甲/状态；next 轮到下一位并在跨轮时倒数限时状态；end 结束战斗。",
   "parameters": {
    "type": "object",
    "properties": {
@@ -394,7 +497,9 @@
      "enum": [
       "start",
       "next",
-      "end"
+      "end",
+      "add",
+      "update"
      ]
     },
     "npcs": {
@@ -409,6 +514,18 @@
         "type": "integer",
         "minimum": 0,
         "maximum": 999
+       },
+       "hp": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 9999,
+        "description": "生命上限，登记后伤害自动扣除"
+       },
+       "armor": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 999,
+        "description": "护甲值"
        }
       },
       "required": [
@@ -416,6 +533,43 @@
        "dex"
       ]
      }
+    },
+    "target": {
+     "type": "string",
+     "description": "update 时要修改的敌人名"
+    },
+    "hp": {
+     "type": "integer",
+     "minimum": -999,
+     "maximum": 999,
+     "description": "update 时生命变化量，负数为扣血，正数为治疗"
+    },
+    "armor": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 999,
+     "description": "update 时设定敌人护甲"
+    },
+    "add_conditions": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "remove_conditions": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "condition_rounds": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 999
+     },
+     "description": "敌人限时状态轮数，如 {\"眩晕\": 2}"
     }
    },
    "required": [

@@ -83,13 +83,24 @@ object Prompts {
         Sanity.Permanent -> "永久疯狂"
     }
 
-    fun flags(s: Status): List<String> = (listOf(name(s.life), if (s.majorWound) "重伤" else "", name(s.sanity)) + s.conditions).filter { it.isNotEmpty() }
+    fun flags(s: Status): List<String> =
+        (listOf(name(s.life), if (s.majorWound) "重伤" else "", name(s.sanity)) + s.conditions.map { Status.formatCondition(it, s.conditionRounds) }).filter { it.isNotEmpty() }
+
+    private fun ammoText(seat: Seat, s: Status): String {
+        val ammo = s.ammo ?: return ""
+        if (ammo.isEmpty()) return ""
+        return seat.character!!.weapons.filter { it.name in ammo }.joinToString("、") { w ->
+            val max = Rules.parseWeaponInt(w.ammo)
+            if (max > 0) "${w.name} ${ammo[w.name]}/$max" else "${w.name} ${ammo[w.name]}"
+        }
+    }
 
     fun statusLine(seat: Seat, s: Status): String {
         val d = seat.character!!.derived
         val flags = flags(s).joinToString("、")
         if (seat.character.rpg != null) return rpgStatusLine(seat.displayName, seat.character, seat.character.rpg, s, flags)
-        return "${seat.displayName}：生命${s.hp}/${d.hpMax} 理智${s.san} 魔法${s.mp}/${d.mpMax} 幸运${s.luck}${if (flags.isEmpty()) "" else "；$flags"}${if (s.items.isEmpty()) "" else "；携带 ${s.items.joinToString("、")}"}"
+        val ammo = ammoText(seat, s)
+        return "${seat.displayName}：生命${s.hp}/${d.hpMax} 理智${s.san} 魔法${s.mp}/${d.mpMax} 幸运${s.luck}${if (flags.isEmpty()) "" else "；$flags"}${if (ammo.isEmpty()) "" else "；弹药 $ammo"}${if (s.items.isEmpty()) "" else "；携带 ${s.items.joinToString("、")}"}"
     }
 
     private fun rpgStatusLine(name: String, c: Character, r: RpgSheet, s: Status, flags: String): String {
@@ -126,7 +137,7 @@ object Prompts {
             is StatusEvent -> if (e.note.isEmpty()) "" else "$secret[状态] ${who(e.seatId)}：${e.note}"
             is ClueEvent -> "$secret[线索] ${e.title}：${e.text}"
             is SceneEvent -> "[场景] ${e.title}${if (e.time.isNullOrEmpty()) "" else "（${e.time}）"}${if (e.description.isEmpty()) "" else "：${e.description}"}"
-            is CombatEvent -> e.combat?.let { "[战斗] 第 ${it.round} 轮，轮到 ${it.order[it.turn].name}" } ?: "[战斗] 结束"
+            is CombatEvent -> if (!e.note.isNullOrEmpty()) "[战斗] ${e.note}" else e.combat?.let { "[战斗] 第 ${it.round} 轮，轮到 ${it.order[it.turn].name}" } ?: "[战斗] 结束"
             is SummaryEvent, is AssistantEvent, is SeatEvent, is RetractEvent -> ""
         }
     }
@@ -182,6 +193,29 @@ object Prompts {
 
     private class Base(val lead: String, val volatile: String, val budget: Int)
 
+    private fun combatLine(c: Combat, system: RuleSystem, kp: Boolean): String {
+        val head = "战斗第 ${c.round} 轮，轮到 ${c.order[c.turn].name}"
+        val npcs = c.order.filter { it.seatId == null }
+        if (npcs.isEmpty()) return head
+        val armorLabel = when (system) {
+            RuleSystem.Dnd5e -> "AC"
+            RuleSystem.Cpred -> "SP"
+            else -> "护甲"
+        }
+        val parts = npcs.map { x ->
+            val items = mutableListOf<String>()
+            if (kp && x.hp != null && x.hpMax != null) items += "生命 ${x.hp}/${x.hpMax}"
+            if (kp && x.armor != null) {
+                items += if (system == RuleSystem.Cpred && x.headArmor != null && x.headArmor != x.armor) "$armorLabel ${x.armor}/头${x.headArmor}" else "$armorLabel ${x.armor}"
+            }
+            val inj = if (x.hp != null && x.hpMax != null && x.hpMax > 0) Rules.enemyInjury(x.hp, x.hpMax) else x.injury
+            if (!inj.isNullOrEmpty()) items += inj
+            if (!x.conditions.isNullOrEmpty()) items += x.conditions.joinToString("、") { Status.formatCondition(it, x.conditionRounds) }
+            if (items.isNotEmpty()) "${x.name}(${items.joinToString("，")})" else x.name
+        }
+        return "$head；敌人：${parts.joinToString("、")}"
+    }
+
     private fun kpBase(s: GameState, lib: Library, house: String, limits: Limits, system: RuleSystem): Base {
         val (full, module) = moduleText(lib, limits, system)
         val (allRulesShown, rulesText) = rulesText(lib, limits)
@@ -195,7 +229,7 @@ object Prompts {
         val state = listOfNotNull(
             s.scene?.let { "场景：${it.title}${if (it.time.isNullOrEmpty()) "" else "（${it.time}）"}" },
             *s.investigators.map { statusLine(it, s.status.getValue(it.id)) }.toTypedArray(),
-            s.combat?.let { "战斗第 ${it.round} 轮，轮到 ${it.order[it.turn].name}" },
+            s.combat?.let { combatLine(it, system, kp = true) },
             s.clues.takeIf { it.isNotEmpty() }?.let { "已发现线索：${s.clueList.joinToString("、") { c -> c.title }}" },
         )
         val now = blocks(
@@ -248,6 +282,7 @@ object Prompts {
         val status = lines(
             statusLine(me, s.status.getValue(seatId)),
             s.scene?.let { "当前场景：${it.title}" },
+            s.combat?.let { combatLine(it.publicFor(seatId), system, kp = false) },
             s.clues.takeIf { it.isNotEmpty() }?.let { "已知线索：\n${s.clueList.joinToString("\n") { c -> "- ${c.title}：${c.text}" }}" },
         )
         val budget = maxOf(1200, minOf(12000, limits.context - limits.output - Retrieval.estimateTokens(role + status) - 500))

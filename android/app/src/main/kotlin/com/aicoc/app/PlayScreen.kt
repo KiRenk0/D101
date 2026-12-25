@@ -305,9 +305,31 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
             }
         }
         s.combat?.let { f ->
+            val sys = s.investigators.firstOrNull()?.character?.system ?: t.system
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(16.dp, 0.dp, 16.dp, 8.dp), Arrangement.spacedBy(12.dp)) {
                 Strong("战斗 第 ${f.round} 轮")
-                f.order.forEachIndexed { i, x -> Text(if (i == f.turn) "▶ ${x.name}" else x.name, color = if (i == f.turn) LocalCoc.current.mark else MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium) }
+                f.order.forEachIndexed { i, x ->
+                    val detail = if (x.seatId == null) {
+                        val parts = buildList {
+                            val hp = x.hp
+                            val hpMax = x.hpMax
+                            val conds = x.conditions
+                            if (t.isKp && hp != null && hpMax != null) add("生命 $hp/$hpMax")
+                            if (t.isKp && x.armor != null) {
+                                add(when (sys) {
+                                    RuleSystem.Dnd5e -> "AC ${x.armor}"
+                                    RuleSystem.Cpred -> if (x.headArmor != null && x.headArmor != x.armor) "SP ${x.armor}/头${x.headArmor}" else "SP ${x.armor}"
+                                    else -> "护甲 ${x.armor}"
+                                })
+                            }
+                            val inj = if (hp != null && hpMax != null && hpMax > 0) Rules.enemyInjury(hp, hpMax) else x.injury
+                            if (!inj.isNullOrEmpty() && (t.isKp || inj != "未受伤")) add(inj)
+                            if (!conds.isNullOrEmpty()) add(conds.joinToString("、") { com.aicoc.core.Status.formatCondition(it, x.conditionRounds) })
+                        }
+                        if (parts.isEmpty()) "" else "（${parts.joinToString("·")}）"
+                    } else ""
+                    Text("${if (i == f.turn) "▶ " else ""}${x.name}$detail", color = if (i == f.turn) LocalCoc.current.mark else MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                }
             }
         }
     }
@@ -533,7 +555,10 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
                 if (e.description.isNotEmpty()) Story(e.description, align = TextAlign.Center)
                 HorizontalDivider(Modifier.padding(top = 6.dp))
             }
-            is CombatEvent -> Small(e.combat?.let { "战斗第 ${it.round} 轮，轮到 ${it.order[it.turn].name}" } ?: "战斗结束")
+            is CombatEvent -> {
+                val note = e.note
+                Small(if (!note.isNullOrEmpty()) note else e.combat?.let { "战斗第 ${it.round} 轮，轮到 ${it.order[it.turn].name}" } ?: "战斗结束")
+            }
             else -> Unit
         }
     }

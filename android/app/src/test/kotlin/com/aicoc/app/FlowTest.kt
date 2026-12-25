@@ -889,4 +889,38 @@ class FlowTest {
         see("本局累计")
         shot("v06-usage")
     }
+
+    /** 0.7 战斗算得准：常用检定固定到输入框上方、战斗序列按 KP/玩家视角显示敌人数值/伤势。 */
+    @Test fun v07() {
+        seed()
+        val c = store.characters().first { it.name == "沈砚秋" }
+        store.save(com.aicoc.core.data.Game("v07-kp", "战斗测试", listOf(Seat(Seat.KP, "KP", Control.Local), Seat("p1", "我", Control.Local, c))))
+        tap("跑团")
+        tap("战斗测试")
+        tap("主持")
+        tap("开始战斗")
+        type("敌人与敏捷 [生命] [护甲]", "食尸鬼 65 13 1")
+        ui.onAllNodes(hasText("开始战斗") and hasClickAction()).onLast().performClick()
+        wait("战斗已开始") { store.log("v07-kp").any { it is com.aicoc.core.CombatEvent } }
+        tap("对话")
+        see("生命 13/13")
+        see("护甲 1")
+        tap("角色")
+        find(hasContentDescription("固定 侦查")).performClick()
+        tap("对话")
+        shot("v07-combat-pins")
+        tap("返回")
+
+        store.save(com.aicoc.core.data.Game("v07-pl", "玩家战斗", listOf(Seat(Seat.KP, "KP", Control.Ai), Seat("p1", "我", Control.Local, c))))
+        store.append("v07-pl", listOf(com.aicoc.core.CombatEvent(com.aicoc.core.Combat(1, 0, listOf(
+            com.aicoc.core.Combatant("npc0", "食尸鬼", 65, null, 6, 13, 1, null, "重伤"),
+            com.aicoc.core.Combatant("p1", "沈砚秋", 60, "p1"),
+        )))), Seat.KP)
+        tap("玩家战斗")
+        see("重伤")
+        see("侦查 65")
+        assertEquals(0, count(hasText("6/13", substring = true)))
+        assertEquals(0, count(hasText("护甲 1", substring = true)))
+        shot("v07-player-combat")
+    }
 }

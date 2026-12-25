@@ -370,7 +370,47 @@ internal static class Tests
         await Click("返回");
         await V05Flow(s);
         await V06Flow(s);
+        await V07Flow(s);
         await Systems(s);
+    }
+
+    /// <summary>0.7 战斗算得准：常用检定固定到输入框上方、战斗序列按 KP/玩家视角显示敌人数值/伤势。</summary>
+    private static async Task V07Flow(Services s)
+    {
+        var c = s.Store.Character("sample-shen")!;
+        s.Store.Save(new Core.Data.Game
+        {
+            Id = "v07-kp", Title = "战斗测试", Seats = [new() { Id = Seat.KpId, Name = "KP", Control = SeatControl.Local },
+                new() { Id = "p1", Name = "我", Control = SeatControl.Local, Character = c }],
+        });
+        await Click("跑团");
+        await Click("战斗测试");
+        await Click("主持");
+        await Click("开始战斗");
+        await Fill("敌人与敏捷 [生命] [护甲]", "食尸鬼 65 13 1");
+        await Click("开始战斗");
+        await UntilText("食尸鬼");
+        Check("KP 视角显示敌人精确生命与护甲", Texts().Contains("生命 13/13") && Texts().Contains("护甲 1"));
+        await Click("角色");
+        await Click("固定 侦查");
+        await Until(() => Has("侦查 65"), "常用检定按钮出现");
+        await Shot("v07-combat-pins");
+        await Click("返回");
+
+        // 玩家视角不显示敌人血量/护甲数字
+        s.Store.Save(new Core.Data.Game
+        {
+            Id = "v07-pl", Title = "玩家战斗", Seats = [new() { Id = Seat.KpId, Name = "KP", Control = SeatControl.Ai },
+                new() { Id = "p1", Name = "我", Control = SeatControl.Local, Character = c }],
+        });
+        s.Store.Append("v07-pl", [new CombatEvent(new(1, 0, [new("npc0", "食尸鬼", 65, null, 6, 13, 1, null, "重伤"), new("p1", "沈砚秋", 60, "p1")]))], Seat.KpId);
+        await Click("跑团");
+        await Until(() => Has("玩家战斗"), "玩家战斗出现在列表");
+        await Click("玩家战斗");
+        await UntilText("食尸鬼");
+        Check("玩家视角隐藏敌人精确数值只显示伤势", Texts().Contains("重伤") && !Texts().Contains("6/13") && !Texts().Contains("护甲 1"));
+        await Shot("v07-player-combat");
+        await Click("返回");
     }
 
     /// <summary>0.6 花得明白，等得安心：出错就地重试、用量统计弹窗。</summary>
@@ -393,6 +433,7 @@ internal static class Tests
         await Shot("v06-usage");
         await Click("关闭");
         await Click("返回");
+        await Until(() => !Texts().Contains("模拟故障"), "错误提示收起", 12000);
     }
 
     /// <summary>0.5 开局后还能改：复制 .st、修正数值、本局设置、座位管理、前情摘要剧透提示、换个说法、复制与导出。</summary>

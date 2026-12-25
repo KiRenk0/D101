@@ -51,6 +51,11 @@ public partial class SpecTests
         ["sanCheck"] = (x, r) => Rules.SanCheck(Int(x, "san"), Int(x, "dayStartSan"), Int(x, "lostToday"), Get<string>(x, "loss"), Int(x, "bonus"), r),
         ["applyDamage"] = (x, _) => Rules.ApplyDamage(Int(x, "hp"), Int(x, "hpMax"), Get<bool>(x, "majorWound"), Int(x, "damage"), Int(x, "armor")),
         ["improveSkill"] = (x, r) => Rules.ImproveSkill(x.GetInt32(), r),
+        ["enemyInjury"] = (x, _) => Rules.EnemyInjury(Int(x, "hp"), Int(x, "hpMax")),
+        ["cocDamage"] = (x, r) => Rules.CocDamage(Get<string>(x, "expr"), Get<string>(x, "db"), Get<bool>(x, "extreme"), Get<bool>(x, "impale"), r),
+        ["cocFirearm"] = (x, r) => Rules.CocFirearm(Int(x, "skill"), Get<Difficulty>(x, "difficulty"), Int(x, "bonus"), Int(x, "malfunction"), Get<string>(x, "mode"), Int(x, "shots"), r),
+        ["rollMadness"] = (_, r) => Rules.RollMadness(r),
+        ["tickConditions"] = (x, _) => Rules.TickConditions(Get<string[]>(x, "conditions"), Opt<Dictionary<string, int>>(x, "rounds")),
 
         ["normalizeSkill"] = (x, _) =>
         {

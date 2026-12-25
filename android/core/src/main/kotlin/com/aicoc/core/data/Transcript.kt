@@ -28,7 +28,7 @@ object Transcript {
         is StatusEvent -> "${who(seats, ev.seatId)}：${ev.note}"
         is ClueEvent -> "线索 · ${ev.title}\n${ev.text}"
         is SceneEvent -> "${ev.title}${if (ev.time.isNullOrEmpty()) "" else "（${ev.time}）"}${if (ev.description.isEmpty()) "" else "\n${ev.description}"}"
-        is CombatEvent -> ev.combat?.let { "战斗第 ${it.round} 轮，轮到 ${it.order[it.turn].name}" } ?: "战斗结束"
+        is CombatEvent -> if (!ev.note.isNullOrEmpty()) ev.note else ev.combat?.let { "战斗第 ${it.round} 轮，轮到 ${it.order[it.turn].name}" } ?: "战斗结束"
         else -> ""
     }
 

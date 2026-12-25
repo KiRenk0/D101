@@ -5196,5 +5196,95 @@
     "vis": "public"
    }
   ]
+ },
+ {
+  "fn": "logFor",
+  "in": {
+   "viewer": "kp",
+   "after": 0,
+   "log": [
+    {
+     "type": "combat",
+     "combat": {
+      "round": 1,
+      "turn": 0,
+      "order": [
+       { "id": "p1", "name": "沈砚秋", "dex": 60, "seatId": "p1" },
+       { "id": "npc0", "name": "食尸鬼", "dex": 65, "hp": 6, "hpMax": 13, "armor": 1, "headArmor": 1, "conditions": ["眩晕"], "conditionRounds": { "眩晕": 2 } },
+       { "id": "npc1", "name": "旧敌人", "dex": 40 }
+      ]
+     },
+     "id": "ec1",
+     "seq": 1,
+     "ts": 2000,
+     "by": "kp",
+     "vis": "public"
+    }
+   ]
+  },
+  "out": [
+   {
+    "type": "combat",
+    "combat": {
+     "round": 1,
+     "turn": 0,
+     "order": [
+      { "id": "p1", "name": "沈砚秋", "dex": 60, "seatId": "p1" },
+      { "id": "npc0", "name": "食尸鬼", "dex": 65, "hp": 6, "hpMax": 13, "armor": 1, "headArmor": 1, "conditions": ["眩晕"], "conditionRounds": { "眩晕": 2 } },
+      { "id": "npc1", "name": "旧敌人", "dex": 40 }
+     ]
+    },
+    "id": "ec1",
+    "seq": 1,
+    "ts": 2000,
+    "by": "kp",
+    "vis": "public"
+   }
+  ]
+ },
+ {
+  "fn": "logFor",
+  "in": {
+   "viewer": "p1",
+   "after": 0,
+   "log": [
+    {
+     "type": "combat",
+     "combat": {
+      "round": 1,
+      "turn": 0,
+      "order": [
+       { "id": "p1", "name": "沈砚秋", "dex": 60, "seatId": "p1" },
+       { "id": "npc0", "name": "食尸鬼", "dex": 65, "hp": 6, "hpMax": 13, "armor": 1, "headArmor": 1, "conditions": ["眩晕"], "conditionRounds": { "眩晕": 2 } },
+       { "id": "npc1", "name": "旧敌人", "dex": 40 }
+      ]
+     },
+     "id": "ec1",
+     "seq": 1,
+     "ts": 2000,
+     "by": "kp",
+     "vis": "public"
+    }
+   ]
+  },
+  "out": [
+   {
+    "type": "combat",
+    "combat": {
+     "round": 1,
+     "turn": 0,
+     "order": [
+      { "id": "p1", "name": "沈砚秋", "dex": 60, "seatId": "p1" },
+      { "id": "npc0", "name": "食尸鬼", "dex": 65, "injury": "重伤", "conditions": ["眩晕"], "conditionRounds": { "眩晕": 2 } },
+      { "id": "npc1", "name": "旧敌人", "dex": 40 }
+     ]
+    },
+    "id": "ec1",
+    "seq": 1,
+    "ts": 2000,
+    "by": "kp",
+    "vis": "public"
+   }
+  ]
  }
 ]

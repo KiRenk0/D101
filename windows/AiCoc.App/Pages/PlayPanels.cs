@@ -112,19 +112,28 @@ public sealed class SheetPanel : SidePanel
         }
         var names = c.Skills.Keys.Concat(st.Skills.Keys).Concat(q.Length > 0 ? Skills.All : []).Distinct().Where(n => n.Contains(q))
             .Select(n => (Name: n, Sheet.Resolve(c, n, st).Value)).OrderByDescending(x => x.Value);
+        var pins = _t.PinnedSkills(c.Id);
         foreach (var (name, value) in names)
         {
+            var pinned = pins.Contains(name);
             var b = Ui.Btn("", () => Roll(seat, name), Look.Transparent).Name($"{name} {value}");
             b.HorizontalAlignment = HorizontalAlignment.Stretch;
             b.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             b.Padding = new(8, 4, 8, 4);
             b.Content = Ui.Row(Ui.Text(st.Ticked.Contains(name) ? $"{name} ✓" : name).Grow(80), Ui.Num(value.ToString(), 14, true), Ui.Muted($"{value / 2}/{value / 5}", 12));
-            _bottom.Children.Add(b);
+            var pin = Ui.IconBtn(pinned ? Icon.PinOff24 : Icon.Pin24, pinned ? $"取消固定 {name}" : $"固定 {name} 到输入框上方", () => { _t.TogglePin(c.Id, name); return Task.CompletedTask; });
+            pin.Name($"固定 {name}");
+            _bottom.Children.Add(Ui.Row(b.Grow(120), pin));
         }
         if (q.Length > 0) return;
-        _bottom.Children.Add(Ui.Muted("未列出的技能按初始值计算，搜索可以找到全部技能。✓ 表示本局成功用过，结团时可以成长。", 12));
+        _bottom.Children.Add(Ui.Muted("未列出的技能按初始值计算，搜索可以找到全部技能。✓ 表示本局成功用过，结团时可以成长。点图钉可固定到输入框上方。", 12));
         if (c.Weapons.Count > 0)
-            _bottom.Children.Add(Ui.Col(4, [Ui.Text("武器", 14, true), .. c.Weapons.Select(w => Ui.Col(0, Ui.Text(w.Name), Ui.Muted(string.Join(" · ", new[] { w.Skill, w.Damage, w.Range }.Where(x => x.Length > 0)), 12)))]));
+            _bottom.Children.Add(Ui.Col(4, [Ui.Text("武器", 14, true), .. c.Weapons.Select(w =>
+            {
+                var maxAmmo = Rules.ParseWeaponInt(w.Ammo);
+                var ammoNote = maxAmmo > 0 ? $"弹药 {st.Ammo?.GetValueOrDefault(w.Name, maxAmmo) ?? maxAmmo}/{maxAmmo}" : "";
+                return Ui.Col(0, Ui.Text(w.Name), Ui.Muted(string.Join(" · ", new[] { w.Skill, w.Damage, w.Range, ammoNote }.Where(x => x.Length > 0)), 12));
+            })]));
         _bottom.Children.Add(Ui.Col(4, Ui.Text("物品", 14, true), Ui.Text(st.Items.Count > 0 ? string.Join('、', st.Items) : "无")));
         if (c.Backstory.Length > 0) _bottom.Children.Add(Ui.Col(4, Ui.Text("背景", 14, true), Ui.Text(c.Backstory, 13).Story()));
     }
@@ -350,6 +359,11 @@ public sealed class KpToolsPanel : SidePanel
     private static readonly Form[] CocForms =
     [
         new("request_check", "检定", "要求检定", [Who, new("skill", "技能或属性", Kind.Text, "侦查", Need: true), Hard, Bonus, Why, new("hidden", "暗骰，只有我知道结果", Kind.Bool)]),
+        new("attack", "角色攻击", "攻击", [Who, new("weapon", "武器", Kind.Weapon), new("target", "目标", Kind.Text, Need: true),
+            new("mode", "方式", Kind.Select, "", Options: [new("", "自动"), new("single", "单发"), new("multi", "速射"), new("auto", "连发"), new("melee", "近战")]),
+            new("shots", "发数", Kind.Num, Hint: "速射 2–3 或连发子弹数"), Hard, Bonus,
+            new("defense", "近战防守", Kind.Select, "none", Options: [new("none", "无"), new("dodge", "闪避"), new("fightback", "反击")]),
+            new("npc_value", "对手技能值", Kind.Num), new("armor", "目标护甲", Kind.Num, Hint: "已登记敌人可留空"), new("reload", "只装填弹药", Kind.Bool)]),
         new("san_check", "理智", "理智检定", [Who, new("loss", "损失（成功/失败）", Kind.Text, "0/1D3", Need: true), Why]),
         new("apply_damage", "伤害", "造成伤害", [Who, new("damage", "伤害", Kind.Text, "1D6", Need: true), new("armor", "护甲", Kind.Num, "0"), Why]),
         new("opposed_check", "对抗与近战", "判定", [Who, new("skill", "调查员技能", Kind.Text, "闪避", Need: true), new("npc", "对手", Kind.Text, Need: true), new("npc_skill", "对手技能", Kind.Text, "格斗", Need: true), new("npc_value", "对手技能值", Kind.Num, "50"),
@@ -358,10 +372,10 @@ public sealed class KpToolsPanel : SidePanel
         new("npc_check", "NPC 检定", "掷骰", [new("npc", "NPC", Kind.Text, Need: true), new("skill", "技能", Kind.Text, Need: true), new("value", "技能值", Kind.Num, "50"), Hard, Bonus, new("hidden", "暗骰", Kind.Bool, "1")]),
         RollForm,
         new("update_status", "调整状态", "应用", [Who, new("hp", "生命增减", Kind.Num, Hint: "可以填负数"), new("mp", "魔法增减", Kind.Num), new("san", "理智增减", Kind.Num), new("luck", "幸运增减", Kind.Num), new("mythos", "克苏鲁神话增加", Kind.Num),
-            new("add_items", "获得物品", Kind.List), new("remove_items", "失去物品", Kind.List), new("add_conditions", "添加状态", Kind.List), new("remove_conditions", "移除状态", Kind.List),
+            new("add_items", "获得物品", Kind.List), new("remove_items", "失去物品", Kind.List), new("add_conditions", "添加状态", Kind.List, Hint: "可写 名称:轮数，如 中毒:3"), new("remove_conditions", "移除状态", Kind.List),
             new("heal_major_wound", "重伤痊愈", Kind.Bool), new("recover_sanity", "恢复神智", Kind.Bool), Why]),
         ClueForm, SceneForm,
-        new("combat", "开始战斗", "开始战斗", [new("npcs", "敌人与敏捷", Kind.Npcs, Hint: "每行一个，例如：食尸鬼 65")], "start"),
+        new("combat", "开始战斗", "开始战斗", [new("npcs", "敌人与敏捷 [生命] [护甲]", Kind.Npcs, Hint: "每行一个，如：食尸鬼 65 13 1")], "start"),
     ];
     // ---------- 其他规则 ----------
 
@@ -372,14 +386,14 @@ public sealed class KpToolsPanel : SidePanel
     private static readonly F[] Change =
     [
         new("resources", "资源增减", Kind.Map, Hint: "例如：1环法术位 -1，生命骰 +1"), new("add_items", "获得物品", Kind.List), new("remove_items", "失去物品", Kind.List),
-        new("add_conditions", "添加状态", Kind.List), new("remove_conditions", "移除状态", Kind.List), Why,
+        new("add_conditions", "添加状态", Kind.List, Hint: "可写 名称:轮数，如 中毒:3"), new("remove_conditions", "移除状态", Kind.List), Why,
     ];
     private static Form Fight(string hint) => new("combat", "开始战斗", "掷先攻", [new("npcs", "敌人与先攻加值", Kind.Npcs, Hint: hint)], "start");
 
     private static readonly Form[] DndForms =
     [
         new("request_check", "检定", "要求检定", [Pc, new("name", "技能、属性或豁免", Kind.Text, "察觉", Need: true), new("dc", "难度 DC", Kind.Num, "15", Need: true), Edge, Extra, Why, Hidden]),
-        new("attack", "角色攻击", "攻击", [Pc, Arms, new("target", "目标", Kind.Text, Need: true), new("target_ac", "目标护甲等级", Kind.Num, "13", Need: true), Edge, Extra]),
+        new("attack", "角色攻击", "攻击", [Pc, Arms, new("target", "目标", Kind.Text, Need: true), new("target_ac", "目标护甲等级", Kind.Num, "13", Hint: "已登记敌人可留空"), Edge, Extra]),
         new("npc_attack", "敌人攻击", "攻击", [Npc, new("attack", "招式", Kind.Text, "攻击"), new("to_hit", "命中加值", Kind.Num, "4", Need: true), new("damage", "伤害", Kind.Text, "1D6+2", Need: true), new("character", "目标角色", Kind.Seat), Edge]),
         new("apply_damage", "伤害", "造成伤害", [Pc, new("damage", "伤害", Kind.Text, "2D6", Need: true), new("half", "豁免成功，减半", Kind.Bool), Why]),
         new("update_status", "调整状态", "应用", [Pc, new("hp", "生命增减", Kind.Num, Hint: "治疗填正数"), new("temp_hp", "临时生命", Kind.Num), .. Change]),
@@ -392,7 +406,7 @@ public sealed class KpToolsPanel : SidePanel
     [
         new("request_check", "检定", "要求检定", [Pc, new("name", "技能或属性", Kind.Text, "察觉", Need: true), new("dv", "难度 DV", Kind.Num, "13", Need: true), Extra, Luck, Why, Hidden]),
         new("attack", "角色攻击", "攻击", [Pc, Arms, new("target", "目标", Kind.Text, Need: true), new("dv", "射击难度 DV", Kind.Num, Hint: "按距离：近处 13–15，远处 20 以上"), new("defense_base", "目标闪避基础值", Kind.Num, Hint: "近战或目标能闪避时填，填了就不用 DV"),
-            new("target_sp", "目标护甲值", Kind.Num, "7"), Luck, Extra, new("head", "瞄准头部（-8，穿透伤害翻倍）", Kind.Bool)]),
+            new("target_sp", "目标护甲值", Kind.Num, Hint: "已登记敌人可留空"), Luck, Extra, new("head", "瞄准头部（-8，穿透伤害翻倍）", Kind.Bool)]),
         new("npc_attack", "敌人攻击", "攻击", [Npc, new("attack", "武器", Kind.Text, "手枪"), new("base", "攻击基础值", Kind.Num, "10", Need: true), new("damage", "伤害", Kind.Text, "3D6", Need: true), new("character", "目标角色", Kind.Seat),
             new("dv", "射击难度 DV", Kind.Num, Hint: "留空则由目标闪避"), new("melee", "近战武器（护甲减半）", Kind.Bool), new("head", "瞄准头部", Kind.Bool)]),
         new("apply_damage", "伤害", "造成伤害", [Pc, new("damage", "伤害", Kind.Text, "2D6", Need: true), new("head", "命中头部", Kind.Bool), new("ignore_armor", "无视护甲", Kind.Bool), Why]),
@@ -422,7 +436,7 @@ public sealed class KpToolsPanel : SidePanel
     /// <summary>执行后保留的常用设置，其余一次性文字清空。</summary>
     private static readonly HashSet<string> Sticky = ["character", "name", "dc", "dv", "weapon", "target", "target_ac", "target_sp", "defense_base", "attack", "to_hit", "base", "npc_name", "npc_modifier", "npc_base", "dice", "compare", "hit_dice", "investigator", "skill", "difficulty", "npc", "npc_skill", "npc_value", "value", "hidden", "expr", "label", "kind", "attacker", "defense", "loss", "damage", "bonus"];
     private static readonly Regex MapPart = new(@"^(.+?)\s*([+-]?[0-9]{1,4})$");
-    private static readonly Regex NpcLine = new(@"^(.+?)[\s:：,，]+([+-]?[0-9]{1,3})$");
+    private static readonly Regex NpcLine = new(@"^(.+?)[\s:：,，]+([+-]?[0-9]{1,3})(?:[\s,，]+([0-9]{1,4})(?:[\s,，]+([0-9]{1,3}))?)?$");
 
     private readonly HostTable _t;
     private readonly Dictionary<string, string> _values = [];
@@ -460,7 +474,12 @@ public sealed class KpToolsPanel : SidePanel
 
     private List<Seat> People => [.. Core.Engine.Actions.Investigators(_t.Session.State)];
     private string Get(F f) => _values.GetValueOrDefault($"{_now.Name}.{f.Key}") ?? (f.Kind == Kind.Seat ? People.FirstOrDefault()?.Id ?? "" : f.Kind == Kind.Weapon ? Armory()[0] : f.Def);
-    private List<string> Armory() => [.. People.Find(p => p.Id == _values.GetValueOrDefault("attack.character"))?.Character!.Weapons.Select(w => w.Name) ?? People.FirstOrDefault()?.Character!.Weapons.Select(w => w.Name) ?? [], "徒手"];
+    private List<string> Armory()
+    {
+        var whoKey = _t.System == RuleSystem.Coc7 ? "attack.investigator" : "attack.character";
+        var who = _values.GetValueOrDefault(whoKey);
+        return [.. (People.Find(p => p.Id == who) ?? People.FirstOrDefault())?.Character!.Weapons.Select(w => w.Name) ?? [], "徒手"];
+    }
 
     public override void Update(View v)
     {
@@ -544,8 +563,18 @@ public sealed class KpToolsPanel : SidePanel
                     args[f.Key] = new JsonArray([.. v.Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0).Select(JsonNode (line) =>
                     {
                         var m = NpcLine.Match(line);
-                        if (_t.System != RuleSystem.Coc7) return new JsonObject { ["name"] = m.Success ? m.Groups[1].Value : line, ["initiative"] = m.Success ? int.Parse(m.Groups[2].Value) : 0 };
-                        return m.Success ? new JsonObject { ["name"] = m.Groups[1].Value, ["dex"] = m.Groups[2].Value } : throw new CocException($"“{line}”缺少敏捷，写法例如：食尸鬼 65");
+                        if (_t.System != RuleSystem.Coc7)
+                        {
+                            var obj = new JsonObject { ["name"] = m.Success ? m.Groups[1].Value : line, ["initiative"] = m.Success ? int.Parse(m.Groups[2].Value) : 0 };
+                            if (m.Success && m.Groups[3].Success) obj["hp"] = int.Parse(m.Groups[3].Value);
+                            if (m.Success && m.Groups[4].Success) obj[_t.System == RuleSystem.Dnd5e ? "ac" : _t.System == RuleSystem.Cpred ? "sp" : "armor"] = int.Parse(m.Groups[4].Value);
+                            return obj;
+                        }
+                        if (!m.Success) throw new CocException($"“{line}”缺少敏捷，写法例如：食尸鬼 65 或 食尸鬼 65 13 1");
+                        var npc = new JsonObject { ["name"] = m.Groups[1].Value, ["dex"] = m.Groups[2].Value };
+                        if (m.Groups[3].Success) npc["hp"] = int.Parse(m.Groups[3].Value);
+                        if (m.Groups[4].Success) npc["armor"] = int.Parse(m.Groups[4].Value);
+                        return npc;
                     })]);
                     break;
                 default:
@@ -663,7 +692,7 @@ internal static class PlayDialogs
         var major = before.MajorWound;
         var life = before.Life;
         var sanity = before.Sanity;
-        var conditions = string.Join('、', before.Conditions);
+        var conditions = string.Join('、', before.Conditions.Select(x => before.ConditionRounds is { } cr && cr.TryGetValue(x, out var r) && r > 0 ? $"{x}:{r}" : x));
         var items = string.Join('、', before.Items);
         var tempHp = before.Rpg?.TempHp ?? 0;
         var armor = cp ? RpgRules.ArmorOf(c, before) : 0;
@@ -702,13 +731,23 @@ internal static class PlayDialogs
             Ui.Muted("记录里会注明这是手动修正，不会自动触发重伤或昏迷检定。"),
             fields,
             coc || cp ? Ui.Check("重伤", major, v => major = v) : null,
-            Ui.Field("异常状态", Ui.Input(conditions, v => conditions = v, "用逗号分隔，留空为无", 400)),
+            Ui.Field("异常状态", Ui.Input(conditions, v => conditions = v, "用逗号分隔；限时可写 名称:轮数，如 中毒:3", 400)),
             Ui.Field("携带物品", Ui.Input(items, v => items = v, "用逗号分隔，留空为无", 1000, true)),
             Ui.Field("备注（可选）", Ui.Input(reason, v => reason = v, "例如：AI 少算了治疗", 200)));
 
         await Shell.Current.Dialog($"修正 {seat.DisplayName} 的数值", body, "应用修正", async () =>
         {
             static List<string> SplitList(string raw) => [.. raw.Split(',', '，', '、', '\n').Select(x => x.Trim()).Where(x => x.Length > 0)];
+            var parsedConds = new List<string>();
+            var parsedRounds = new Dictionary<string, int>();
+            foreach (var raw in SplitList(conditions))
+            {
+                var (cn, cr) = Rules.ParseCondition(raw);
+                if (cn.Length == 0) continue;
+                if (!parsedConds.Contains(cn)) parsedConds.Add(cn);
+                if (cr is > 0) parsedRounds[cn] = cr.Value;
+                else if (before.ConditionRounds?.TryGetValue(cn, out var oldR) == true && !raw.Contains(':') && !raw.Contains('：') && !raw.Contains('轮')) parsedRounds[cn] = oldR;
+            }
             var nextRpg = c.Rpg is { } r ? (before.Rpg ?? new()) with
             {
                 TempHp = tempHp,
@@ -719,7 +758,7 @@ internal static class PlayDialogs
             var target = before with
             {
                 Hp = hp, Mp = mp, San = san, Luck = luck, MajorWound = major, Life = life, Sanity = sanity,
-                Conditions = SplitList(conditions), Items = SplitList(items), Rpg = nextRpg,
+                Conditions = parsedConds, ConditionRounds = parsedRounds.Count > 0 ? parsedRounds : null, Items = SplitList(items), Rpg = nextRpg,
             };
             await t.Session.CorrectStatus(seat.Id, target, reason);
             Shell.Current.Toast("已修正");

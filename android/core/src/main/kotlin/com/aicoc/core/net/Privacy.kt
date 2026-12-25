@@ -1,5 +1,6 @@
 package com.aicoc.core.net
 
+import com.aicoc.core.CombatEvent
 import com.aicoc.core.GameEvent
 import com.aicoc.core.GameLog
 import com.aicoc.core.RpgSheet
@@ -17,7 +18,8 @@ fun Seat.publicFor(viewer: String): Seat = if (id == viewer || character == null
 fun logForDevice(log: List<GameEvent>, viewer: String, after: Int = 0): List<GameEvent> = GameLog.visible(log, viewer).filter { it.seq > after }.map { e ->
     when {
         e is SeatEvent -> e.copy(seat = e.seat.publicFor(viewer))
-        e is StatusEvent && e.seatId != viewer -> e.copy(set = e.set.copy(ticked = null, skills = null, items = null, rpg = e.set.rpg?.copy(resources = emptyMap())))
+        e is CombatEvent && e.combat != null -> e.copy(combat = e.combat.publicFor(viewer))
+        e is StatusEvent && e.seatId != viewer -> e.copy(set = e.set.copy(ticked = null, skills = null, items = null, ammo = null, rpg = e.set.rpg?.copy(resources = emptyMap())))
         else -> e
     }
 }

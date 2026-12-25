@@ -108,6 +108,21 @@ data class DamageResult(val damage: Int, val hp: Int, val hpMax: Int, val majorW
 @Serializable
 data class Improvement(val roll: Int, val gain: Int, val value: Int, val sanGain: Int)
 
+@Serializable
+data class CocDamageResult(val total: Int, val maxPart: Int, val roll: DiceResult? = null, val impaled: Boolean, val maxed: Boolean)
+
+@Serializable
+data class VolleyResult(val check: CheckResult, val bullets: Int, val normalHits: Int, val impaleHits: Int, val malfunctioned: Boolean, val impossible: Boolean)
+
+@Serializable
+data class FirearmResult(val volleys: List<VolleyResult>, val normalHits: Int, val impaleHits: Int, val ammoUsed: Int, val malfunctioned: Boolean)
+
+@Serializable
+data class MadnessResult(val symptomRoll: Int, val symptom: String, val description: String, val rounds: Int)
+
+@Serializable
+data class TickResult(val conditions: List<String>, val rounds: Map<String, Int>? = null, val expired: List<String>)
+
 object Rules {
     fun name(a: Attr): String = GameData.rules.attrNames.getValue(a)
     fun name(l: Level): String = GameData.rules.levelNames.getValue(l)
@@ -270,5 +285,189 @@ object Rules {
         val gain = if (roll > value || roll > 95) rng(10) else 0
         val next = value + gain
         return Improvement(roll, gain, next, if (value < 90 && next >= 90) rng(6) + rng(6) else 0)
+    }
+
+    // ---------- 战斗、枪械、疯狂与限时状态 ----------
+
+    private val halfDbPattern = Regex("([+\\-])?$S*(?:1/2|½|半)$S*(?:DB|伤害加值)", RegexOption.IGNORE_CASE)
+    private val fullDbPattern = Regex("([+\\-])?$S*(?:DB|伤害加值)", RegexOption.IGNORE_CASE)
+    private val leadingIntPattern = Regex("^$S*(\\d+)")
+    private val condColonPattern = Regex("^(.+?)$S*[:：]$S*(\\d+)$S*$")
+    private val condParenPattern = Regex("^(.+?)$S*[（(]$S*(?:剩$S*)?(\\d+)$S*轮$S*[）)]$S*$")
+    private val impaleWordPattern = Regex("枪|炮|弓|弩|箭|刀|匕首|剑|矛|斧|刺|叉|钉|锯")
+    private val simpleDicePattern = Regex("^(\\d+)D(\\d+)$", RegexOption.IGNORE_CASE)
+
+    fun enemyInjury(hp: Int, hpMax: Int): String = when {
+        hp <= 0 -> "已倒下"
+        hpMax <= 0 || hp >= hpMax -> "未受伤"
+        hp * 2 > hpMax -> "轻伤"
+        hp * 4 > hpMax -> "重伤"
+        else -> "濒死"
+    }
+
+    /** COC7 半伤害加值（如投掷武器）。 */
+    fun halfDb(db: String): String {
+        val s = Dice.normalize(db)
+        if (s == "-2" || s == "-1") return "-1"
+        if (s == "0") return "0"
+        if (s == "1D4") return "1D2"
+        if (s == "1D6") return "1D3"
+        val m = simpleDicePattern.matchEntire(s)
+        if (m != null && m.groupValues[2] == "6") {
+            val n = m.groupValues[1].toInt()
+            return if (n % 2 == 0) "${n / 2}D6" else "${n}D3"
+        }
+        return s
+    }
+
+    fun parseWeaponInt(raw: String?, fallback: Int = 0): Int =
+        if (raw.isNullOrBlank()) fallback else leadingIntPattern.find(raw)?.groupValues?.get(1)?.toIntOrNull() ?: fallback
+
+    fun isImpaling(w: Weapon): Boolean {
+        if (w.skill.startsWith("射击:") || w.skill == "格斗:剑" || w.skill == "格斗:斧" || w.skill == "格斗:矛" || w.skill == "格斗:链锯") return true
+        if (w.skill == "格斗:斗殴" || w.skill == "格斗:鞭" || w.skill == "格斗:连枷" || w.skill == "格斗:绞索") return false
+        return impaleWordPattern.containsMatchIn(w.name)
+    }
+
+    fun replaceDb(expr: String, db: String): String {
+        val half = halfDb(db)
+        val s1 = halfDbPattern.replace(expr) { if (half == "0") "" else "${it.groupValues[1]}($half)" }
+        val s2 = fullDbPattern.replace(s1) { if (db == "0") "" else "${it.groupValues[1]}($db)" }.trim()
+        return s2.ifEmpty { "0" }
+    }
+
+    private fun stripDb(expr: String): String {
+        var s = fullDbPattern.replace(halfDbPattern.replace(expr, ""), "").trim()
+        if (s.endsWith('+') || s.endsWith('-')) s = s.dropLast(1).trim()
+        return s.ifEmpty { "0" }
+    }
+
+    /** COC7 伤害计算：支持普通、钝器极难满伤与贯穿极难（满伤 + 最大 DB + 再掷武器基础伤害）。 */
+    fun cocDamage(expr: String, db: String, extreme: Boolean, impale: Boolean, rng: Rng = Dice.crypto): CocDamageResult {
+        val fullExpr = replaceDb(expr, db)
+        if (!extreme) {
+            val r = Dice.roll(fullExpr, rng)
+            return CocDamageResult(maxOf(0, r.total), 0, r, impaled = false, maxed = false)
+        }
+        val maxPart = maxOf(0, Dice.range(fullExpr).max)
+        if (!impale) return CocDamageResult(maxPart, maxPart, null, impaled = false, maxed = true)
+        val extra = Dice.roll(stripDb(expr), rng)
+        return CocDamageResult(maxOf(0, maxPart + extra.total), maxPart, extra, impaled = true, maxed = true)
+    }
+
+    /** COC7 枪械射击：single 单发 / multi 速射 / auto 全自动连发。 */
+    fun cocFirearm(skill: Int, difficulty: Difficulty, bonus: Int, malfunction: Int, mode: String, shots: Int, rng: Rng = Dice.crypto): FirearmResult {
+        val malThreshold = if (malfunction > 0) malfunction else 100
+        val count = maxOf(1, shots)
+        val volleys = mutableListOf<VolleyResult>()
+        var normalTotal = 0
+        var impaleTotal = 0
+        var ammoUsed = 0
+        var mal = false
+
+        fun rollOne(diff: Difficulty, effBonus: Int): Pair<CheckResult, Boolean> {
+            val clamped = effBonus.coerceIn(-2, 2)
+            val roll = Dice.percentile(clamped, rng)
+            val j = judge(roll.value, skill, diff)
+            val hitMal = roll.value >= malThreshold
+            val level = if (hitMal) (if (j.level == Level.Fumble) Level.Fumble else Level.Fail) else j.level
+            return CheckResult(roll, skill, diff, targetFor(skill, diff), level, !hitMal && j.success) to hitMal
+        }
+
+        if (mode == "multi") {
+            for (i in 0 until count) {
+                val (c, hitMal) = rollOne(difficulty, bonus - 1)
+                ammoUsed++
+                val imp = if (c.success && (c.level == Level.Extreme || c.level == Level.Critical)) 1 else 0
+                val nor = if (c.success && imp == 0) 1 else 0
+                normalTotal += nor
+                impaleTotal += imp
+                volleys += VolleyResult(c, 1, nor, imp, hitMal, false)
+                if (hitMal) { mal = true; break }
+            }
+            return FirearmResult(volleys, normalTotal, impaleTotal, ammoUsed, mal)
+        }
+
+        if (mode == "auto") {
+            val volleySize = maxOf(3, skill / 10)
+            var left = count
+            var i = 0
+            while (left > 0) {
+                val bullets = minOf(volleySize, left)
+                left -= bullets
+                ammoUsed += bullets
+                val eff = bonus - i++
+                val diffSteps = if (eff < -2) -2 - eff else 0
+                val targetDiffIdx = difficulty.ordinal + diffSteps
+                if (targetDiffIdx > Difficulty.Extreme.ordinal) {
+                    val impossibleCheck = CheckResult(PercentileRoll(0, 0, emptyList(), 0), skill, Difficulty.Extreme, targetFor(skill, Difficulty.Extreme), Level.Fail, false)
+                    volleys += VolleyResult(impossibleCheck, bullets, 0, 0, false, true)
+                    continue
+                }
+                val effDiff = Difficulty.entries[targetDiffIdx]
+                val effBonus = if (eff < -2) -2 else eff
+                val (c, hitMal) = rollOne(effDiff, effBonus)
+                val half = maxOf(1, bullets / 2)
+                var imp = 0
+                var nor = 0
+                if (c.success) {
+                    if (c.level == Level.Extreme || c.level == Level.Critical) {
+                        imp = half
+                        nor = bullets - half
+                    } else {
+                        nor = half
+                    }
+                }
+                normalTotal += nor
+                impaleTotal += imp
+                volleys += VolleyResult(c, bullets, nor, imp, hitMal, false)
+                if (hitMal) { mal = true; break }
+            }
+            return FirearmResult(volleys, normalTotal, impaleTotal, ammoUsed, mal)
+        }
+
+        val (c, hitMal) = rollOne(difficulty, bonus)
+        val imp = if (c.success && (c.level == Level.Extreme || c.level == Level.Critical)) 1 else 0
+        val nor = if (c.success && imp == 0) 1 else 0
+        volleys += VolleyResult(c, 1, nor, imp, hitMal, false)
+        return FirearmResult(volleys, nor, imp, 1, hitMal)
+    }
+
+    fun rollMadness(rng: Rng = Dice.crypto): MadnessResult {
+        val table = GameData.rules.madnessSymptoms
+        val sRoll = rng(maxOf(1, table.size))
+        val sym = if (table.isNotEmpty()) table[(sRoll - 1).coerceIn(0, table.lastIndex)] else MadnessSymptom("失控", "陷入短暂的疯狂状态。")
+        val rounds = rng(10)
+        return MadnessResult(sRoll, sym.name, sym.desc, rounds)
+    }
+
+    fun tickConditions(conditions: List<String>, rounds: Map<String, Int>?): TickResult {
+        if (rounds.isNullOrEmpty()) return TickResult(conditions.toList(), null, emptyList())
+        val nextRounds = LinkedHashMap<String, Int>()
+        val expired = mutableListOf<String>()
+        val expiredSet = HashSet<String>()
+        for ((k, v) in rounds) {
+            if (v <= 1) {
+                expired += k
+                expiredSet += k
+            } else {
+                nextRounds[k] = v - 1
+            }
+        }
+        val nextCond = conditions.filter { it !in expiredSet }
+        return TickResult(nextCond, nextRounds.ifEmpty { null }, expired)
+    }
+
+    fun parseCondition(raw: String): Pair<String, Int?> {
+        val s = raw.trim()
+        condColonPattern.matchEntire(s)?.let { m ->
+            val r = m.groupValues[2].toIntOrNull()
+            if (r != null && r > 0) return m.groupValues[1].trim() to r
+        }
+        condParenPattern.matchEntire(s)?.let { m ->
+            val r = m.groupValues[2].toIntOrNull()
+            if (r != null && r > 0) return m.groupValues[1].trim() to r
+        }
+        return s to null
     }
 }

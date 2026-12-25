@@ -161,18 +161,26 @@ public static partial class Actions
         var seat = FindSeat(ctx.State(), a.Str("character"));
         var w = FindWeapon(seat, a.Str("weapon"));
         string target = a.Str("target"), me = seat.DisplayName;
+        var enemy = FindEnemy(ctx.State(), target);
         var c = seat.Character!;
         RpgValue Hit() => RpgRules.WeaponHit(c, w, StatusOf(ctx, seat));
         var damage = RpgRules.WeaponDamage(c, w);
         Dice.Range(damage);
         if (ctx.System == RuleSystem.Dnd5e)
         {
-            var hit = await RpgRoll(ctx, seat, Hit, new() { Target = a.Int("target_ac", 1, 40), Mode = Mode(a), Modifier = a.Int("modifier", -20, 20, 0), Attack = true, Reason = $"攻击{target}" });
+            var ac = a.Has("target_ac") ? a.Int("target_ac", 1, 40) : enemy?.Armor ?? throw new CocException($"请提供目标护甲等级 target_ac，或在开战时登记{target}的 ac");
+            var hit = await RpgRoll(ctx, seat, Hit, new() { Target = ac, Mode = Mode(a), Modifier = a.Int("modifier", -20, 20, 0), Attack = true, Reason = $"攻击{target}" });
             if (!hit.Success) return $"{me}用{w.Name}攻击{target}：{RpgRules.Describe(hit)}，没有命中";
             var crit = hit.Outcome == Outcome.Critical;
             var d = Dice.Roll(crit ? RpgRules.DoubleDice(damage) : damage, ctx.Rng);
+            var dmg = Math.Max(0, d.Total);
             await ctx.Emit([new RollEvent($"{w.Name}伤害{(crit ? "（重击）" : "")}", d)]);
-            return $"{me}用{w.Name}攻击{target}：{RpgRules.Describe(hit)}，造成 {Math.Max(0, d.Total)} 点伤害，请从{target}的生命中扣除";
+            if (enemy is { Hp: not null })
+            {
+                var hurtLine = await HurtEnemy(ctx, enemy, dmg, null);
+                if (hurtLine.Length > 0) return $"{me}用{w.Name}攻击{target}：{RpgRules.Describe(hit)}，造成 {dmg} 点伤害。{hurtLine}";
+            }
+            return $"{me}用{w.Name}攻击{target}：{RpgRules.Describe(hit)}，造成 {dmg} 点伤害，请从{target}的生命中扣除";
         }
         var head = a.Bool("head");
         var modifier = a.Int("modifier", -20, 20, 0) - (head ? 8 : 0);
@@ -180,7 +188,7 @@ public static partial class Actions
         int? defense = a.Has("defense_base") ? a.Int("defense_base", 0, 40) : null;
         if (defense is null && !a.Has("dv")) throw new CocException("远程攻击需要 dv，近战攻击需要 defense_base");
         int? dv = defense is null ? a.Int("dv", 1, 60) : null;
-        int? sp = a.Has("target_sp") ? a.Int("target_sp", 0, 30) : null;
+        int? sp = a.Has("target_sp") ? a.Int("target_sp", 0, 30) : (head ? (enemy?.HeadArmor ?? enemy?.Armor) : enemy?.Armor);
         var lines = new List<string>();
         if (defense is { } b)
         {
@@ -195,7 +203,12 @@ public static partial class Actions
         var roll = Dice.Roll(damage, ctx.Rng);
         await ctx.Emit([new RollEvent($"{w.Name}伤害", roll)]);
         var injury = RpgRules.IsCriticalInjury(roll);
-        if (sp is { } armor)
+        if (enemy is { Hp: not null })
+        {
+            var hurtLine = await HurtEnemy(ctx, enemy, roll.Total, a.Has("target_sp") ? sp : null, head: head, halfArmor: Melee(w), critical: injury);
+            lines.Add($"伤害 {roll.Total}。{hurtLine}");
+        }
+        else if (sp is { } armor)
         {
             var real = Melee(w) ? (armor + 1) / 2 : armor;
             var through = Math.Max(0, roll.Total - real) * (head ? 2 : 1);
@@ -253,8 +266,21 @@ public static partial class Actions
 
     private static async Task<string> RpgDamage(ActionContext ctx, Args a)
     {
-        var seat = FindSeat(ctx.State(), a.Str("character"));
+        var who = a.Str("character");
         var (half, head, ignore, armor, reason) = (a.Bool("half"), a.Bool("head"), a.Bool("ignore_armor"), a.Int("armor", 0, 999, 0), a.Str("reason", ""));
+        Seat? seat = null;
+        try { seat = FindSeat(ctx.State(), who); }
+        catch (CocException)
+        {
+            if (FindEnemy(ctx.State(), who) is { Hp: not null } enemy)
+            {
+                var dr = Dice.Roll(a.Str("damage"), ctx.Rng);
+                if (dr.Groups.Count > 0) await ctx.Emit([new RollEvent($"对{enemy.Name}的伤害", dr)]);
+                var crit = ctx.System == RuleSystem.Cpred && RpgRules.IsCriticalInjury(dr);
+                return await HurtEnemy(ctx, enemy, dr.Total, ctx.System == RuleSystem.Custom && a.Has("armor") ? armor : null, half: half, head: head, ignoreArmor: ignore, critical: crit);
+            }
+            throw;
+        }
         var d = Dice.Roll(a.Str("damage"), ctx.Rng);
         return seat.DisplayName + await RpgHurt(ctx, seat, d, new() { Head = head, IgnoreArmor = ignore, Reduce = ctx.System == RuleSystem.Custom ? armor : 0, Critical = ctx.System == RuleSystem.Cpred && RpgRules.IsCriticalInjury(d) },
             reason, half ? d.Total / 2 : null);
@@ -267,6 +293,7 @@ public static partial class Actions
         int hp = a.Int("hp", -999, 999, 0), temp = a.Int("temp_hp", 0, 999, 0), luck = a.Int("luck", -10, 10, 0);
         var wanted = a.Map("resources");
         string[] addC = a.List("add_conditions"), delC = a.List("remove_conditions"), addI = a.List("add_items"), delI = a.List("remove_items");
+        var condRounds = a.Map("condition_rounds");
         var (repair, reason) = (a.Bool("repair_armor"), a.Str("reason", ""));
         var notes = new List<string>();
         var st = StatusOf(ctx, seat);
@@ -313,9 +340,15 @@ public static partial class Actions
             notes.Add($"幸运 {st.Luck} → {to}");
             set = set with { Luck = to };
         }
-        if (addC.Length + delC.Length > 0) set = set with { Conditions = [.. st.Conditions.Except(delC).Union(addC)] };
+        if (addC.Length + delC.Length + condRounds.Count > 0)
+        {
+            var (nextC, nextR, added, removed) = MergeConditions(st.Conditions, st.ConditionRounds, addC, delC, condRounds);
+            set = set with { Conditions = nextC, ConditionRounds = nextR ?? (st.ConditionRounds is null ? null : []) };
+            if (added.Count > 0) notes.Add($"状态：{string.Join('、', added)}");
+            if (removed.Count > 0) notes.Add($"解除：{string.Join('、', removed)}");
+        }
         if (addI.Length + delI.Length > 0) set = set with { Items = [.. st.Items.Where(x => !delI.Contains(x)), .. addI] };
-        foreach (var (label, xs) in new[] { ("获得", addI), ("失去", delI), ("状态", addC), ("解除", delC) })
+        foreach (var (label, xs) in new[] { ("获得", addI), ("失去", delI) })
             if (xs.Length > 0) notes.Add($"{label}：{string.Join('、', xs)}");
         if (set != new StatusPatch()) await ctx.Emit([Change(seat, set, string.Join('；', notes.Skip(hp < 0 ? 1 : 0).Prepend(hp < 0 ? "" : reason).Where(x => x.Length > 0)))]);
         return $"{seat.DisplayName}：{(notes.Count > 0 ? string.Join('；', notes) : "没有变化")}";
@@ -348,10 +381,15 @@ public static partial class Actions
     private static List<Combatant> RpgInitiative(ActionContext ctx, Args a)
     {
         var s = ctx.State();
-        var npcs = a.Objects("npcs").Select((n, i) => (Id: $"npc{i}", Name: n.Str("name"), Bonus: n.Int("initiative", -99, 99, 0))).ToList();
+        var npcs = a.Objects("npcs").ToList();
         var order = Investigators(s).Where(x => s.Status[x.Id].Life == LifeState.Ok)
             .Select(x => new Combatant(x.Id, x.DisplayName, RpgRules.Initiative(x.Character!, s.Status[x.Id], ctx.Rng).Total, x.Id)).ToList();
-        order.AddRange(npcs.Select(n => new Combatant(n.Id, n.Name, ctx.Rng(ctx.System == RuleSystem.Cpred ? 10 : 20) + n.Bonus)));
+        for (var i = 0; i < npcs.Count; i++)
+        {
+            var n = npcs[i];
+            var bonus = n.Int("initiative", -99, 99, 0);
+            order.Add(MakeNpc(ctx.System, $"npc{i}", n, ctx.Rng(ctx.System == RuleSystem.Cpred ? 10 : 20) + bonus));
+        }
         return [.. order.OrderByDescending(x => x.Dex)];
     }
 }

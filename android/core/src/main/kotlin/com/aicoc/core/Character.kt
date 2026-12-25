@@ -123,6 +123,10 @@ data class Status(
     val dayStartSan: Int = 0,
     val sanLostToday: Int = 0,
     val conditions: List<String> = emptyList(),
+    /** 限时状态的剩余轮数；没有限时状态时为 null */
+    val conditionRounds: Map<String, Int>? = null,
+    /** 武器当前剩余弹药（键为武器名）；未开枪时为 null */
+    val ammo: Map<String, Int>? = null,
     /** 局内技能变化，如克苏鲁神话增长 */
     val skills: Map<String, Int> = emptyMap(),
     /** 本局成功使用过的技能，供幕后成长 */
@@ -131,6 +135,16 @@ data class Status(
     val rpg: RpgState? = null,
 ) {
     companion object {
+        fun formatCondition(name: String, rounds: Map<String, Int>?): String {
+            val r = rounds?.get(name) ?: 0
+            return if (r > 0) "${name}（剩 $r 轮）" else name
+        }
+
+        private fun sameRounds(a: Map<String, Int>?, b: Map<String, Int>?): Boolean {
+            if (a.isNullOrEmpty()) return b.isNullOrEmpty()
+            return a == b
+        }
+
         fun initial(c: Character) = Status(
             hp = c.hp, mp = c.mp, san = c.san, luck = c.luck, dayStartSan = c.san, items = c.items,
             majorWound = c.system == RuleSystem.Cpred && c.hp > 0 && c.hp * 2 < c.derived.hpMax,
@@ -177,9 +191,10 @@ data class Status(
                 val newL = if (after.life == LifeState.Ok) "正常" else com.aicoc.core.engine.Prompts.name(after.life)
                 parts += "状态 $oldL → $newL"
             }
-            if (before.conditions != after.conditions) {
-                patch = patch.copy(conditions = after.conditions.toList())
-                parts += "异常状态：${after.conditions.joinToString("、").ifEmpty { "无" }}"
+            if (before.conditions != after.conditions || !sameRounds(before.conditionRounds, after.conditionRounds)) {
+                val cleaned = after.conditionRounds?.filter { it.key in after.conditions && it.value > 0 }?.takeIf { it.isNotEmpty() }
+                patch = patch.copy(conditions = after.conditions.toList(), conditionRounds = cleaned ?: if (before.conditionRounds == null) null else emptyMap())
+                parts += "异常状态：${after.conditions.joinToString("、") { formatCondition(it, cleaned) }.ifEmpty { "无" }}"
             }
             if (before.items != after.items) {
                 patch = patch.copy(items = after.items.toList())
@@ -262,8 +277,6 @@ data class Settlement(val character: Character, val lines: List<GrowthLine>, val
 data class SettleState(val settled: Boolean, val lines: List<GrowthLine>, val pending: List<String>, val changed: Boolean)
 
 object Sheet {
-    private val dbPattern = Regex("([+\\-])?$S*(?:DB|伤害加值)", RegexOption.IGNORE_CASE)
-
     /** 把“侦查”“力量”“幸运”等名称解析为当前数值。 */
     fun resolve(c: Character, raw: String, status: Status? = null): Resolved = when (val a = Skills.attrOf(raw)) {
         "LUCK" -> Resolved("幸运", status?.luck ?: c.luck, ValueKind.Luck)
@@ -272,11 +285,8 @@ object Sheet {
         else -> Resolved(raw.trim(), c.attrs[Attr.valueOf(a)], ValueKind.Attr)
     }
 
-    /** 把武器伤害中的 DB 换成实际加值。 */
-    fun weaponDamage(c: Character, damage: String): String {
-        val db = c.derived.db
-        return dbPattern.replace(damage) { if (db == "0") "" else "${it.groupValues[1]}($db)" }.trim().ifEmpty { "0" }
-    }
+    /** 把武器伤害中的 DB（含 1/2DB / 半DB）换成实际加值。 */
+    fun weaponDamage(c: Character, damage: String): String = Rules.replaceDb(damage, c.derived.db)
 
     /**
      * 幕后成长：把一局的变化合并进角色卡，并对成功用过的技能做成长检定。

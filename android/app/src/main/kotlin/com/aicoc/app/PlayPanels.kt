@@ -135,6 +135,24 @@ class Composer(private val page: PlayScreen, private val onSend: () -> Unit) {
         val busy = page.busy
 
         Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.spacedBy(6.dp)) {
+            val charNow = me.character
+            val pins = charNow?.let { t.pinnedSkills(it.id) }.orEmpty()
+            if (charNow != null && pins.isNotEmpty()) {
+                val stNow = s.status.getValue(me.id)
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                    Muted("常用：")
+                    for (sk in pins) {
+                        val label = try {
+                            if (charNow.rpg == null) "$sk ${Sheet.resolve(charNow, sk, stNow).value}"
+                            else {
+                                val rv = com.aicoc.core.RpgRules.resolve(charNow, sk, stNow)
+                                if (charNow.system == RuleSystem.Dnd5e) "$sk ${com.aicoc.core.RpgRules.signed(rv.modifier)}" else "$sk ${rv.modifier}"
+                            }
+                        } catch (_: com.aicoc.core.CocException) { sk }
+                        Btn(label, Look.Outline, enabled = !busy) { t.check(me.id, sk, t.defaultCheck) }
+                    }
+                }
+            }
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 Flow(s.seat(Seat.KP)?.control == Control.Ai, s.events.filterIsInstance<MessageEvent>().lastOrNull()?.by, kp, busy)
                 if (mine.size > 1) ChipPick("发言角色", mine.map { it.id to it.displayName }, me.id) { seat = it }
@@ -175,9 +193,18 @@ class Composer(private val page: PlayScreen, private val onSend: () -> Unit) {
             onSend()
             host.regenerate()
         }
-        if (host != null && kp && host.mates.isNotEmpty()) Btn("AI 全体行动", icon = Icons.Play) {
-            onSend()
-            host.advance()
+        if (host != null && kp && host.mates.isNotEmpty()) {
+            val s = page.view.state
+            if (s.combat != null) {
+                val activeAi = host.currentCombatAiMate(s)
+                if (activeAi != null) Btn("AI 行动（${activeAi.displayName}）", icon = Icons.Play) {
+                    onSend()
+                    host.advance()
+                }
+            } else Btn("AI 全体行动", icon = Icons.Play) {
+                onSend()
+                host.advance()
+            }
         }
     }
 
@@ -279,23 +306,32 @@ class SheetPanel(private val page: PlayScreen) {
                 Muted("移动 ${d.mov}　体格 ${d.build}　伤害加值 ${d.db}${if (flags.isEmpty()) "" else "\n${flags.joinToString("、")}"}")
             }
             item("search") { Field("查找技能", query, max = 40) { query = it } }
+            val pins = page.t.pinnedSkills(c.id)
             items(skills, { "s-${it.first}" }) { (name, value) ->
-                androidx.compose.material3.Surface({ roll(s, name) }, shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                    Row(Modifier.fillMaxWidth().padding(14.dp, 12.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-                        Text(if (name in st.ticked) "$name ✓" else name, Modifier.weight(1f))
-                        Text("$value", fontWeight = FontWeight.SemiBold)
-                        Muted(halfFifth(value))
+                val pinned = name in pins
+                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+                    androidx.compose.material3.Surface({ roll(s, name) }, Modifier.weight(1f), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                        Row(Modifier.fillMaxWidth().padding(14.dp, 12.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                            Text(if (name in st.ticked) "$name ✓" else name, Modifier.weight(1f))
+                            Text("$value", fontWeight = FontWeight.SemiBold)
+                            Muted(halfFifth(value))
+                        }
+                    }
+                    androidx.compose.material3.IconButton({ page.t.togglePin(c.id, name) }) {
+                        Icon(Icons.Pin, if (pinned) "取消固定 $name" else "固定 $name", tint = if (pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
             if (q.isEmpty()) {
-                item("note") { Muted("点技能可以检定。未列出的技能按初始值计算，搜索可以找到全部技能。✓ 表示本局成功用过，结团时可以成长。") }
+                item("note") { Muted("点技能可以检定，点图钉可固定到输入框上方。未列出的技能按初始值计算，搜索可以找到全部技能。✓ 表示本局成功用过，结团时可以成长。") }
                 if (c.weapons.isNotEmpty()) item("weapons") {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Strong("武器")
                         for (w in c.weapons) {
                             Text(w.name)
-                            Muted(listOf(w.skill, w.damage, w.range).filter { it.isNotEmpty() }.joinToString(" · "))
+                            val maxAmmo = Rules.parseWeaponInt(w.ammo)
+                            val ammoNote = if (maxAmmo > 0) "弹药 ${st.ammo?.get(w.name) ?: maxAmmo}/$maxAmmo" else ""
+                            Muted(listOf(w.skill, w.damage, w.range, ammoNote).filter { it.isNotEmpty() }.joinToString(" · "))
                         }
                     }
                 }

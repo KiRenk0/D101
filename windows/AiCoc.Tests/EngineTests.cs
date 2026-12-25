@@ -126,12 +126,14 @@ public class EngineTests
     [Fact]
     public async Task SanityAndInjuryFollowRules()
     {
-        // 失败 99；损失 6；智力 11 成功；疯狂 4 轮
-        var t = Make([9, 9, 6, 1, 1, 4]);
+        // 失败 99；损失 6；智力 11 成功；疯狂症状 4（偏执猜忌）；疯狂 4 轮
+        var t = Make([9, 9, 6, 1, 1, 4, 4]);
         var text = await t.Act("san_check", """{"investigator":"林默","loss":"1/1D6"}""");
         Assert.Contains("理智 60 → 54", text);
+        Assert.Contains("偏执猜忌", text);
         Assert.Contains("持续 4 轮", text);
         Assert.Equal((54, 6, Sanity.Temporary), (t.P1.San, t.P1.SanLostToday, t.P1.Sanity));
+        Assert.Equal(4, t.P1.ConditionRounds!["疯狂发作：偏执猜忌"]);
 
         t = Make([6, 9, 9]);
         Assert.Contains("昏迷", await t.Act("apply_damage", """{"investigator":"林默","damage":"1D6"}"""));

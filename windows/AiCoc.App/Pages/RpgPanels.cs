@@ -87,8 +87,14 @@ internal static class RpgSheetView
         void Run(string name) => _ = Ui.Attempt(() => Ask(t, seat, name));
         string Show(int n) => c.System == RuleSystem.Dnd5e ? RpgRules.Signed(n) : n.ToString();
         var names = r.Skills.Keys.Concat(c.System == RuleSystem.Dnd5e || q.Length > 0 ? def.Skills.Keys : []).Concat(c.System == RuleSystem.Dnd5e ? def.Stats.Select(k => $"{k}豁免") : []).Distinct().Where(n => n.Contains(q));
+        var pins = t.PinnedSkills(c.Id);
         foreach (var x in names.Select(n => RpgRules.Resolve(c, n, st)).OrderBy(x => x.Name.EndsWith("豁免", StringComparison.Ordinal)).ThenByDescending(x => x.Modifier))
-            into.With(Row(x.Name, c.System == RuleSystem.Custom ? "" : x.Parts, Show(x.Modifier), () => Run(x.Name)));
+        {
+            var pinned = pins.Contains(x.Name);
+            var pin = Ui.IconBtn(pinned ? Icon.PinOff24 : Icon.Pin24, pinned ? $"取消固定 {x.Name}" : $"固定 {x.Name} 到输入框上方", () => { t.TogglePin(c.Id, x.Name); return Task.CompletedTask; });
+            pin.Name($"固定 {x.Name}");
+            into.With(Ui.Row(Row(x.Name, c.System == RuleSystem.Custom ? "" : x.Parts, Show(x.Modifier), () => Run(x.Name)).Grow(120), pin));
+        }
         if (q.Length > 0) return;
         if (c.System == RuleSystem.Cpred) into.With(Ui.Muted("数值为属性加技能等级。没列出的技能等级为 0，可以搜索。", 12));
         if (c.Weapons.Count > 0)
