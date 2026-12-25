@@ -3,10 +3,18 @@ import Foundation
 public struct Allocation: Codable, Equatable, Sendable {
     public var occupation: [String: Int]
     public var interest: [String: Int]
+    public var occupationOrder: [String]
+    public var interestOrder: [String]
 
-    public init(occupation: [String: Int] = [:], interest: [String: Int] = [:]) {
+    public init(occupation: [String: Int] = [:], interest: [String: Int] = [:], occupationOrder: [String] = [], interestOrder: [String] = []) {
         self.occupation = occupation
         self.interest = interest
+        self.occupationOrder = occupationOrder
+        self.interestOrder = interestOrder
+    }
+
+    public static func == (lhs: Allocation, rhs: Allocation) -> Bool {
+        lhs.occupation == rhs.occupation && lhs.interest == rhs.interest
     }
 
     enum CodingKeys: String, CodingKey { case occupation, interest }
@@ -15,6 +23,8 @@ public struct Allocation: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         occupation = try c.decodeIfPresent([String: Int].self, forKey: .occupation) ?? [:]
         interest = try c.decodeIfPresent([String: Int].self, forKey: .interest) ?? [:]
+        occupationOrder = []
+        interestOrder = []
     }
 }
 
@@ -136,10 +146,7 @@ public enum Chargen {
 
     public static func skillValues(_ a: Attrs, _ x: Allocation) -> [String: Int] {
         var values: [String: Int] = [:]
-        for (k, v) in x.occupation where v != 0 {
-            values[k] = (values[k] ?? Skills.base(k, attrs: a)) + v
-        }
-        for (k, v) in x.interest where v != 0 {
+        for (k, v) in orderedEntries(x.occupation, order: x.occupationOrder) + orderedEntries(x.interest, order: x.interestOrder) where v != 0 {
             values[k] = (values[k] ?? Skills.base(k, attrs: a)) + v
         }
         return values
@@ -151,7 +158,8 @@ public enum Chargen {
         func addErr(_ msg: String) {
             if seen.insert(msg).inserted { errors.append(msg) }
         }
-        for (k, v) in Array(x.occupation) + Array(x.interest) {
+        let allEntries = orderedEntries(x.occupation, order: x.occupationOrder) + orderedEntries(x.interest, order: x.interestOrder)
+        for (k, v) in allEntries {
             if v < 0 { addErr("\(k)的点数须为非负整数") }
             if k == Skills.mythos {
                 addErr("车卡时不能给克苏鲁神话加点")
@@ -159,13 +167,20 @@ public enum Chargen {
                 addErr("没有“\(k)”这个技能")
             }
         }
-        let occKeys = x.occupation.filter { $0.key != Skills.credit && $0.value > 0 }.map(\.key)
+        let occKeys = orderedEntries(x.occupation, order: x.occupationOrder)
+            .filter { $0.0 != Skills.credit && $0.1 > 0 }.map(\.0)
         let bad = unmatchedSkills(o, occKeys)
         if !bad.isEmpty {
             addErr("职业点不能用于：\(bad.joined(separator: "、"))（\(o.name)的本职技能为：\(describe(o))）")
         }
-        let values = skillValues(a, x)
-        for (k, v) in values.sorted(by: { $0.key < $1.key }) where k != Skills.credit {
+        var values: [String: Int] = [:]
+        var valOrder: [String] = []
+        for (k, v) in allEntries where v != 0 {
+            if values[k] == nil { valOrder.append(k) }
+            values[k] = (values[k] ?? Skills.base(k, attrs: a)) + v
+        }
+        for k in valOrder where k != Skills.credit {
+            let v = values[k]!
             let maxAllowed = max(cap, Skills.base(k, attrs: a))
             if v > maxAllowed { addErr("\(k)为 \(v)，超过上限 \(cap)") }
         }
@@ -183,18 +198,23 @@ public enum Chargen {
     }
 
     public static func fit(_ a: Attrs, occupation o: Occupation, allocation x: Allocation, cap: Int = skillCap) -> Allocation {
-        func clean(_ r: [String: Int]) -> [(String, Int)] {
-            r.filter { $0.key != Skills.credit && $0.key != Skills.mythos && Skills.isKnown($0.key) && $0.value > 0 }
-                .sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
+        func clean(_ r: [String: Int], _ order: [String]) -> [(String, Int)] {
+            orderedEntries(r, order: order)
+                .filter { $0.0 != Skills.credit && $0.0 != Skills.mythos && Skills.isKnown($0.0) && $0.1 > 0 }
+                .enumerated()
+                .sorted { $0.element.1 != $1.element.1 ? $0.element.1 > $1.element.1 : $0.offset < $1.offset }
+                .map(\.element)
         }
         var room: [String: Int] = [:]
-        func spread(_ want: [(String, Int)], _ points: Int) -> [String: Int] {
+        func spread(_ want: [(String, Int)], _ points: Int) -> ([String: Int], [String]) {
             var budget = points
             var result: [String: Int] = [:]
+            var resOrder: [String] = []
             func give(_ k: String, _ n: Int) {
                 let space = room[k] ?? max(0, cap - Skills.base(k, attrs: a))
                 let g = min(n, min(space, budget))
                 if g <= 0 { return }
+                if result[k] == nil { resOrder.append(k) }
                 result[k, default: 0] += g
                 room[k] = space - g
                 budget -= g
@@ -208,18 +228,22 @@ public enum Chargen {
                 for (k, _) in want { give(k, 5) }
                 moved = budget < before
             }
-            return result
+            return (result, resOrder)
         }
-        let wanted = clean(x.occupation)
+        let wanted = clean(x.occupation, x.occupationOrder)
         let bad = Set(unmatchedSkills(o, wanted.map(\.0)))
         let filteredOcc = wanted.filter { !bad.contains($0.0) }
         let occ = filteredOcc.isEmpty ? o.skills.filter { !$0.hasSuffix(":*") }.map { ($0, 1) } : filteredOcc
         let rawCredit = (x.occupation[Skills.credit] ?? 0) + (x.interest[Skills.credit] ?? 0)
         let credit = max(o.credit[0], min(o.credit[1], rawCredit))
-        var occupation = spread(occ, occupationPoints(o, attrs: a) - credit)
-        if credit > 0 { occupation[Skills.credit] = credit }
-        let cleanedInterest = clean(x.interest)
+        var (occupation, occOrder) = spread(occ, occupationPoints(o, attrs: a) - credit)
+        if credit > 0 {
+            if occupation[Skills.credit] == nil { occOrder.append(Skills.credit) }
+            occupation[Skills.credit] = credit
+        }
+        let cleanedInterest = clean(x.interest, x.interestOrder)
         let hobby = cleanedInterest.isEmpty ? [("聆听", 1), ("侦查", 1), ("闪避", 1)] : cleanedInterest
-        return Allocation(occupation: occupation, interest: spread(hobby, interestPoints(a)))
+        let (interest, intOrder) = spread(hobby, interestPoints(a))
+        return Allocation(occupation: occupation, interest: interest, occupationOrder: occOrder, interestOrder: intOrder)
     }
 }

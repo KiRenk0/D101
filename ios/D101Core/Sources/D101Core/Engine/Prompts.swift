@@ -58,8 +58,10 @@ public enum Prompts {
     private static func rpgSheet(_ c: Character, _ r: RpgSheet) -> String {
         let def = RpgSystem.of(c.system)
         let free = c.system == .custom
-        let skills = r.skills.filter { $0.value != 0 }
-            .sorted { a, b in a.value != b.value ? a.value > b.value : a.key < b.key }
+        let skills = orderedEntries(r.skills, order: r.skillOrder).filter { $0.1 != 0 }
+            .enumerated()
+            .sorted { $0.element.1 != $1.element.1 ? $0.element.1 > $1.element.1 : $0.offset < $1.offset }
+            .map(\.element)
             .map { k, v -> String in
                 if free { return "\(k)\(v)" }
                 let mod = (try? RpgRules.resolve(c, k).modifier) ?? 0

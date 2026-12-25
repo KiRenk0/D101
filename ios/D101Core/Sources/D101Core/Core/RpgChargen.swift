@@ -89,7 +89,7 @@ public enum RpgChargen {
             errors.append("没有“\(x.armor)”这种护甲，可选：\(def.armors.map(\.name).joined(separator: "、"))")
         }
         if dnd {
-            let own = x.skills.filter { $0.value > 0 }.map(\.key).sorted()
+            let own = orderedEntries(x.skills, order: x.skillOrder).filter { $0.1 > 0 }.map(\.0)
             let ownSet = Set(own)
             let bad = own.filter { def.skills[$0] == nil }
             if !bad.isEmpty { errors.append("没有这些技能：\(bad.joined(separator: "、"))") }
@@ -106,7 +106,7 @@ public enum RpgChargen {
         }
         let sum = def.stats.reduce(0) { $0 + (x.stats[$1] ?? 0) }
         if sum != def.statPoints { errors.append("属性合计须为 \(def.statPoints)，当前 \(sum)") }
-        for (k, v) in x.skills.sorted(by: { $0.key < $1.key }) {
+        for (k, v) in orderedEntries(x.skills, order: x.skillOrder) {
             if def.skills[group(k)] == nil { errors.append("没有“\(k)”这个技能") }
             if v < 0 || v > def.skillMax { errors.append("\(k)须在 0–\(def.skillMax) 之间") }
         }
@@ -144,7 +144,8 @@ public enum RpgChargen {
             var free = o.freeSkills
             var chosen: [String] = []
             var seen = Set<String>()
-            let candidates = spec.skills.filter { $0.value > 0 }.map(\.key).sorted() + c.skills + def.skills.keys.sorted()
+            let defSkillList = def.skillOrder.isEmpty ? def.skills.keys.sorted() : def.skillOrder
+            let candidates = orderedEntries(spec.skills, order: spec.skillOrder).filter { $0.1 > 0 }.map(\.0) + c.skills + defSkillList
             for k in candidates {
                 if chosen.count >= picks || seen.contains(k) || def.skills[k] == nil || o.skills.contains(k) { continue }
                 if !c.skills.contains(k) {
@@ -156,6 +157,7 @@ public enum RpgChargen {
             }
             x.stats = stats
             x.skills = Dictionary(uniqueKeysWithValues: chosen.map { ($0, 1) })
+            x.skillOrder = chosen
             return x
         }
         let diff = stats.values.reduce(0, +) - def.statPoints
@@ -172,34 +174,50 @@ public enum RpgChargen {
         }
         func cost(_ k: String) -> Int { def.skills[group(k)]?.cost ?? 1 }
         var skills: [String: Int] = [:]
-        for (k, v) in spec.skills where def.skills[group(k)] != nil && v > 0 {
+        var skillOrder: [String] = []
+        for (k, v) in orderedEntries(spec.skills, order: spec.skillOrder) where def.skills[group(k)] != nil && v > 0 {
             skills[k] = min(v, def.skillMax)
+            skillOrder.append(k)
         }
         for k in def.required where best(skills, k) < 2 {
-            let key = skills.keys.sorted().first(where: { group($0) == k }) ?? k
+            let key = skillOrder.first(where: { group($0) == k }) ?? k
+            if skills[key] == nil { skillOrder.append(key) }
             skills[key] = 2
         }
         var left = def.skillPoints - skillCost(x.system, skills)
         while left < 0 {
-            let candidates = skills.filter { $0.value > (def.required.contains(group($0.key)) ? 2 : 0) }
-            let picked = candidates.min(by: { a, b in a.value != b.value ? a.value < b.value : a.key < b.key })!
-            left += cost(picked.key)
-            if picked.value == 1 {
-                skills.removeValue(forKey: picked.key)
+            let candidates = skillOrder.compactMap { k -> (String, Int)? in
+                guard let v = skills[k], v > (def.required.contains(group(k)) ? 2 : 0) else { return nil }
+                return (k, v)
+            }
+            let picked = candidates.min(by: { a, b in a.1 != b.1 ? a.1 < b.1 : a.0 < b.0 })!
+            left += cost(picked.0)
+            if picked.1 == 1 {
+                skills.removeValue(forKey: picked.0)
+                skillOrder.removeAll { $0 == picked.0 }
             } else {
-                skills[picked.key] = picked.value - 1
+                skills[picked.0] = picked.1 - 1
             }
         }
-        let ranked = skills.filter { $0.value > 2 }.sorted(by: { a, b in a.value != b.value ? a.value > b.value : a.key < b.key }).map(\.key)
-        let order = ranked + c.skills + def.required + def.skills.keys.sorted()
+        let ranked = skillOrder.enumerated()
+            .compactMap { idx, k -> (Int, String, Int)? in
+                guard let v = skills[k], v > 2 else { return nil }
+                return (idx, k, v)
+            }
+            .sorted { a, b in a.2 != b.2 ? a.2 > b.2 : (a.1 != b.1 ? a.1 < b.1 : a.0 < b.0) }
+            .map(\.1)
+        let defSkillList = def.skillOrder.isEmpty ? def.skills.keys.sorted() : def.skillOrder
+        let order = ranked + c.skills + def.required + defSkillList
         for k in order {
             while left >= cost(k) && (skills[k] ?? 0) < def.skillMax {
+                if skills[k] == nil { skillOrder.append(k) }
                 skills[k] = (skills[k] ?? 0) + 1
                 left -= cost(k)
             }
         }
         x.stats = stats
         x.skills = skills
+        x.skillOrder = skillOrder
         return x
     }
 
@@ -260,11 +278,14 @@ public enum RpgChargen {
             card.hp = hp
             card.hpMax = hp
             card.luck = stats["幸运"] ?? 0
+            let orderedSkills = orderedEntries(x.skills, order: x.skillOrder).filter { $0.1 > 0 }
             card.rpg = RpgSheet(
-                origin: o.name, level: x.level, stats: stats, skills: x.skills.filter { $0.value > 0 },
+                origin: o.name, level: x.level, stats: stats,
+                skills: Dictionary(uniqueKeysWithValues: orderedSkills),
                 armor: armor.value, headArmor: armor.value,
                 resources: [RpgResource(name: RpgRules.humanity, cur: humanity, max: humanity)],
-                features: "\(c.ability)：\(c.note)"
+                features: "\(c.ability)：\(c.note)",
+                skillOrder: orderedSkills.map(\.0)
             )
             return card
         }
@@ -284,13 +305,19 @@ public enum RpgChargen {
         }
         let con = m("体质")
         let hp = max(x.level, c.hd + con + (x.level - 1) * (c.hd / 2 + 1 + con) + x.level * o.hpPerLevel)
-        var skills = x.skills.filter { $0.value > 0 }
-        for sk in o.skills { skills[sk] = 1 }
+        let orderedSkills = orderedEntries(x.skills, order: x.skillOrder).filter { $0.1 > 0 }
+        var skills = Dictionary(uniqueKeysWithValues: orderedSkills)
+        var skillOrder = orderedSkills.map(\.0)
+        for sk in o.skills {
+            if skills[sk] == nil { skillOrder.append(sk) }
+            skills[sk] = 1
+        }
         card.hp = hp
         card.hpMax = hp
         card.rpg = RpgSheet(
             origin: o.name, level: x.level, stats: stats, skills: skills, saves: c.saves, armor: ac,
-            resources: classResources(def, c, x.level, stats), features: o.note
+            resources: classResources(def, c, x.level, stats), features: o.note,
+            skillOrder: skillOrder
         )
         return card
     }

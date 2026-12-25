@@ -229,3 +229,267 @@ public struct AnyCodingKey: CodingKey {
         self.intValue = intValue
     }
 }
+
+/// 保留键插入顺序的 JSON 值（用于对齐 Kotlin LinkedHashMap 语义）。
+public enum OrderedJsonValue: Sendable {
+    case null
+    case bool(Bool)
+    case number(Double)
+    case string(String)
+    case array([OrderedJsonValue])
+    case object([(String, OrderedJsonValue)])
+
+    public subscript(key: String) -> OrderedJsonValue? {
+        guard case .object(let entries) = self else { return nil }
+        for (k, v) in entries where k == key { return v }
+        return nil
+    }
+
+    public var stringValue: String? {
+        if case .string(let s) = self { return s }
+        return nil
+    }
+
+    public var arrayValue: [OrderedJsonValue]? {
+        if case .array(let a) = self { return a }
+        return nil
+    }
+
+    public var objectKeys: [String] {
+        guard case .object(let entries) = self else { return [] }
+        return entries.map(\.0)
+    }
+
+    public func toJsonValue() -> JsonValue {
+        switch self {
+        case .null: return .null
+        case .bool(let b): return .bool(b)
+        case .number(let n): return .number(n)
+        case .string(let s): return .string(s)
+        case .array(let a): return .array(a.map { $0.toJsonValue() })
+        case .object(let entries):
+            var dict: [String: JsonValue] = [:]
+            dict.reserveCapacity(entries.count)
+            for (k, v) in entries { dict[k] = v.toJsonValue() }
+            return .object(dict)
+        }
+    }
+}
+
+/// 轻量 RFC 8259 保序 JSON 解析器。
+public enum OrderedJson {
+    public static func parse(_ text: String) throws -> OrderedJsonValue {
+        guard let data = text.data(using: .utf8) else {
+            throw CocError("JSON 编码无效")
+        }
+        return try parse(data)
+    }
+
+    public static func parse(_ data: Data) throws -> OrderedJsonValue {
+        var parser = Parser(Array(data))
+        parser.skipWhitespace()
+        let value = try parser.parseValue()
+        parser.skipWhitespace()
+        if parser.pos != parser.bytes.count {
+            throw CocError("JSON 尾部有多余字符（位置 \(parser.pos)）")
+        }
+        return value
+    }
+
+    private struct Parser {
+        let bytes: [UInt8]
+        var pos: Int = 0
+
+        init(_ bytes: [UInt8]) {
+            self.bytes = bytes
+        }
+
+        mutating func skipWhitespace() {
+            while pos < bytes.count {
+                switch bytes[pos] {
+                case 0x20, 0x09, 0x0A, 0x0D: pos += 1
+                default: return
+                }
+            }
+        }
+
+        mutating func parseValue() throws -> OrderedJsonValue {
+            skipWhitespace()
+            guard pos < bytes.count else { throw CocError("JSON 意外结束") }
+            switch bytes[pos] {
+            case 0x7B: return try parseObject()  // '{'
+            case 0x5B: return try parseArray()   // '['
+            case 0x22: return .string(try parseString()) // '"'
+            case 0x74: try expectLiteral("true"); return .bool(true)
+            case 0x66: try expectLiteral("false"); return .bool(false)
+            case 0x6E: try expectLiteral("null"); return .null
+            case 0x2D, 0x30...0x39: return .number(try parseNumber())
+            default: throw CocError("JSON 非法字符（位置 \(pos)）")
+            }
+        }
+
+        mutating func expectLiteral(_ s: StaticString) throws {
+            let ok = s.withUTF8Buffer { buf -> Bool in
+                guard pos + buf.count <= bytes.count else { return false }
+                for i in 0..<buf.count {
+                    if bytes[pos + i] != buf[i] { return false }
+                }
+                pos += buf.count
+                return true
+            }
+            if !ok { throw CocError("JSON 字面量无效（位置 \(pos)）") }
+        }
+
+        mutating func parseObject() throws -> OrderedJsonValue {
+            pos += 1 // '{'
+            skipWhitespace()
+            var entries: [(String, OrderedJsonValue)] = []
+            var indexByKey: [String: Int] = [:]
+            if pos < bytes.count && bytes[pos] == 0x7D { pos += 1; return .object(entries) }
+            while true {
+                skipWhitespace()
+                guard pos < bytes.count && bytes[pos] == 0x22 else {
+                    throw CocError("JSON 对象键应为字符串（位置 \(pos)）")
+                }
+                let key = try parseString()
+                skipWhitespace()
+                guard pos < bytes.count && bytes[pos] == 0x3A else {
+                    throw CocError("JSON 对象缺少冒号（位置 \(pos)）")
+                }
+                pos += 1
+                let val = try parseValue()
+                if let idx = indexByKey[key] {
+                    entries[idx].1 = val
+                } else {
+                    indexByKey[key] = entries.count
+                    entries.append((key, val))
+                }
+                skipWhitespace()
+                guard pos < bytes.count else { throw CocError("JSON 对象未闭合") }
+                if bytes[pos] == 0x2C { pos += 1; continue } // ','
+                if bytes[pos] == 0x7D { pos += 1; return .object(entries) } // '}'
+                throw CocError("JSON 对象分隔符无效（位置 \(pos)）")
+            }
+        }
+
+        mutating func parseArray() throws -> OrderedJsonValue {
+            pos += 1 // '['
+            skipWhitespace()
+            var arr: [OrderedJsonValue] = []
+            if pos < bytes.count && bytes[pos] == 0x5D { pos += 1; return .array(arr) }
+            while true {
+                arr.append(try parseValue())
+                skipWhitespace()
+                guard pos < bytes.count else { throw CocError("JSON 数组未闭合") }
+                if bytes[pos] == 0x2C { pos += 1; continue } // ','
+                if bytes[pos] == 0x5D { pos += 1; return .array(arr) } // ']'
+                throw CocError("JSON 数组分隔符无效（位置 \(pos)）")
+            }
+        }
+
+        mutating func parseHex4() throws -> UInt16 {
+            guard pos + 4 <= bytes.count else { throw CocError("JSON Unicode 转义不完整") }
+            var val: UInt16 = 0
+            for _ in 0..<4 {
+                let b = bytes[pos]; pos += 1
+                let d: UInt16
+                switch b {
+                case 0x30...0x39: d = UInt16(b - 0x30)
+                case 0x41...0x46: d = UInt16(b - 0x41 + 10)
+                case 0x61...0x66: d = UInt16(b - 0x61 + 10)
+                default: throw CocError("JSON Unicode 转义字符无效")
+                }
+                val = (val << 4) | d
+            }
+            return val
+        }
+
+        mutating func parseString() throws -> String {
+            pos += 1 // '"'
+            var out: [UInt8] = []
+            while pos < bytes.count {
+                let b = bytes[pos]
+                if b == 0x22 {
+                    pos += 1
+                    guard let s = String(bytes: out, encoding: .utf8) else {
+                        throw CocError("JSON 字符串 UTF-8 无效")
+                    }
+                    return s
+                }
+                if b == 0x5C { // '\\'
+                    pos += 1
+                    guard pos < bytes.count else { throw CocError("JSON 转义意外结束") }
+                    let esc = bytes[pos]; pos += 1
+                    switch esc {
+                    case 0x22: out.append(0x22)
+                    case 0x5C: out.append(0x5C)
+                    case 0x2F: out.append(0x2F)
+                    case 0x62: out.append(0x08)
+                    case 0x66: out.append(0x0C)
+                    case 0x6E: out.append(0x0A)
+                    case 0x72: out.append(0x0D)
+                    case 0x74: out.append(0x09)
+                    case 0x75:
+                        let unit = try parseHex4()
+                        if (0xD800...0xDBFF).contains(unit),
+                           pos + 2 <= bytes.count, bytes[pos] == 0x5C, bytes[pos + 1] == 0x75 {
+                            pos += 2
+                            let low = try parseHex4()
+                            if (0xDC00...0xDFFF).contains(low) {
+                                let scalarVal = 0x10000 + ((UInt32(unit - 0xD800) << 10) | UInt32(low - 0xDC00))
+                                if let sc = UnicodeScalar(scalarVal) {
+                                    out.append(contentsOf: String(sc).utf8)
+                                }
+                                continue
+                            }
+                        }
+                        if let sc = UnicodeScalar(unit) {
+                            out.append(contentsOf: String(sc).utf8)
+                        }
+                    default:
+                        throw CocError("JSON 未知转义字符（位置 \(pos - 1)）")
+                    }
+                } else {
+                    out.append(b)
+                    pos += 1
+                }
+            }
+            throw CocError("JSON 字符串未闭合")
+        }
+
+        mutating func parseNumber() throws -> Double {
+            let start = pos
+            if pos < bytes.count && bytes[pos] == 0x2D { pos += 1 }
+            while pos < bytes.count && (0x30...0x39).contains(bytes[pos]) { pos += 1 }
+            if pos < bytes.count && bytes[pos] == 0x2E {
+                pos += 1
+                while pos < bytes.count && (0x30...0x39).contains(bytes[pos]) { pos += 1 }
+            }
+            if pos < bytes.count && (bytes[pos] == 0x65 || bytes[pos] == 0x45) {
+                pos += 1
+                if pos < bytes.count && (bytes[pos] == 0x2B || bytes[pos] == 0x2D) { pos += 1 }
+                while pos < bytes.count && (0x30...0x39).contains(bytes[pos]) { pos += 1 }
+            }
+            guard let s = String(bytes: bytes[start..<pos], encoding: .utf8), let d = Double(s) else {
+                throw CocError("JSON 数字无效（位置 \(start)）")
+            }
+            return d
+        }
+    }
+}
+
+/// 按给定键顺序返回字典条目，未在 order 中出现的键按字典序附加在后。
+public func orderedEntries<V>(_ dict: [String: V], order: [String]) -> [(String, V)] {
+    var out: [(String, V)] = []
+    out.reserveCapacity(dict.count)
+    var seen = Set<String>()
+    for k in order {
+        if let v = dict[k], seen.insert(k).inserted {
+            out.append((k, v))
+        }
+    }
+    for k in dict.keys.sorted() where !seen.contains(k) {
+        out.append((k, dict[k]!))
+    }
+    return out
+}

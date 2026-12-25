@@ -39,6 +39,19 @@ public enum CocChars {
 
 /// 简单的正则辅助工具。
 public enum Rx {
+    private static let anchorLock = NSLock()
+    private static var anchoredCache: [String: NSRegularExpression] = [:]
+
+    private static func anchored(_ rx: NSRegularExpression) -> NSRegularExpression {
+        let key = "\(rx.options.rawValue):\(rx.pattern)"
+        return anchorLock.withLock {
+            if let hit = anchoredCache[key] { return hit }
+            let compiled = make("\\A(?:\(rx.pattern))\\z", options: rx.options)
+            anchoredCache[key] = compiled
+            return compiled
+        }
+    }
+
     public static func make(_ pattern: String, options: NSRegularExpression.Options = []) -> NSRegularExpression {
         do {
             return try NSRegularExpression(pattern: pattern, options: options)
@@ -49,8 +62,7 @@ public enum Rx {
 
     public static func matches(_ rx: NSRegularExpression, _ s: String) -> Bool {
         let range = NSRange(s.startIndex..<s.endIndex, in: s)
-        guard let m = rx.firstMatch(in: s, options: [], range: range) else { return false }
-        return m.range.location == range.location && m.range.length == range.length
+        return anchored(rx).firstMatch(in: s, options: [], range: range) != nil
     }
 
     public static func contains(_ rx: NSRegularExpression, _ s: String) -> Bool {

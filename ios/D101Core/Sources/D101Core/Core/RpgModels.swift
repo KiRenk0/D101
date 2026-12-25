@@ -44,15 +44,22 @@ public struct RpgSheet: Codable, Equatable, Sendable {
     public var headArmor: Int
     public var resources: [RpgResource]
     public var features: String
+    public var skillOrder: [String]
 
     public init(
         origin: String = "", level: Int = 1, stats: [String: Int] = [:], skills: [String: Int] = [:],
         saves: [String] = [], armor: Int = 0, headArmor: Int = 0, resources: [RpgResource] = [],
-        features: String = ""
+        features: String = "", skillOrder: [String] = []
     ) {
         self.origin = origin; self.level = level; self.stats = stats; self.skills = skills
         self.saves = saves; self.armor = armor; self.headArmor = headArmor
-        self.resources = resources; self.features = features
+        self.resources = resources; self.features = features; self.skillOrder = skillOrder
+    }
+
+    public static func == (lhs: RpgSheet, rhs: RpgSheet) -> Bool {
+        lhs.origin == rhs.origin && lhs.level == rhs.level && lhs.stats == rhs.stats
+            && lhs.skills == rhs.skills && lhs.saves == rhs.saves && lhs.armor == rhs.armor
+            && lhs.headArmor == rhs.headArmor && lhs.resources == rhs.resources && lhs.features == rhs.features
     }
 
     enum CodingKeys: String, CodingKey {
@@ -70,6 +77,7 @@ public struct RpgSheet: Codable, Equatable, Sendable {
         headArmor = try c.decodeIfPresent(Int.self, forKey: .headArmor) ?? 0
         resources = try c.decodeIfPresent([RpgResource].self, forKey: .resources) ?? []
         features = try c.decodeIfPresent(String.self, forKey: .features) ?? ""
+        skillOrder = []
     }
 
     func valid() -> Bool {
@@ -312,6 +320,19 @@ public struct RpgSystem: Codable, Equatable, Sendable {
     public let statMax: Int
     public let skillPoints: Int
     public let skillMax: Int
+    public var skillOrder: [String]
+
+    public static func == (lhs: RpgSystem, rhs: RpgSystem) -> Bool {
+        lhs.name == rhs.name && lhs.short == rhs.short && lhs.gm == rhs.gm && lhs.pc == rhs.pc
+            && lhs.levelName == rhs.levelName && lhs.className == rhs.className
+            && lhs.originName == rhs.originName && lhs.stats == rhs.stats && lhs.skills == rhs.skills
+            && lhs.aliases == rhs.aliases && lhs.classes == rhs.classes && lhs.origins == rhs.origins
+            && lhs.weapons == rhs.weapons && lhs.armors == rhs.armors && lhs.scores == rhs.scores
+            && lhs.slots == rhs.slots && lhs.required == rhs.required
+            && lhs.statPoints == rhs.statPoints && lhs.statMin == rhs.statMin
+            && lhs.statMax == rhs.statMax && lhs.skillPoints == rhs.skillPoints
+            && lhs.skillMax == rhs.skillMax
+    }
 
     enum CodingKeys: String, CodingKey {
         case name, short, gm, pc, levelName, className, originName, stats, skills, aliases
@@ -343,6 +364,7 @@ public struct RpgSystem: Codable, Equatable, Sendable {
         statMax = try c.decodeIfPresent(Int.self, forKey: .statMax) ?? 0
         skillPoints = try c.decodeIfPresent(Int.self, forKey: .skillPoints) ?? 0
         skillMax = try c.decodeIfPresent(Int.self, forKey: .skillMax) ?? 0
+        skillOrder = []
     }
 
     public func job(_ name: String) -> RpgClass? {
@@ -356,7 +378,14 @@ public struct RpgSystem: Codable, Equatable, Sendable {
 
     private static let all: [String: RpgSystem] = {
         do {
-            return try JsonCodec.decode([String: RpgSystem].self, from: GameData.text("systems.json"))
+            let raw = GameData.data("systems.json")
+            var decoded = try JsonCodec.decode([String: RpgSystem].self, from: raw)
+            if let ordered = try? OrderedJson.parse(raw) {
+                for key in decoded.keys {
+                    decoded[key]?.skillOrder = ordered[key]?["skills"]?.objectKeys ?? []
+                }
+            }
+            return decoded
         } catch {
             fatalError("读取内嵌 systems.json 失败：\(error)")
         }
@@ -390,15 +419,23 @@ public struct RpgSpec: Codable, Equatable, Sendable {
     public var weapons: [String]
     public var armor: String
     public var shield: Bool
+    public var skillOrder: [String]
 
     public init(
         system: RuleSystem = .coc7, name: String = "", job: String = "", origin: String = "",
         level: Int = 1, stats: [String: Int] = [:], skills: [String: Int] = [:],
-        weapons: [String] = [], armor: String = "", shield: Bool = false
+        weapons: [String] = [], armor: String = "", shield: Bool = false, skillOrder: [String] = []
     ) {
         self.system = system; self.name = name; self.job = job; self.origin = origin
         self.level = level; self.stats = stats; self.skills = skills
-        self.weapons = weapons; self.armor = armor; self.shield = shield
+        self.weapons = weapons; self.armor = armor; self.shield = shield; self.skillOrder = skillOrder
+    }
+
+    public static func == (lhs: RpgSpec, rhs: RpgSpec) -> Bool {
+        lhs.system == rhs.system && lhs.name == rhs.name && lhs.job == rhs.job
+            && lhs.origin == rhs.origin && lhs.level == rhs.level && lhs.stats == rhs.stats
+            && lhs.skills == rhs.skills && lhs.weapons == rhs.weapons && lhs.armor == rhs.armor
+            && lhs.shield == rhs.shield
     }
 
     enum CodingKeys: String, CodingKey {
@@ -419,5 +456,6 @@ public struct RpgSpec: Codable, Equatable, Sendable {
         weapons = try c.decodeIfPresent([String].self, forKey: .weapons) ?? []
         armor = try c.decodeIfPresent(String.self, forKey: .armor) ?? ""
         shield = try c.decodeIfPresent(Bool.self, forKey: .shield) ?? false
+        skillOrder = []
     }
 }

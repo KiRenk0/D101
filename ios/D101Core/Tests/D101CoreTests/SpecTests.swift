@@ -53,7 +53,7 @@ final class SpecTests: XCTestCase {
         }
     }
 
-    private func runFn(_ fn: String, _ x: JsonValue, _ rng: @escaping Rng) throws -> JsonValue {
+    private func runFn(_ fn: String, _ x: JsonValue, _ ox: OrderedJsonValue, _ rng: @escaping Rng) throws -> JsonValue {
         switch fn {
         case "thinkingPlan": return try enc(Thinking.plan(dec(x, as: LlmProfile.self)))
         case "newer": return .bool(Updater.newer(try at(x, "a"), try at(x, "b")))
@@ -159,10 +159,16 @@ final class SpecTests: XCTestCase {
                 "text": .string(Chargen.describe(o)),
             ])
         case "checkAllocation":
-            return try enc(Chargen.check(try at(x, "attrs"), occupation: try occ(x), allocation: try at(x, "allocation")))
+            var alloc: Allocation = try at(x, "allocation")
+            alloc.occupationOrder = ox["allocation"]?["occupation"]?.objectKeys ?? []
+            alloc.interestOrder = ox["allocation"]?["interest"]?.objectKeys ?? []
+            return try enc(Chargen.check(try at(x, "attrs"), occupation: try occ(x), allocation: alloc))
         case "fitAllocation":
             let a: Attrs = try at(x, "attrs")
-            let f = Chargen.fit(a, occupation: try occ(x), allocation: try at(x, "allocation"))
+            var alloc: Allocation = try at(x, "allocation")
+            alloc.occupationOrder = ox["allocation"]?["occupation"]?.objectKeys ?? []
+            alloc.interestOrder = ox["allocation"]?["interest"]?.objectKeys ?? []
+            let f = Chargen.fit(a, occupation: try occ(x), allocation: alloc)
             var obj = try enc(f).objectValue ?? [:]
             obj["values"] = try enc(Chargen.skillValues(a, f))
             return .object(obj)
@@ -204,10 +210,18 @@ final class SpecTests: XCTestCase {
                 try at(x, "system"), job: try at(x, "class"),
                 origin: x["origin"]?.stringValue ?? "", level: intVal(x, "level")
             ))
-        case "rpgCheck": return try enc(RpgChargen.check(dec(x, as: RpgSpec.self)))
-        case "rpgFit": return try enc(try RpgChargen.fit(dec(x, as: RpgSpec.self)))
+        case "rpgCheck":
+            var spec = try dec(x, as: RpgSpec.self)
+            spec.skillOrder = ox["skills"]?.objectKeys ?? []
+            return try enc(RpgChargen.check(spec))
+        case "rpgFit":
+            var spec = try dec(x, as: RpgSpec.self)
+            spec.skillOrder = ox["skills"]?.objectKeys ?? []
+            return try enc(try RpgChargen.fit(spec))
         case "rpgBuild":
-            let c = RpgChargen.build(try dec(x, as: RpgSpec.self))
+            var spec = try dec(x, as: RpgSpec.self)
+            spec.skillOrder = ox["skills"]?.objectKeys ?? []
+            let c = RpgChargen.build(spec)
             let weapons = try c.weapons.map { w -> JsonValue in
                 .object([
                     "hit": try enc(try RpgRules.weaponHit(c, w)),
@@ -363,14 +377,16 @@ final class SpecTests: XCTestCase {
     private func matches(_ file: String) throws {
         let url = specDir.appendingPathComponent("\(file).json")
         let data = try Data(contentsOf: url)
-        let root = try JsonCodec.decode(JsonValue.self, from: data)
+        let root = try OrderedJson.parse(data)
         guard let cases = root.arrayValue, !cases.isEmpty else {
             XCTFail("\(file).json 没有用例")
             return
         }
         var failures: [String] = []
-        for c in cases {
-            guard let fn = c["fn"]?.stringValue, let input = c["in"] else { continue }
+        for oc in cases {
+            guard let fn = oc["fn"]?.stringValue, let ox = oc["in"] else { continue }
+            let c = oc.toJsonValue()
+            let input = ox.toJsonValue()
             let rolls: [[Int]] = (try? c["rolls"]?.decode([[Int]].self)) ?? []
             var used = 0
             var rollMismatch: String?
@@ -389,7 +405,7 @@ final class SpecTests: XCTestCase {
             var errMsg: String?
             var got: JsonValue = .null
             do {
-                let raw = try runFn(fn, input, rng)
+                let raw = try runFn(fn, input, ox, rng)
                 let serialized = try JsonCodec.encodeString(raw)
                 let masked = Rx.replace(Self.uuidRx, in: serialized, with: "<id>")
                 got = try JsonValue.parse(masked)
@@ -419,7 +435,10 @@ final class SpecTests: XCTestCase {
             }
         }
         if !failures.isEmpty {
-            XCTFail("\(file).json: \(failures.count)/\(cases.count) 条不一致：\n" + failures.prefix(12).joined(separator: "\n"))
+            let msg = "\(file).json: \(failures.count)/\(cases.count) 条不一致：\n" + failures.prefix(12).joined(separator: "\n")
+            print(msg)
+            fflush(stdout)
+            XCTFail(msg)
         }
     }
 
