@@ -135,6 +135,36 @@ public sealed class Shell : FluentWindow
 
     private bool _asking, _leaving;
 
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool FlashWindowEx(ref FLASHWINFO pwfi);
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct FLASHWINFO
+    {
+        public uint cbSize;
+        public IntPtr hwnd;
+        public uint dwFlags;
+        public uint uCount;
+        public uint dwTimeout;
+    }
+
+    /// <summary>窗口不在前台时闪动任务栏提醒用户。</summary>
+    public void FlashIfInactive()
+    {
+        if (!IsLoaded || IsActive || Left <= -10000) return;
+        var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero) return;
+        var info = new FLASHWINFO
+        {
+            cbSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<FLASHWINFO>(),
+            hwnd = hwnd,
+            dwFlags = 3 | 12, // FLASHW_ALL | FLASHW_TIMERNOFG
+            uCount = 0,
+            dwTimeout = 0,
+        };
+        FlashWindowEx(ref info);
+    }
+
     private void RestoreWindow()
     {
         var saved = Program.Services.Store.Setting<WindowStateSave>("window");

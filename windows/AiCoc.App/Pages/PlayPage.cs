@@ -28,11 +28,13 @@ public sealed class PlayPage : PageView
     private SidePanel _panel = null!;
     private string _activeTab = "";
     private bool? _wasKp;
-    private TextBlock? _draftText;
+    private TextBlock? _draftText, _waitText;
     private string? _pushing;
     private int _count = PageSize;
     private string _tailSig = "", _stateSig = "", _headSig = "", _bannerSig = "";
-    private bool _stick = true, _pending, _closed;
+    private bool _stick = true, _pending, _closed, _wasBusy;
+    private HashSet<string> _lastGates = [];
+    private readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromSeconds(1) };
 
     public PlayPage(Table table)
     {
@@ -66,8 +68,21 @@ public sealed class PlayPage : PageView
 
         RebuildPanels();
         Content = Layout();
+        _clock.Tick += (_, _) => UpdateWaitText();
         _t.Changed += Schedule;
         _t.Notice += Notice;
+    }
+
+    private void UpdateWaitText()
+    {
+        if (_waitText is null) return;
+        var p = _t.Progress;
+        var started = p is { StartedAt: > 0 } ? p.StartedAt : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var sec = Math.Max(0, (int)((DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - started) / 1000));
+        var elapsed = $"{sec / 60}:{sec % 60:D2}";
+        var step = p is { Step: > 1 } ? $"第 {p.Step} 步 · " : "";
+        var phase = p?.Phase ?? "正在构思";
+        _waitText.Text = $"{step}{phase} · {elapsed}";
     }
 
     private void UpdateToBottom() => _toBottom.Visibility = !_stick && _scroll.ScrollableHeight > 60 ? Visibility.Visible : Visibility.Collapsed;
@@ -112,6 +127,7 @@ public sealed class PlayPage : PageView
         {
             if (_host is not null)
             {
+                yield return Ui.Btn("用量", () => PlayDialogs.Usage(_host), icon: Icon.DataBarVertical24);
                 yield return Ui.Btn("本局设置", () => PlayDialogs.Settings(_host), icon: Icon.Settings24);
                 yield return Ui.Btn("前情摘要", () => PlayDialogs.Summary(_host), icon: Icon.DocumentText24);
                 yield return Ui.Btn(_host.Room is { } r ? $"房间 {r.SeatedCount} 人" : "开房", () => PlayDialogs.Room(_host), icon: Icon.PeopleTeam24);
@@ -125,6 +141,7 @@ public sealed class PlayPage : PageView
     public override void Closed()
     {
         _closed = true;
+        _clock.Stop();
         _composer.Save();
         _t.Changed -= Schedule;
         _t.Notice -= Notice;
@@ -187,6 +204,12 @@ public sealed class PlayPage : PageView
         _pending = false;
         if (_closed) return;
         var v = _t.View;
+        var myGates = _t.Gates.Where(g => _t.Mine.Contains(g.SeatId)).Select(g => g.Id).ToHashSet();
+        if ((_wasBusy && !_t.Busy) || myGates.Any(id => !_lastGates.Contains(id))) Shell.FlashIfInactive();
+        _wasBusy = _t.Busy;
+        _lastGates = myGates;
+        if (_t.Busy) { if (!_clock.IsEnabled) _clock.Start(); }
+        else _clock.Stop();
         RebuildPanels();
         UpdateBanner();
         UpdateLog(v);
@@ -304,13 +327,16 @@ public sealed class PlayPage : PageView
     {
         var draft = _t.Draft is { Private: false } d ? d : null;
         var gates = _t.Gates.Where(g => _t.Mine.Contains(g.SeatId)).ToList();
-        var sig = $"{draft?.SeatId}|{string.Join(',', gates.Select(g => g.Id))}|{_t.Busy}|{_keys.Count == 0}";
+        var err = !_t.Busy ? _t.LastError : null;
+        var prog = _t.Progress;
+        var sig = $"{draft?.SeatId}|{string.Join(',', gates.Select(g => g.Id))}|{_t.Busy}|{_keys.Count == 0}|{err?.Message}|{prog?.Phase}|{prog?.Step}";
         if (sig != _tailSig)
         {
             _tailSig = sig;
             _tail.Children.Clear();
             _draftText = null;
-            if (_keys.Count == 0 && draft is null && !_t.Busy)
+            _waitText = null;
+            if (_keys.Count == 0 && draft is null && !_t.Busy && err is null)
                 _tail.Children.Add(_t.IsKp ? Ui.Empty("由你开场。可以在下方直接叙述，或用“主持”栏设置场景。") : _host is null ? Ui.Empty("等待开场。")
                     : Ui.Empty("一切就绪。", Ui.Btn("开始故事", _t.Advance, Look.Primary, Icon.Play24)));
             if (draft is not null)
@@ -327,8 +353,26 @@ public sealed class PlayPage : PageView
                 box.BorderThickness = new(2);
                 _tail.Children.Add(box);
             }
-            if (_t.Busy && draft is null && gates.Count == 0) _tail.Children.Add(Ui.Row(new Wpf.Ui.Controls.ProgressRing { IsIndeterminate = true, Width = 18, Height = 18 }, Ui.Muted("正在构思…")));
+            if (err is not null && _host is not null)
+            {
+                var box = Ui.Box(Ui.Col(10,
+                    Ui.Text(string.IsNullOrEmpty(err.Model) ? "生成失败" : $"生成失败（{err.Model}）", 15, true, "Danger"),
+                    Ui.Text(err.Message, 14),
+                    Ui.Row(
+                        Ui.Btn("重试", _host.Retry, Look.Primary, Icon.ArrowClockwise24),
+                        Ui.Btn("换模型", () => PlayDialogs.Settings(_host), icon: Icon.Settings24),
+                        Ui.Btn("忽略", _host.DismissError))), line: "Danger");
+                box.BorderThickness = new(2);
+                _tail.Children.Add(box);
+            }
+            if (_t.Busy && draft is null && gates.Count == 0)
+            {
+                _waitText = Ui.Muted("正在构思…");
+                UpdateWaitText();
+                _tail.Children.Add(Ui.Row(new Wpf.Ui.Controls.ProgressRing { IsIndeterminate = true, Width = 18, Height = 18 }, _waitText));
+            }
         }
+        else if (_waitText is not null) UpdateWaitText();
         if (_draftText is not null && draft is not null) Ui.SetRich(_draftText, draft.Text);
     }
 

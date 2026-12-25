@@ -79,6 +79,7 @@ private var kpTurns = 0
 /** 模拟的 GitHub 最新版本 */
 private var latest = "v0.0.1"
 private var broken = false
+private var failNext = false
 private val apk = "apk-000".repeat(140)
 
 private fun script(r: Seen, n: Int): Reply {
@@ -87,6 +88,10 @@ private fun script(r: Seen, n: Int): Reply {
     }","browser_download_url":"https://github.com/KiRenk0/D101/releases/download/v9.9.9/D101-9.9.9-android.apk"}]}""".replace("\n", "\\n"))
     if ("/releases/download/" in r.url) return Reply(raw = if (broken) apk.replace('0', '1') else apk, delayMs = 5)
     if (r.body.isEmpty()) return Reply(raw = """{"data":[{"id":"mock-1"},{"id":"mock-2"}]}""")
+    if (failNext) {
+        failNext = false
+        return Reply(status = 400, raw = """{"error":{"message":"模拟故障"}}""")
+    }
     val system = r.json.getValue("messages").jsonArray[0].jsonObject.getValue("content").jsonPrimitive.content
     val tool = r.lastRole == "tool"
     if ("连接测试" in system) return Reply(calls = listOf("roll_dice" to """{"expr":"1D6"}"""))
@@ -113,9 +118,18 @@ class TestApp : AicocApp() {
 
     /** 系统的 FileProvider 只认“/”，在 Windows 上找不到文件，所以这一步改在模拟器上核对 */
     var toInstall: File? = null
+    val serviceEvents = CopyOnWriteArrayList<Boolean>()
+    val turnAlerts = CopyOnWriteArrayList<String>()
     override fun installUpdate(apk: File) {
         toInstall = apk
     }
+    override fun setGenerating(active: Boolean, title: String, detail: String) {
+        serviceEvents += active
+    }
+    override fun notifyTurn(title: String, body: String) {
+        turnAlerts += "$title:$body"
+    }
+    override fun cancelTurn() {}
     override fun createServices() = Services(memoryStore(), secrets, OkHttpClient(), mock.client(secrets))
 }
 
@@ -132,6 +146,10 @@ class FlowTest {
         kpTurns = 0
         latest = "v0.0.1"
         broken = false
+        failNext = false
+        app.serviceEvents.clear()
+        app.turnAlerts.clear()
+        app.inForeground = true
     }
 
     // ---------- 操作 ----------
@@ -846,5 +864,29 @@ class FlowTest {
         see("顾长风")
         tap("AI 主持")
         wait("隐藏主持标签") { count(hasText("主持") and hasClickAction()) == 0 }
+    }
+
+    /** 0.6 花得明白，等得安心：出错就地重试、用量统计、前台服务与后台通知钩子。 */
+    @Test fun v06() {
+        seed()
+        tap("跑团")
+        tap("新开一局")
+        pick("角色卡", "沈砚秋（记者）")
+        tap("开始")
+        failNext = true
+        app.inForeground = false
+        tap("开始故事")
+        see("生成失败")
+        see("模拟故障")
+        shot("v06-error")
+        assertTrue(app.serviceEvents.contains(true))
+        assertTrue(app.turnAlerts.any { "生成出错" in it })
+        app.inForeground = true
+        tap("重试")
+        see("雾已经漫过了栈桥")
+        tap("更多")
+        tap("用量统计")
+        see("本局累计")
+        shot("v06-usage")
     }
 }

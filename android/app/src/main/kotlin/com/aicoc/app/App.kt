@@ -102,8 +102,14 @@ open class AicocApp : Application() {
     /** 数据库损坏、已用备份重建时，要告诉用户的话 */
     var notice: String? = null
 
+    /** 是否处于前台，决定后台完成后要不要发通知 */
+    var inForeground: Boolean = true
+
     protected open fun updateHttp(): OkHttpClient = services.http
     open fun installUpdate(apk: File) = openInstaller(apk)
+    open fun setGenerating(active: Boolean, title: String = "", detail: String = "") = Notify.setGenerating(this, active, title, detail)
+    open fun notifyTurn(title: String, body: String) = Notify.notifyTurn(this, title, body)
+    open fun cancelTurn() = Notify.cancelTurn(this)
 
     /** 界面测试会换成内存数据库和模拟的模型。 */
     protected open fun createServices(): Services {
@@ -331,6 +337,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         cm.setPrimaryClip(android.content.ClipData.newPlainText("D101", text))
     }
 
+    val inForeground: Boolean get() = getApplication<AicocApp>().inForeground
+    fun setGenerating(active: Boolean, title: String = "", detail: String = "") = getApplication<AicocApp>().setGenerating(active, title, detail)
+    fun notifyTurn(title: String, body: String) = getApplication<AicocApp>().notifyTurn(title, body)
+    var requestNotifyPermission: (() -> Unit)? = null
+
     suspend fun scan(): String? = scanned.await { need().scan() }
 
     override fun onCleared() = stack.toList().asReversed().forEach(::drop)
@@ -352,9 +363,19 @@ class MainActivity : ComponentActivity() {
     private val saveMd = registerForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { app.savedTo.complete(it) }
     private val saveHtml = registerForActivityResult(ActivityResultContracts.CreateDocument("text/html")) { app.savedTo.complete(it) }
     private val scan = registerForActivityResult(ScanContract()) { app.scanned.complete(it.contents) }
+    private val notifyPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    private var askedNotify = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        app.requestNotifyPermission = {
+            if (!askedNotify && android.os.Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+                askedNotify = true
+                notifyPerm.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
         app.launcher = object : AppModel.Launcher {
             override fun pick(multiple: Boolean, mime: String) = (if (multiple) many else one).launch(arrayOf(mime))
             // 类型与扩展名不符时，系统会另外补一个扩展名
@@ -385,6 +406,19 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         app.backUpToday()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        (application as AicocApp).apply {
+            inForeground = true
+            cancelTurn()
+        }
+    }
+
+    override fun onPause() {
+        (application as AicocApp).inForeground = false
+        super.onPause()
     }
 
     override fun onNewIntent(intent: Intent) {

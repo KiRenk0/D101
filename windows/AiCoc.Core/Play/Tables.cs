@@ -56,7 +56,45 @@ public sealed class Services(Store store, ISecretStore secrets, LlmClient llm)
         return (id is null ? null : Store.Profile(id)) ?? Store.Profiles().FirstOrDefault() ?? throw new CocException("还没有配置模型。请先到“设置”里添加一个 LLM 接口");
     }
 
-    public Task<ChatResult> Chat(Role role, ChatRequest r, Action<string>? onText = null, CancellationToken ct = default, Game? game = null) => Llm.Chat(ProfileFor(role, game), r, onText, ct);
+    public LlmProfile? FallbackProfile(LlmProfile primary, Game? game = null)
+    {
+        var id = game?.Models.GetValueOrDefault("fallback") ?? Prefs.Models.GetValueOrDefault("fallback");
+        if (string.IsNullOrEmpty(id) || id == primary.Id) return null;
+        return Store.Profile(id);
+    }
+
+    public Task<ChatResult> Chat(Role role, ChatRequest r, Action<string>? onText = null, CancellationToken ct = default, Game? game = null) =>
+        ChatTracked(role, r, onText, null, null, null, ct, game);
+
+    /// <summary>支持思考回调、备用接口自动切换与用量回调的请求。</summary>
+    public async Task<ChatResult> ChatTracked(
+        Role role, ChatRequest r, Action<string>? onText, Action? onThinking,
+        Action<LlmProfile, LlmProfile, LlmException>? onFallback,
+        Action<LlmProfile, TokenUsage?>? onUsed,
+        CancellationToken ct = default, Game? game = null)
+    {
+        var primary = ProfileFor(role, game);
+        var fallback = FallbackProfile(primary, game);
+        var emitted = false;
+        void Wrap(string t)
+        {
+            emitted = true;
+            onText?.Invoke(t);
+        }
+        try
+        {
+            var res = await Llm.Chat(primary, r, onText is null ? null : Wrap, ct, onThinking);
+            onUsed?.Invoke(primary, res.Usage);
+            return res;
+        }
+        catch (LlmException e) when (!emitted && fallback is not null && e.Kind is LlmErrorKind.Rate or LlmErrorKind.Server or LlmErrorKind.Network)
+        {
+            onFallback?.Invoke(primary, fallback, e);
+            var res = await Llm.Chat(fallback, r, onText, ct, onThinking);
+            onUsed?.Invoke(fallback, res.Usage);
+            return res;
+        }
+    }
 }
 
 public sealed record View(IReadOnlyList<GameEvent> Log, GameState State);
@@ -75,6 +113,8 @@ public sealed record Unsent(string Text)
     public string? Room { get; init; }
 }
 
+public sealed record TurnError(string Message, string? Model = null);
+
 /// <summary>跑团界面只认这个类型，不区分自己是房主还是加入者。</summary>
 public abstract class Table : IDisposable
 {
@@ -85,6 +125,8 @@ public abstract class Table : IDisposable
     public event Action<string>? Notice;
 
     public Draft? Draft { get; protected set; }
+    public virtual TurnProgress? Progress => null;
+    public virtual TurnError? LastError => null;
     public abstract IReadOnlyList<GateInfo> Gates { get; }
     public abstract string Title { get; }
     /// <summary>本机控制的座位</summary>
@@ -132,6 +174,11 @@ public sealed class HostTable : Table, IGates
     private readonly SynchronizationContext? _context = SynchronizationContext.Current;
     private RoomServer? _server;
     private bool _working;
+    private TurnProgress? _progress;
+    private TurnError? _lastError;
+    private Func<Task>? _retry;
+    private string? _lastModel;
+    private readonly List<(string Role, LlmProfile Profile, TokenUsage Tokens)> _pendingUsage = [];
 
     public Game Game { get; private set; }
     public Session Session { get; }
@@ -140,30 +187,99 @@ public sealed class HostTable : Table, IGates
     public RoomSave? RoomSave { get; private set; }
     public int RoomPort => _server?.Port ?? 0;
     public List<JoinRequest> Joins { get; } = [];
+    public override TurnProgress? Progress => _progress;
+    public override TurnError? LastError => _lastError;
+    public GameUsage Usage => _s.Store.Setting<GameUsage>($"usage:{Game.Id}") ?? new();
+
+    public void ClearUsage()
+    {
+        _s.Store.RemoveSetting($"usage:{Game.Id}");
+        Bump();
+    }
+
+    public void DismissError()
+    {
+        _lastError = null;
+        _retry = null;
+        Bump();
+    }
+
+    public Task Retry() => _retry is { } fn ? fn() : Task.CompletedTask;
 
     public HostTable(Services s, string gameId)
     {
         _s = s;
         Game = s.Store.Game(gameId) ?? throw new CocException("找不到这个存档");
         Library = BuildLibrary(Game);
-        Session = new(new()
+        Session? created = null;
+        created = new(new()
         {
             System = Game.System, Seats = Game.Seats, Log = s.Store.Log(gameId), Library = Library, House = Game.House, Gates = this,
             Append = (items, by) => Task.Run<IReadOnlyList<GameEvent>>(() => s.Store.Append(gameId, items, by)),
-            Chat = (role, r, onText, ct) => s.Chat(role, r, onText, ct, Game),
+            Chat = (role, r, onText, ct) =>
+            {
+                _lastModel = s.ProfileFor(role, Game).Name;
+                return s.ChatTracked(role, r, onText,
+                    () => Post(() => created?.ReportThinking("思考中", _progress?.Step ?? 0)),
+                    (from, to, _) =>
+                    {
+                        _lastModel = to.Name;
+                        Post(() => Notify($"主接口“{from.Name}”暂时不可用，已自动切换到备用接口“{to.Name}”"));
+                    },
+                    (profile, usage) => RecordCall(role, profile, usage),
+                    ct, Game);
+            },
             Limits = role => _limits.GetValueOrDefault(role) ?? new(32000, 4000),
         });
+        Session = created;
         Session.Changed += () =>
         {
             Room?.Sync();
             Bump();
         };
         // 模型的流式回调在后台线程，转回界面线程
-        Session.DraftChanged += d =>
+        Session.DraftChanged += d => Post(() => SetDraft(d));
+        Session.ProgressChanged += p => Post(() => SetProgress(p));
+    }
+
+    private void Post(Action a)
+    {
+        if (_context is null || _context == SynchronizationContext.Current) a();
+        else _context.Post(_ => a(), null);
+    }
+
+    private void RecordCall(Role role, LlmProfile profile, TokenUsage? usage)
+    {
+        _lastModel = profile.Name;
+        if (usage is null || usage.Empty) return;
+        lock (_pendingUsage) _pendingUsage.Add((role.ToString().ToLowerInvariant(), profile, usage));
+    }
+
+    private void FlushUsage()
+    {
+        List<(string Role, LlmProfile Profile, TokenUsage Tokens)> batch;
+        lock (_pendingUsage)
         {
-            if (_context is null || _context == SynchronizationContext.Current) SetDraft(d);
-            else _context.Post(_ => SetDraft(d), null);
-        };
+            if (_pendingUsage.Count == 0) return;
+            batch = [.. _pendingUsage];
+            _pendingUsage.Clear();
+        }
+        var u = Usage;
+        var now = Store.Now;
+        foreach (var group in batch.GroupBy(x => (x.Role, x.Profile.Id)))
+        {
+            var profile = group.First().Profile;
+            var total = group.Aggregate(TokenUsage.Zero, (acc, x) => acc.Add(x.Tokens));
+            u = u.Add(new(now, group.Key.Role, profile.Name, profile.Model, total, profile.EstimateCost(total), profile.PriceUnit.Length > 0 ? profile.PriceUnit : "¥"));
+        }
+        _s.Store.SetSetting($"usage:{Game.Id}", u);
+    }
+
+    private void SetProgress(TurnProgress? p)
+    {
+        if (p is not null && !Session.Busy) return;
+        _progress = p;
+        Bump();
     }
 
     private Library BuildLibrary(Game g) => new(g.ModuleId is { } m ? _s.Store.Book(m) : null, [.. g.BookIds.Select(_s.Store.Book).OfType<Book>()]);
@@ -185,6 +301,7 @@ public sealed class HostTable : Table, IGates
         Game = next;
         Library = BuildLibrary(next);
         Session.UpdateConfig(Library, next.House);
+        _lastError = null;
         Bump();
     }
 
@@ -260,6 +377,9 @@ public sealed class HostTable : Table, IGates
     {
         if (Busy) throw new CocException("上一轮还在进行中");
         _working = true;
+        _lastError = null;
+        _retry = null;
+        _lastModel = null;
         Room?.BusyChanged(true);
         Bump();
         try
@@ -271,8 +391,16 @@ public sealed class HostTable : Table, IGates
             }
             await run();
         }
+        catch (Exception e) when (e is not (LlmException { Kind: LlmErrorKind.Aborted } or OperationCanceledException))
+        {
+            _lastError = new(e.Message, _lastModel);
+            _retry = () => Work(run);
+            throw;
+        }
         finally
         {
+            FlushUsage();
+            _progress = null;
             _working = false;
             Room?.BusyChanged(false);
             Bump();
@@ -295,6 +423,8 @@ public sealed class HostTable : Table, IGates
 
     public override async Task Say(string seatId, Channel channel, string text, bool secret)
     {
+        _lastError = null;
+        _retry = null;
         await Session.Say(seatId, channel, text, secret);
         if (AutoRun) await Run(channel == Channel.Ooc);
     }

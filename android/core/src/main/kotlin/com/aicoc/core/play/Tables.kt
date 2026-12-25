@@ -10,11 +10,15 @@ import com.aicoc.core.engine.Limits
 import com.aicoc.core.engine.Role
 import com.aicoc.core.engine.Session
 import com.aicoc.core.engine.SessionOptions
+import com.aicoc.core.engine.TurnProgress
 import com.aicoc.core.llm.ChatRequest
 import com.aicoc.core.llm.ChatResult
 import com.aicoc.core.llm.LlmClient
+import com.aicoc.core.llm.LlmErrorKind
+import com.aicoc.core.llm.LlmException
 import com.aicoc.core.llm.LlmProfile
 import com.aicoc.core.llm.SecretStore
+import com.aicoc.core.llm.TokenUsage
 import com.aicoc.core.net.AdvanceMsg
 import com.aicoc.core.net.CheckExtra
 import com.aicoc.core.net.CheckMsg
@@ -91,7 +95,43 @@ class Services(val store: Store, val secrets: SecretStore, val http: OkHttpClien
         id?.let(store::profile) ?: store.profiles().firstOrNull() ?: throw CocException("还没有配置模型。请先到“设置”里添加一个 LLM 接口")
     }
 
-    suspend fun chat(role: Role, r: ChatRequest, game: Game? = null, onText: (String) -> Unit = {}): ChatResult = llm.chat(profileFor(role, game), r, onText)
+    suspend fun fallbackProfile(primary: LlmProfile, game: Game? = null): LlmProfile? = withContext(Dispatchers.IO) {
+        val id = game?.models?.get("fallback") ?: prefs.value.models["fallback"]
+        if (id.isNullOrEmpty() || id == primary.id) null else store.profile(id)
+    }
+
+    suspend fun chat(role: Role, r: ChatRequest, game: Game? = null, onText: (String) -> Unit = {}): ChatResult =
+        chatTracked(role, r, game, onText, {}, { _, _, _ -> }, { _, _ -> })
+
+    /** 支持思考回调、备用接口自动切换与用量回调的请求。 */
+    suspend fun chatTracked(
+        role: Role,
+        r: ChatRequest,
+        game: Game?,
+        onText: (String) -> Unit,
+        onThinking: () -> Unit,
+        onFallback: (LlmProfile, LlmProfile, LlmException) -> Unit,
+        onUsed: (LlmProfile, TokenUsage?) -> Unit,
+    ): ChatResult {
+        val primary = profileFor(role, game)
+        val fallback = fallbackProfile(primary, game)
+        var emitted = false
+        try {
+            val res = llm.chat(primary, r, onThinking = onThinking) {
+                emitted = true
+                onText(it)
+            }
+            onUsed(primary, res.usage)
+            return res
+        } catch (e: LlmException) {
+            val retryable = e.kind == LlmErrorKind.Rate || e.kind == LlmErrorKind.Server || e.kind == LlmErrorKind.Network
+            if (emitted || fallback == null || !retryable) throw e
+            onFallback(primary, fallback, e)
+            val res = llm.chat(fallback, r, onThinking = onThinking, onText = onText)
+            onUsed(fallback, res.usage)
+            return res
+        }
+    }
 }
 
 class View(val log: List<GameEvent>, val state: GameState)
@@ -105,6 +145,8 @@ class View(val log: List<GameEvent>, val state: GameState)
  */
 @Serializable
 data class Unsent(val text: String, val seat: String = "", val mode: Channel? = null, val to: String = "public", val npc: String = "", val secret: Boolean = false, val room: String? = null)
+
+data class TurnError(val message: String, val model: String? = null)
 
 /** 跑团界面只认这个类型，不区分自己是房主还是加入者。 */
 abstract class Table {
@@ -120,6 +162,8 @@ abstract class Table {
 
     var draft: Draft? = null
         protected set
+    open val progress: TurnProgress? get() = null
+    open val lastError: TurnError? get() = null
     abstract val gates: List<GateInfo>
     abstract val title: String
     abstract val system: RuleSystem
@@ -169,21 +213,93 @@ class HostTable private constructor(private val s: Services, game: Game, library
     private val waiting = mutableListOf<Pair<GateInfo, CompletableDeferred<Boolean>>>()
     private val limits = mutableMapOf<Role, Limits>()
     private var working = false
+    private var progressNow: TurnProgress? = null
+    private var lastErrorNow: TurnError? = null
+    private var retryAction: (suspend () -> Unit)? = null
+    private var lastModel: String? = null
+    private val pendingUsage = mutableListOf<Triple<String, LlmProfile, TokenUsage>>()
 
-    val session = Session(
+    override val progress: TurnProgress? get() = progressNow
+    override val lastError: TurnError? get() = lastErrorNow
+    val usage: GameUsage get() = s.store.setting<GameUsage>("usage:${game.id}") ?: GameUsage()
+
+    fun clearUsage() {
+        s.store.removeSetting("usage:${game.id}")
+        bump(logChanged = false)
+    }
+
+    fun dismissError() {
+        lastErrorNow = null
+        retryAction = null
+        bump(logChanged = false)
+    }
+
+    suspend fun retry() {
+        retryAction?.invoke()
+    }
+
+    private fun recordCall(role: Role, profile: LlmProfile, tokens: TokenUsage?) {
+        lastModel = profile.name
+        if (tokens == null || tokens.empty) return
+        synchronized(pendingUsage) { pendingUsage += Triple(role.key, profile, tokens) }
+    }
+
+    private suspend fun flushUsage() {
+        val batch = synchronized(pendingUsage) {
+            if (pendingUsage.isEmpty()) return
+            pendingUsage.toList().also { pendingUsage.clear() }
+        }
+        val now = System.currentTimeMillis()
+        withContext(Dispatchers.IO) {
+            var u = s.store.setting<GameUsage>("usage:${game.id}") ?: GameUsage()
+            for ((_, group) in batch.groupBy { it.first to it.second.id }) {
+                val roleKey = group[0].first
+                val profile = group[0].second
+                val total = group.fold(TokenUsage.Zero) { acc, x -> acc.add(x.third) }
+                u = u.add(TurnUsage(now, roleKey, profile.name, profile.model, total, profile.estimateCost(total), profile.priceUnit.ifEmpty { "¥" }))
+            }
+            s.store.setSetting("usage:${game.id}", u)
+        }
+    }
+
+    val session: Session = Session(
         SessionOptions(
             seats = game.seats, log = log, library = library, house = game.house, gates = this,
             append = { items, by -> withContext(Dispatchers.IO) { s.store.append(this@HostTable.game.id, items, by) } },
-            chat = { role, r, onText -> s.chat(role, r, this@HostTable.game, onText) },
+            chat = { role, r, onText ->
+                lastModel = s.profileFor(role, this@HostTable.game).name
+                s.chatTracked(
+                    role, r, this@HostTable.game, onText,
+                    { setThinking() },
+                    { from, to, _ ->
+                        lastModel = to.name
+                        notify("主接口“${from.name}”暂时不可用，已自动切换到备用接口“${to.name}”")
+                    },
+                    { profile, tokens -> recordCall(role, profile, tokens) },
+                )
+            },
             limits = { limits[it] ?: Limits(32000, 4000) },
             onChanged = { bump() },
             onDraft = {
                 draft = it
                 bump(logChanged = false)
             },
+            onProgress = {
+                if (it == null || session.busy) {
+                    progressNow = it
+                    bump(logChanged = false)
+                }
+            },
             system = game.system,
         ),
     )
+
+    private fun setThinking() {
+        if (session.busy) {
+            progressNow = TurnProgress("思考中", progressNow?.step ?: 0, progressNow?.startedAt ?: System.currentTimeMillis())
+            bump(logChanged = false)
+        }
+    }
 
     /** 开局后修改存档名称、模型、模组、故事书、规则书或额外要求，下一轮起生效。 */
     suspend fun updateGame(updated: Game) {
@@ -197,6 +313,7 @@ class HostTable private constructor(private val s: Services, game: Game, library
         game = next
         library = lib
         session.updateConfig(lib, next.house)
+        lastErrorNow = null
         bump()
     }
 
@@ -264,11 +381,26 @@ class HostTable private constructor(private val s: Services, game: Game, library
     private suspend fun work(run: suspend () -> Unit) {
         if (busy) throw CocException("上一轮还在进行中")
         working = true
+        lastErrorNow = null
+        retryAction = null
+        lastModel = null
         bump(logChanged = false)
         try {
             for (role in Role.entries) limits[role] = s.profileFor(role, game).let { Limits(it.contextTokens, minOf(it.maxTokens, it.contextTokens / 3)) }
             run()
+        } catch (e: LlmException) {
+            if (e.kind != LlmErrorKind.Aborted) {
+                lastErrorNow = TurnError(e.message.orEmpty(), lastModel)
+                retryAction = { work(run) }
+            }
+            throw e
+        } catch (e: CocException) {
+            lastErrorNow = TurnError(e.message.orEmpty(), lastModel)
+            retryAction = { work(run) }
+            throw e
         } finally {
+            flushUsage()
+            progressNow = null
             working = false
             bump(logChanged = false)
         }
@@ -288,6 +420,8 @@ class HostTable private constructor(private val s: Services, game: Game, library
         get() = session.state.let { st -> st.investigators.filter { it.control == Control.Ai && st.status.getValue(it.id).let { x -> x.life == LifeState.Ok && x.sanity != Sanity.Permanent } } }
 
     override suspend fun say(seatId: String, channel: Channel, text: String, secret: Boolean) {
+        lastErrorNow = null
+        retryAction = null
         session.say(seatId, channel, text, secret)
         if (autoRun) run(channel == Channel.Ooc)
     }

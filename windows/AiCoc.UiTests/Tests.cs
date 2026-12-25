@@ -21,7 +21,7 @@ internal static class Tests
     private static int _kp;
     /// <summary>模拟的 GitHub 最新版本</summary>
     private static string _latest = "v0.0.1";
-    private static bool _broken;
+    private static bool _broken, _failNext;
 
     [STAThread]
     private static int Main(string[] args)
@@ -68,6 +68,11 @@ internal static class Tests
             .Select(name => new { name, size = Setup.Length, digest = "sha256:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Setup))), browser_download_url = $"https://github.com/KiRenk0/D101/releases/download/v9.9.9/{name}" }) }));
         if (r.Path.Contains("/releases/download/")) return new(Raw: _broken ? Setup.Replace('0', '1') : Setup, DelayMs: 20);
         if (r.Body.Length == 0) return new(Raw: """{"data":[{"id":"mock-1"},{"id":"mock-2"}]}""");
+        if (_failNext)
+        {
+            _failNext = false;
+            return new(Status: 400, Raw: """{"error":{"message":"模拟故障"}}""");
+        }
         var messages = r.Json["messages"]!.AsArray();
         var system = messages[0]!["content"]!.ToString();
         var tool = (string)messages[^1]!["role"]! == "tool";
@@ -364,7 +369,30 @@ internal static class Tests
         await Shot("shared");
         await Click("返回");
         await V05Flow(s);
+        await V06Flow(s);
         await Systems(s);
+    }
+
+    /// <summary>0.6 花得明白，等得安心：出错就地重试、用量统计弹窗。</summary>
+    private static async Task V06Flow(Services s)
+    {
+        await Click("跑团");
+        await Click("新开一局");
+        await Choose("角色卡", "沈砚秋（记者）");
+        await Click("开始");
+        _failNext = true;
+        await Click("开始故事");
+        await UntilText("生成失败");
+        Check("出错后在对话末尾显示原因与重试按钮", Texts().Contains("模拟故障") && Has("重试") && Has("换模型"));
+        await Shot("v06-error");
+        await Click("重试");
+        await UntilText("雾更浓了");
+        await Click("用量");
+        await UntilText("本局累计");
+        Check("用量统计窗口显示输入与输出 token", Texts().Contains("输入 token") && Texts().Contains("估算费用"));
+        await Shot("v06-usage");
+        await Click("关闭");
+        await Click("返回");
     }
 
     /// <summary>0.5 开局后还能改：复制 .st、修正数值、本局设置、座位管理、前情摘要剧透提示、换个说法、复制与导出。</summary>
@@ -413,7 +441,7 @@ internal static class Tests
 
         // 换个说法（先确保当前一轮有检定）
         await Click("角色");
-        await Click("侦查 65");
+        await Click(NameStarting("侦查 "));
         await Click("发起检定");
         await PlayOut();
         await Send("看看脚印");

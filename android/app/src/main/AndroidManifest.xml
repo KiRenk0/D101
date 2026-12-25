@@ -4,6 +4,10 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- 打开下载好的新版安装包，每次都由系统询问用户 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- 生成期间用前台服务保活，完成后或轮到玩家时通知 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- 局域网房间和本机模型都用明文连接，所以允许 cleartext；公网接口由用户自己填 https 地址 -->
     <application
@@ -36,6 +40,11 @@
                 <data android:scheme="aicoc" android:host="join" />
             </intent-filter>
         </activity>
+
+        <service
+            android:name=".GenerateService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

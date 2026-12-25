@@ -751,7 +751,7 @@ internal static class PlayDialogs
         await Shell.Current.Dialog("本局设置", Ui.Col(12,
             Ui.Muted("修改后从下一轮开始生效，不会改动已经发生的记录。"),
             Ui.Field("存档名称", Ui.Input(title, v => title = v, max: 60)),
-            profiles.Count > 0 ? Ui.Fields(ModelField("kp", "KP 模型"), ModelField("player", "AI 队友模型"), ModelField("summary", "摘要模型")) : null,
+            profiles.Count > 0 ? Ui.Fields(ModelField("kp", "KP 模型"), ModelField("player", "AI 队友模型"), ModelField("summary", "摘要模型"), ModelField("fallback", "备用模型")) : null,
             Ui.Field("模组", Ui.Select(books.Where(b => b.Role == BookRole.Module).Select(b => new Option(b.Id, b.Title)).Prepend(new("", "无")), module, v => module = v)),
             Choose("规则书", rules),
             Choose("故事书", stories),
@@ -834,5 +834,51 @@ internal static class PlayDialogs
         var name = seat.Name;
         await Shell.Current.Dialog("修改称呼", Ui.Col(12, Ui.Field("玩家称呼", Ui.Input(name, v => name = v, max: 40))),
             "保存", async () => await t.UpdateSeat(seat.Id, seat.Control, name, seat.Character), 420, "取消");
+    }
+
+    public static Task Usage(HostTable t)
+    {
+        var body = new VStack { Spacing = 12 };
+        void Show()
+        {
+            body.Children.Clear();
+            var u = t.Usage;
+            var tot = u.TotalTokens;
+            var hitRate = tot.Input > 0 ? $"{tot.CacheRead * 100.0 / tot.Input:0}%" : "—";
+            body.With(
+                Ui.Panel("本局累计", null,
+                    new Columns { MinColumn = 105, Spacing = 8 }.With([
+                        Ui.StatBox("输入 token", Ui.Num(tot.Input.ToString("N0"), 16, true)),
+                        Ui.StatBox("缓存命中", Ui.Num(tot.CacheRead.ToString("N0"), 16, true), Ui.Muted($"命中率 {hitRate}", 11)),
+                        Ui.StatBox("输出 token", Ui.Num(tot.Output.ToString("N0"), 16, true)),
+                        Ui.StatBox("估算费用", Ui.Num(GameUsage.FormatCosts(u.TotalCosts), 15, true)),
+                    ]),
+                    tot.CacheWrite > 0 ? Ui.Muted($"缓存写入：{tot.CacheWrite:N0} token", 12) : null,
+                    Ui.Muted("金额按接口设置中填写的每百万 token 单价估算，未填单价时只统计 token 数。", 12)));
+            if (u.Turns.Count == 0) body.Children.Add(Ui.Muted("本局还没有记录到 token 用量。"));
+            else
+            {
+                body.Children.Add(Ui.Text($"最近记录（共 {u.Turns.Count} 条）", 14, true));
+                foreach (var turn in u.Turns.AsEnumerable().Reverse().Take(50))
+                {
+                    var role = turn.Role switch { "kp" => "KP", "player" => "队友", "summary" => "摘要", _ => turn.Role };
+                    var time = DateTimeOffset.FromUnixTimeMilliseconds(turn.Ts).ToLocalTime().ToString("HH:mm");
+                    var cache = turn.Tokens.CacheRead > 0 ? $"（缓存 {turn.Tokens.CacheRead:N0}）" : "";
+                    var cost = turn.Cost is { } c ? GameUsage.FormatCost(c, turn.Currency) : "—";
+                    body.Children.Add(Ui.Line(
+                        Ui.Col(0, Ui.Text($"{role} · {turn.ProfileName}", 13, true), Ui.Muted($"{time} · {turn.Model}", 11)),
+                        Ui.Num($"入 {turn.Tokens.Input:N0}{cache}　出 {turn.Tokens.Output:N0}　{cost}", 12)));
+                }
+            }
+            if (!tot.Empty)
+                body.Children.Add(Ui.Right(Ui.Btn("清零统计", async () =>
+                {
+                    if (!await Shell.Current.Confirm("清零本局用量统计？", "不会影响存档进度。", "清零", true)) return;
+                    t.ClearUsage();
+                    Show();
+                }, Look.Danger)));
+        }
+        Show();
+        return Shell.Current.Dialog("用量统计", body, width: 620);
     }
 }

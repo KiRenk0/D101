@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -154,7 +155,7 @@ class GameSettingsScreen(app: AppModel, private val host: HostTable) : Screen(ap
                 Panel("名称与模型") {
                     Field("存档名称", name, max = 60) { name = it }
                     if (profs.isNotEmpty()) {
-                        for ((role, label) in listOf("kp" to "KP 模型", "player" to "AI 队友模型", "summary" to "摘要模型")) {
+                        for ((role, label) in listOf("kp" to "KP 模型", "player" to "AI 队友模型", "summary" to "摘要模型", "fallback" to "备用模型")) {
                             Pick(label, modelOpts, models[role].orEmpty()) { v -> if (v.isEmpty()) models.remove(role) else models[role] = v }
                         }
                     }
@@ -249,6 +250,67 @@ class EditSeatCardScreen(app: AppModel, private val host: HostTable, private val
                         host.updateSeat(seat.id, seat.control, seat.name, card)
                         app.say("已更换角色卡")
                         app.close(this@EditSeatCardScreen)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------- 用量统计 ----------
+
+class UsageScreen(app: AppModel, private val host: HostTable) : Screen(app) {
+    override val title = "用量统计"
+    private var tick by mutableIntStateOf(0)
+
+    @Composable
+    override fun Content(pad: PaddingValues) {
+        val u = remember(tick) { host.usage }
+        val tot = u.totalTokens
+        val hitRate = if (tot.input > 0) "${(tot.cacheRead * 100.0 / tot.input).toInt()}%" else "—"
+        Body(pad, 12.dp) {
+            item("summary") {
+                Panel("本局累计") {
+                    Grid(
+                        listOf(
+                            Triple("输入 token", "%,d".format(tot.input), null),
+                            Triple("缓存命中", "%,d".format(tot.cacheRead), "命中率 $hitRate"),
+                            Triple("输出 token", "%,d".format(tot.output), null),
+                            Triple("估算费用", com.aicoc.core.play.GameUsage.formatCosts(u.totalCosts), null),
+                        ),
+                        120.dp,
+                    ) { (label, value, foot) -> StatBox(label, foot) { BigNum(value) } }
+                    if (tot.cacheWrite > 0) Muted("缓存写入：%,d token".format(tot.cacheWrite))
+                    Muted("金额按接口设置中填写的每百万 token 单价估算，未填单价时只统计 token 数。")
+                    if (!tot.empty) Btn("清零统计", Look.Danger) {
+                        if (!app.confirm("清零本局用量统计？", "不会影响存档进度。", "清零", true)) return@Btn
+                        host.clearUsage()
+                        tick++
+                    }
+                }
+            }
+            if (u.turns.isEmpty()) item("empty") { Muted("本局还没有记录到 token 用量。") }
+            else {
+                item("head") { Strong("最近记录（共 ${u.turns.size} 条）") }
+                for (turn in u.turns.asReversed().take(50)) {
+                    item("t-${turn.ts}-${turn.profileName}-${turn.tokens.input}-${turn.tokens.output}") {
+                        val role = when (turn.role) {
+                            "kp" -> "KP"
+                            "player" -> "队友"
+                            "summary" -> "摘要"
+                            else -> turn.role
+                        }
+                        val cache = if (turn.tokens.cacheRead > 0) "（缓存 %,d）".format(turn.tokens.cacheRead) else ""
+                        val cost = turn.cost?.let { com.aicoc.core.play.GameUsage.formatCost(it, turn.currency) } ?: "—"
+                        Tile {
+                            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                                androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
+                                    Strong("$role · ${turn.profileName}")
+                                    Muted(turn.model)
+                                }
+                                Text("入 %,d%s\n出 %,d　%s".format(turn.tokens.input, cache, turn.tokens.output, cost))
+                            }
+                        }
                     }
                 }
             }

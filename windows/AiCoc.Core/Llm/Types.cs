@@ -26,10 +26,31 @@ public sealed record LlmProfile
     public ToolMode ToolMode { get; init; }
     public ThinkingMode Thinking { get; init; }
     public Effort Effort { get; init; }
+    /// <summary>计费单价（每百万 token），留空表示不估算费用</summary>
+    public double? PriceInput { get; init; }
+    public double? PriceCache { get; init; }
+    public double? PriceOutput { get; init; }
+    public string PriceUnit { get; init; } = "¥";
     /// <summary>密钥本身只存在系统安全存储里</summary>
     public bool HasKey { get; init; }
 
     [JsonIgnore] public string SecretId => $"llm-{Id}";
+
+    /// <summary>按用户填写的单价估算一次或累计的费用；未填任何单价时返回 null。</summary>
+    public double? EstimateCost(TokenUsage u)
+    {
+        if (PriceInput is null && PriceOutput is null && PriceCache is null) return null;
+        var normalInput = Math.Max(0, u.Input - u.CacheRead);
+        var cost = normalInput * (PriceInput ?? 0) + u.CacheRead * (PriceCache ?? PriceInput ?? 0) + u.Output * (PriceOutput ?? 0);
+        return cost / 1_000_000.0;
+    }
+}
+
+public sealed record TokenUsage(int Input = 0, int Output = 0, int CacheRead = 0, int CacheWrite = 0)
+{
+    public static readonly TokenUsage Zero = new();
+    [JsonIgnore] public bool Empty => Input == 0 && Output == 0 && CacheRead == 0 && CacheWrite == 0;
+    public TokenUsage Add(TokenUsage? other) => other is null ? this : new(Input + other.Input, Output + other.Output, CacheRead + other.CacheRead, CacheWrite + other.CacheWrite);
 }
 
 public sealed record Preset(string Label, ProviderKind Kind, string BaseUrl, bool Local = false)
@@ -61,7 +82,7 @@ public sealed record NativeContent(ProviderKind Kind, string Model, JsonNode Dat
 public sealed record ChatRequest(string System, IReadOnlyList<ChatMessage> Messages, IReadOnlyList<ToolDef>? Tools = null);
 
 public enum StopReason { End, Tool, Length, Refusal }
-public sealed record ChatResult(string Text, IReadOnlyList<ToolCall> ToolCalls, StopReason Stop, NativeContent? Native = null);
+public sealed record ChatResult(string Text, IReadOnlyList<ToolCall> ToolCalls, StopReason Stop, NativeContent? Native = null, TokenUsage? Usage = null);
 
 public enum LlmErrorKind { Auth, Rate, Network, Server, Request, NotFound, Aborted, Protocol }
 

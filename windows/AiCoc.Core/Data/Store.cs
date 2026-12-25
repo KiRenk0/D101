@@ -159,6 +159,7 @@ public sealed class Store : IDisposable
         Exec("DELETE FROM events WHERE game = $g", ("$g", id));
         RemoveSetting($"room:{id}");
         RemoveSetting($"unsent:{id}");
+        RemoveSetting($"usage:{id}");
         Remove(GameKind, id);
         return 0;
     });

@@ -8,6 +8,8 @@ public enum Role { Kp, Player, Summary }
 
 /// <param name="Private">只有 KP 能看到，如助理的回答</param>
 public sealed record Draft(string SeatId, string Text, bool Private = false);
+/// <summary>生成期间的当前阶段与步骤，用于等待提示。</summary>
+public sealed record TurnProgress(string Phase, int Step = 0, long StartedAt = 0);
 
 public sealed class SessionOptions
 {
@@ -40,6 +42,26 @@ public sealed class Session(SessionOptions o)
     public event Action? Changed;
     /// <summary>正在生成的文字；null 表示清空。可能在后台线程触发。</summary>
     public event Action<Draft?>? DraftChanged;
+    /// <summary>生成阶段与步数变化；null 表示清空。</summary>
+    public event Action<TurnProgress?>? ProgressChanged;
+
+    private long _turnStarted;
+    public void ReportThinking(string phase = "思考中", int step = 0) => SetProgress(phase, step);
+    private void SetProgress(string phase, int step = 0) => ProgressChanged?.Invoke(new(phase, step, _turnStarted));
+    private static string ToolLabel(string name) => name switch
+    {
+        "lookup_module" => "查模组",
+        "lookup_lore" => "查资料",
+        "lookup_rules" => "查规则书",
+        "request_check" or "opposed_check" or "npc_check" => "处理检定",
+        "san_check" => "理智检定",
+        "attack" or "npc_attack" or "apply_damage" => "计算伤害",
+        "roll_dice" => "掷骰",
+        "combat" => "更新战斗",
+        "give_clue" => "记录线索",
+        "set_scene" => "切换场景",
+        _ => "执行工具",
+    };
 
     public IReadOnlyList<GameEvent> Log => _log;
     public GameState State => _state ??= GameLog.Replay(o.Seats, _log.ToArray());
@@ -132,6 +154,7 @@ public sealed class Session(SessionOptions o)
     private async Task<T> Turn<T>(Func<CancellationToken, Task<T>> run)
     {
         if (_running is not null) throw new CocException("上一轮还在进行中");
+        _turnStarted = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         using var cts = _running = new CancellationTokenSource();
         try
         {
@@ -144,19 +167,26 @@ public sealed class Session(SessionOptions o)
         finally
         {
             _running = null;
+            ProgressChanged?.Invoke(null);
             DraftChanged?.Invoke(null);
             Changed?.Invoke();
         }
     }
 
     /// <summary>流式请求一次；中途停止时保留已经写出的文字。</summary>
-    private async Task<ChatResult> Stream(Role role, ChatRequest r, string seatId, CancellationToken ct, Func<string, Task> keep, bool isPrivate = false)
+    private async Task<ChatResult> Stream(Role role, ChatRequest r, string seatId, CancellationToken ct, Func<string, Task> keep, bool isPrivate = false, int step = 0)
     {
         var text = "";
+        var started = false;
         try
         {
             var res = await o.Chat(role, r, t =>
             {
+                if (!started)
+                {
+                    started = true;
+                    SetProgress("正在输出", step);
+                }
                 text += t;
                 DraftChanged?.Invoke(new(seatId, text, isPrivate));
             }, ct);
@@ -182,7 +212,8 @@ public sealed class Session(SessionOptions o)
         bool spoke = false, truncated = false;
         for (var step = 0; step < MaxSteps; step++)
         {
-            var r = await Stream(Role.Kp, Extend(request, added, tools), Seat.KpId, ct, t => Narrate(t));
+            SetProgress("等待模型响应", step + 1);
+            var r = await Stream(Role.Kp, Extend(request, added, tools), Seat.KpId, ct, t => Narrate(t), step: step + 1);
             if (r.Text.Trim().Length > 0)
             {
                 await Narrate(r.Text);
@@ -195,6 +226,7 @@ public sealed class Session(SessionOptions o)
             foreach (var c in r.ToolCalls)
             {
                 ct.ThrowIfCancellationRequested();
+                SetProgress(ToolLabel(c.Name), step + 1);
                 try
                 {
                     added.Add(new ToolMessage(c.Id, c.Name, c.Error is null ? await Actions.Run(Context(ct), c.Name, c.Args) : throw new CocException(c.Error)));
@@ -216,6 +248,7 @@ public sealed class Session(SessionOptions o)
         var st = State.Status[seat.Id];
         if (st.Life != LifeState.Ok || st.Sanity == Sanity.Permanent) throw new CocException($"{seat.DisplayName}目前无法行动");
         Task Save(string t) => Say(seat.Id, Channel.Action, Regex.Replace(t.Trim(), $@"^{Regex.Escape(seat.DisplayName)}\s*[:：]\s*", ""));
+        SetProgress($"等待 {seat.DisplayName} 行动");
         var r = await Stream(Role.Player, Prompts.Player(o.Seats, _log, seat.Id, o.Limits(Role.Player), o.System), seat.Id, ct, Save);
         if (r.Text.Trim().Length == 0) throw new LlmException(LlmErrorKind.Protocol, "模型没有输出内容，可以重试");
         await Save(r.Text);
@@ -235,7 +268,8 @@ public sealed class Session(SessionOptions o)
         var added = new List<ChatMessage>();
         for (var step = 0; step < 5; step++)
         {
-            var r = await Stream(Role.Kp, Extend(request, added, LookupTools), Seat.KpId, ct, Save, true);
+            SetProgress("助理思考中", step + 1);
+            var r = await Stream(Role.Kp, Extend(request, added, LookupTools), Seat.KpId, ct, Save, true, step + 1);
             if (r.ToolCalls.Count == 0)
             {
                 if (r.Text.Trim().Length == 0) throw new LlmException(LlmErrorKind.Protocol, "模型没有输出内容，可以重试");
@@ -245,6 +279,7 @@ public sealed class Session(SessionOptions o)
             added.Add(new AssistantMessage(r.Text, r.ToolCalls, r.Native));
             foreach (var c in r.ToolCalls)
             {
+                SetProgress(ToolLabel(c.Name), step + 1);
                 // 助理只能查资料，不能改动游戏
                 var error = c.Error ?? (LookupTools.Any(t => t.Name == c.Name) ? null : "助理不能使用这个工具");
                 try
@@ -274,6 +309,7 @@ public sealed class Session(SessionOptions o)
         while (cut > 0 && keep + sizes[cut - 1] <= budget * 0.4) keep += sizes[--cut];
         cut = Math.Min(cut, pending.Count - 1);
         // 摘要模型的窗口可能更小，分批压缩
+        SetProgress("整理前情摘要");
         var limit = o.Limits(Role.Summary);
         var room = Math.Max(1500, limit.Context - limit.Output - 2500);
         for (var from = 0; from < cut;)

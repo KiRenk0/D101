@@ -29,14 +29,14 @@ public sealed class SettingsPage : PageView
             })));
         UIElement? roles = null;
         if (all.Count > 1)
-            roles = Ui.Fields(new[] { ("kp", "KP 与助理使用", "第一个接口"), ("player", "AI 队友使用", "与 KP 相同"), ("summary", "前情摘要使用", "与 KP 相同") }
+            roles = Ui.Fields(new[] { ("kp", "KP 与助理使用", "第一个接口"), ("player", "AI 队友使用", "与 KP 相同"), ("summary", "前情摘要使用", "与 KP 相同"), ("fallback", "备用接口", "不启用") }
                 .Select(UIElement? (r) => Ui.Field(r.Item2, Ui.Select(all.Select(p => new Option(p.Id, p.Name)).Prepend(new("", r.Item3)), S.Prefs.Models.GetValueOrDefault(r.Item1, ""), v =>
                 {
                     var models = new Dictionary<string, string>(S.Prefs.Models);
                     if (v.Length > 0) models[r.Item1] = v;
                     else models.Remove(r.Item1);
                     S.SetPrefs(S.Prefs with { Models = models });
-                }))));
+                }), r.Item1 == "fallback" ? "主接口限流或故障时自动切换" : null)));
         return Ui.Panel("LLM 接口", add, [all.Count == 0 ? Ui.Muted("还没有接口。添加后才能使用 AI 主持、AI 队友和 AI 车卡。") : null, .. rows, roles]);
     }
 
@@ -137,7 +137,14 @@ public sealed class SettingsPage : PageView
             Ui.Field("最大输出（token）", Ui.Number(p.MaxTokens, v => p = p with { MaxTokens = v }, 500, 200_000), "思考型模型的思考也计入，不宜太小。"),
             Ui.Field("温度", Ui.Input(p.Temperature?.ToString(CultureInfo.InvariantCulture) ?? "", v =>
                 p = p with { Temperature = double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out var t) && t is >= 0 and <= 2 ? t : null }), "留空用默认值。部分新模型不接受这个参数。"),
-            Ui.Field("工具调用方式", Ui.Select([new("Native", "接口原生"), new("Json", "文字指令")], p.ToolMode.ToString(), v => p = p with { ToolMode = Enum.Parse<ToolMode>(v) }), "测试提示模型不会用工具时，改成文字指令。")));
+            Ui.Field("工具调用方式", Ui.Select([new("Native", "接口原生"), new("Json", "文字指令")], p.ToolMode.ToString(), v => p = p with { ToolMode = Enum.Parse<ToolMode>(v) }), "测试提示模型不会用工具时，改成文字指令。"),
+            Ui.Field("货币符号", Ui.Input(p.PriceUnit, v => p = p with { PriceUnit = v.Trim().Length > 0 ? v.Trim() : "¥" }, "¥", 8)),
+            Ui.Field("输入单价（每百万 token）", Ui.Input(p.PriceInput?.ToString(CultureInfo.InvariantCulture) ?? "", v =>
+                p = p with { PriceInput = double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out var x) && x >= 0 ? x : null }), "可选，用于估算整局费用"),
+            Ui.Field("缓存命中单价（每百万 token）", Ui.Input(p.PriceCache?.ToString(CultureInfo.InvariantCulture) ?? "", v =>
+                p = p with { PriceCache = double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out var x) && x >= 0 ? x : null }, "留空按输入单价")),
+            Ui.Field("输出单价（每百万 token）", Ui.Input(p.PriceOutput?.ToString(CultureInfo.InvariantCulture) ?? "", v =>
+                p = p with { PriceOutput = double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out var x) && x >= 0 ? x : null }))));
 
         await Shell.Dialog(isNew ? "添加接口" : "编辑接口", Ui.Col(14,
             Ui.Fields(Ui.Field("服务商", preset), Ui.Field("名称", name), Ui.Field("接口类型", kind),

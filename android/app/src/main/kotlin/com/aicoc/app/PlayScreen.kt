@@ -100,7 +100,11 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
     val view by derivedStateOf { tick.let { t.view } }
     val busy by derivedStateOf { tick.let { t.busy } }
     val draft by derivedStateOf { tick.let { t.draft } }
+    val progress by derivedStateOf { tick.let { t.progress } }
+    val lastError by derivedStateOf { tick.let { t.lastError } }
     val gates by derivedStateOf { tick.let { t.gates.filter { g -> g.seatId in t.mine } } }
+    private var wasBusy = false
+    private var lastGateIds = emptySet<String>()
     private val offline by derivedStateOf { tick.let { t.offline } }
     private val denied by derivedStateOf { tick.let { (t as? GuestTable)?.guest?.takeIf { it.status == GuestStatus.Denied }?.reason } }
 
@@ -138,13 +142,38 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
         scope.launch { t.changes.collect { tick++ } }
         scope.launch { t.notices.collect { app.say(it) } }
         // 需要玩家掷骰时，自动回到对话
-        scope.launch { snapshotFlow { gates.size }.collect { if (it > 0) tab = "talk" } }
+        scope.launch {
+            snapshotFlow { gates.map { it.id }.toSet() }.collect { now ->
+                if (now.isNotEmpty()) tab = "talk"
+                if (now.any { it !in lastGateIds } && !app.inForeground) app.notifyTurn(title, "需要你掷骰确认")
+                lastGateIds = now
+            }
+        }
+        scope.launch {
+            snapshotFlow { busy }.collect { now ->
+                if (now) app.requestNotifyPermission?.invoke()
+                if (wasBusy && !now && !app.inForeground) {
+                    app.notifyTurn(title, if (lastError != null) "生成出错，点开查看或重试" else "生成完成，轮到你了")
+                }
+                wasBusy = now
+            }
+        }
+        scope.launch {
+            snapshotFlow { Triple(busy, progress?.phase, progress?.step) }.collect { (now, phase, step) ->
+                val detail = if (!now) "" else buildString {
+                    if ((step ?: 0) > 1) append("第 $step 步 · ")
+                    append(phase ?: "正在构思…")
+                }
+                app.setGenerating(now, title, detail)
+            }
+        }
     }
 
     override val title get() = view.state.scene?.title ?: t.title
     override val subtitle get() = view.state.scene?.let { s -> listOfNotNull(s.time, t.title).filter { it.isNotEmpty() }.joinToString(" · ") } ?: "尚未开场"
     override val messageGap: Dp get() = 52.dp
     override fun closed() {
+        app.setGenerating(false)
         composer.save()
         t.close()
     }
@@ -156,6 +185,7 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
             "更多",
             buildList {
                 host?.let { h ->
+                    add("用量统计" to { app.open(UsageScreen(app, h)) })
                     add("本局设置" to { app.open(GameSettingsScreen(app, h)) })
                     add("前情摘要" to {
                         if (!t.isKp && !app.confirm("可能包含剧透", "前情摘要包含 KP 视角的信息，可能剧透模组内幕和隐藏线索。确定要查看吗？", "仍要查看")) return@to
@@ -337,11 +367,42 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
             }
         }
         val draft = draft?.takeIf { !it.private }
+        val err = if (!busy) lastError else null
+        var elapsed by remember { mutableIntStateOf(0) }
+        val prog = progress
+        LaunchedEffect(busy, prog?.startedAt) {
+            if (!busy) {
+                elapsed = 0
+                return@LaunchedEffect
+            }
+            val start = prog?.startedAt?.takeIf { it > 0 } ?: System.currentTimeMillis()
+            while (true) {
+                elapsed = maxOf(0, ((System.currentTimeMillis() - start) / 1000).toInt())
+                kotlinx.coroutines.delay(1000)
+            }
+        }
         LazyColumn(
             Modifier.widthIn(max = 760.dp).fillMaxSize(), list, PaddingValues(14.dp, 12.dp), reverseLayout = true,
             verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.Bottom),
         ) {
-            if (busy && draft == null && gates.isEmpty()) item("wait") { Loading("正在构思…") }
+            if (busy && draft == null && gates.isEmpty()) item("wait") {
+                val time = "${elapsed / 60}:%02d".format(elapsed % 60)
+                val step = if ((prog?.step ?: 0) > 1) "第 ${prog!!.step} 步 · " else ""
+                Loading("$step${prog?.phase ?: "正在构思"} · $time")
+            }
+            if (err != null && host != null) item("error") {
+                Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.errorContainer, border = BorderStroke(2.dp, LocalCoc.current.danger)) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), Arrangement.spacedBy(8.dp)) {
+                        Text(if (err.model.isNullOrEmpty()) "生成失败" else "生成失败（${err.model}）", color = LocalCoc.current.danger, style = MaterialTheme.typography.titleMedium)
+                        Text(err.message, style = MaterialTheme.typography.bodyMedium)
+                        Buttons {
+                            Btn("重试", Look.Primary, Icons.Refresh) { host.retry() }
+                            PlainBtn("换模型", icon = Icons.Settings) { app.open(GameSettingsScreen(app, host)) }
+                            PlainBtn("忽略", Look.Text) { host.dismissError() }
+                        }
+                    }
+                }
+            }
             items(gates, { it.id }) { g ->
                 val name = view.state.seat(g.seatId)?.displayName.orEmpty()
                 Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.primaryContainer, border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary)) {
@@ -366,7 +427,7 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
             }
             items(rows.take(count), { it.event.id }) { Entry(it) }
             if (rows.size > count) item("more") { PlainBtn("显示更早的记录", Look.Text) { count += 200 } }
-            if (rows.isEmpty() && draft == null && !busy) item("empty") {
+            if (rows.isEmpty() && draft == null && !busy && err == null) item("empty") {
                 when {
                     t.isKp -> Empty("由你开场。可以在下方直接叙述，或用“主持”页设置场景。")
                     host == null -> Empty("等待开场。")

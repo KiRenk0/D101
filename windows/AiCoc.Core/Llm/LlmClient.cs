@@ -109,7 +109,7 @@ public sealed class LlmClient(HttpMessageHandler handler, ISecretStore secrets)
 
     // ---------- 对话 ----------
 
-    public async Task<ChatResult> Chat(LlmProfile profile, ChatRequest request, Action<string>? onText = null, CancellationToken ct = default)
+    public async Task<ChatResult> Chat(LlmProfile profile, ChatRequest request, Action<string>? onText = null, CancellationToken ct = default, Action? onThinking = null)
     {
         for (var attempt = 0; ; attempt++)
         {
@@ -121,7 +121,7 @@ public sealed class LlmClient(HttpMessageHandler handler, ISecretStore secrets)
                 {
                     emitted = true;
                     onText?.Invoke(t);
-                }, ct).ConfigureAwait(false);
+                }, ct, onThinking).ConfigureAwait(false);
             }
             catch (LlmException e) when (!emitted && attempt < Retries && e.Kind is LlmErrorKind.Rate or LlmErrorKind.Server or LlmErrorKind.Network)
             {
@@ -138,7 +138,7 @@ public sealed class LlmClient(HttpMessageHandler handler, ISecretStore secrets)
         }
     }
 
-    private async Task<ChatResult> Once(LlmProfile profile, ChatRequest request, Action<string> onText, CancellationToken ct)
+    private async Task<ChatResult> Once(LlmProfile profile, ChatRequest request, Action<string> onText, CancellationToken ct, Action? onThinking = null)
     {
         var jsonMode = profile.ToolMode == ToolMode.Json && request.Tools is { Count: > 0 };
         var filter = jsonMode ? new ToolBlockFilter(onText) : null;
@@ -147,7 +147,7 @@ public sealed class LlmClient(HttpMessageHandler handler, ISecretStore secrets)
         {
             if (filter is null) onText(t);
             else filter.Push(t);
-        });
+        }, onThinking);
         var raw = new StringBuilder();
         var events = 0;
         LlmException? failure = null;

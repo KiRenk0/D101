@@ -668,4 +668,99 @@ class DataTest {
         lacks("SECRET_KP", html)
         assertEquals("公开叙述 *斜体*", com.aicoc.core.data.Transcript.plain(log[1], seats))
     }
+
+    @Test
+    fun usageCachingFallbackAndRetry() = runBlocking {
+        // OpenAI usage & reasoning callback
+        val oaRaw = """
+            data: {"choices":[{"delta":{"reasoning_content":"想"}}]}
+
+            data: {"choices":[{"delta":{"content":"好"},"finish_reason":"stop"}]}
+
+            data: {"choices":[],"usage":{"prompt_tokens":1000,"completion_tokens":200,"prompt_tokens_details":{"cached_tokens":600}}}
+
+
+        """.trimIndent() + "\n\n"
+        val oaMock = MockLlm { _, _ -> Reply(raw = oaRaw) }
+        var oaThought = false
+        val oaProfile = com.aicoc.core.llm.LlmProfile("oa", "OA", com.aicoc.core.llm.ProviderKind.Openai, "http://mock/v1", "m1", priceInput = 10.0, priceCache = 2.0, priceOutput = 20.0)
+        val oaRes = oaMock.client(MemorySecrets()).chat(oaProfile, com.aicoc.core.llm.ChatRequest("sys", listOf(com.aicoc.core.llm.UserMessage("hi"))), onThinking = { oaThought = true })
+        assertTrue(oaThought)
+        assertEquals(com.aicoc.core.llm.TokenUsage(1000, 200, 600), oaRes.usage)
+        has("\"include_usage\":true", oaMock.requests[0].body)
+
+        // Anthropic cache_control + usage + thinking callback
+        val anRaw = """
+            data: {"type":"message_start","message":{"usage":{"input_tokens":100,"cache_read_input_tokens":400,"cache_creation_input_tokens":50,"output_tokens":0}}}
+
+            data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}
+
+            data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"嗯"}}
+
+            data: {"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}
+
+            data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"好"}}
+
+            data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":80}}
+
+
+        """.trimIndent() + "\n\n"
+        val anMock = MockLlm { _, _ -> Reply(raw = anRaw) }
+        var anThought = false
+        val anProfile = com.aicoc.core.llm.LlmProfile("an", "AN", com.aicoc.core.llm.ProviderKind.Anthropic, "http://mock/v1", "claude-test")
+        val anSys = "规则\n\n<模组_仅KP可见>\n模组\n</模组_仅KP可见>"
+        val anMsgs = listOf(com.aicoc.core.llm.UserMessage("开场"), com.aicoc.core.llm.AssistantMessage("好"), com.aicoc.core.llm.UserMessage("继续"))
+        val anRes = anMock.client(MemorySecrets()).chat(anProfile, com.aicoc.core.llm.ChatRequest(anSys, anMsgs), onThinking = { anThought = true })
+        assertTrue(anThought)
+        assertEquals(com.aicoc.core.llm.TokenUsage(550, 80, 400, 50), anRes.usage)
+        has("\"cache_control\":{\"type\":\"ephemeral\"}", anMock.requests[0].body)
+
+        // Gemini usageMetadata + thought callback
+        val gmRaw = "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"思\",\"thought\":true},{\"text\":\"好\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":300,\"candidatesTokenCount\":50,\"thoughtsTokenCount\":30,\"cachedContentTokenCount\":120}}\n\n"
+        var gmThought = false
+        val gmRes = MockLlm { _, _ -> Reply(raw = gmRaw) }.client(MemorySecrets()).chat(
+            com.aicoc.core.llm.LlmProfile("gm", "GM", com.aicoc.core.llm.ProviderKind.Gemini, "http://mock/v1", "gemini-test"),
+            com.aicoc.core.llm.ChatRequest("sys", listOf(com.aicoc.core.llm.UserMessage("hi"))),
+            onThinking = { gmThought = true },
+        )
+        assertTrue(gmThought)
+        assertEquals(com.aicoc.core.llm.TokenUsage(300, 80, 120), gmRes.usage)
+
+        // Fallback + usage + error + retry + cleanup on HostTable
+        val store = memoryStore()
+        store.installSamples()
+        val mock = MockLlm { r, _ ->
+            if ("\"bad-model\"" in r.body) Reply(status = 503)
+            else if ("\"fail-model\"" in r.body) Reply(status = 400)
+            else Reply(raw = "data: {\"choices\":[{\"delta\":{\"content\":\"备用回应。\"},\"finish_reason\":\"stop\"}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":200,\"prompt_tokens_details\":{\"cached_tokens\":400}}}\n\n")
+        }
+        val s = Services(store, MemorySecrets(), okhttp3.OkHttpClient(), mock.client(MemorySecrets()))
+        s.setPrefs(Prefs(manualRoll = false, models = mapOf("kp" to "bad", "fallback" to "good")))
+        store.save(com.aicoc.core.llm.LlmProfile("bad", "主接口", baseUrl = "http://mock/v1", model = "bad-model"))
+        store.save(com.aicoc.core.llm.LlmProfile("good", "备用接口", baseUrl = "http://mock/v1", model = "good-model", priceInput = 10.0, priceCache = 2.0, priceOutput = 20.0))
+        val c1 = store.characters().first { it.name == "沈砚秋" }
+        store.save(Game("g", "测试局", listOf(Seat(Seat.KP, "KP", Control.Ai), Seat("p1", "我", Control.Local, c1))))
+        val t = HostTable.open(s, "g")
+        val notices = mutableListOf<String>()
+        val job = kotlinx.coroutines.GlobalScope.launch { t.notices.collect { notices += it } }
+        t.advance()
+        kotlinx.coroutines.delay(50)
+        job.cancel()
+        assertTrue(texts(t.view.log).contains("备用回应。"))
+        assertEquals(1000, t.usage.totalTokens.input)
+        assertEquals(400, t.usage.totalTokens.cacheRead)
+        assertEquals(0.0108, t.usage.totalCosts["¥"]!!, 1e-6)
+
+        store.save(com.aicoc.core.llm.LlmProfile("fail", "坏接口", baseUrl = "http://mock/v1", model = "fail-model"))
+        t.updateGame(t.game.copy(models = mapOf("kp" to "fail")))
+        fails<com.aicoc.core.llm.LlmException> { t.advance() }
+        assertEquals("坏接口", t.lastError!!.model)
+        store.save(com.aicoc.core.llm.LlmProfile("fail", "坏接口", baseUrl = "http://mock/v1", model = "good-model"))
+        t.retry()
+        assertNull(t.lastError)
+        assertEquals(2, t.usage.turns.size)
+
+        store.deleteGame("g")
+        assertNull(store.setting<com.aicoc.core.play.GameUsage>("usage:g"))
+    }
 }

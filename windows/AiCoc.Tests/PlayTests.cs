@@ -593,4 +593,66 @@ public class PlayTests : IDisposable
         Assert.DoesNotContain("SECRET_KP", html);
         Assert.Equal("公开叙述 *斜体*", Transcript.Plain(log[1], seats));
     }
+
+    [Fact]
+    public Task FallbackErrorRetryAndUsage() => Pump.Run(async () =>
+    {
+        var calls = 0;
+        var mock = new MockLlm((r, _) =>
+        {
+            calls++;
+            var body = r.Body;
+            if (body.Contains("\"bad-model\"")) return new(Status: 503);
+            if (body.Contains("\"fail-model\"")) return new(Status: 400);
+            const string ok = """
+                data: {"choices":[{"delta":{"content":"备用回应。"},"finish_reason":"stop"}]}
+
+                data: {"choices":[],"usage":{"prompt_tokens":1000,"completion_tokens":200,"prompt_tokens_details":{"cached_tokens":400}}}
+
+
+                """;
+            return new(Raw: ok);
+        });
+        var s = NewServices(mock);
+        s.SetPrefs(s.Prefs with { ManualRoll = false, Models = new() { ["kp"] = "bad", ["fallback"] = "good" } });
+        s.Store.Save(new LlmProfile { Id = "bad", Name = "主接口", BaseUrl = "http://mock/v1", Model = "bad-model" });
+        s.Store.Save(new LlmProfile { Id = "good", Name = "备用接口", BaseUrl = "http://mock/v1", Model = "good-model", PriceInput = 10, PriceCache = 2, PriceOutput = 20, PriceUnit = "¥" });
+        s.Store.Save(NewGame("g", Ai, new() { Id = "p1", Name = "我", Character = Sample(s, "沈砚秋") }));
+        var notices = new List<string>();
+        using var t = new HostTable(s, "g");
+        t.Notice += notices.Add;
+        await t.Advance();
+        Assert.Contains(notices, n => n.Contains("已自动切换到备用接口"));
+        Assert.Contains("备用回应。", Texts(t.View.Log));
+        var u = t.Usage;
+        Assert.Equal(1000, u.TotalTokens.Input);
+        Assert.Equal(400, u.TotalTokens.CacheRead);
+        Assert.Equal(200, u.TotalTokens.Output);
+        // (600*10 + 400*2 + 200*20) / 1M = 0.0108
+        Assert.Equal(0.0108, u.TotalCosts["¥"], 6);
+
+        // 不可重试错误留下 LastError，换模型后可点 Retry 接着来
+        s.Store.Save(new LlmProfile { Id = "fail", Name = "坏接口", BaseUrl = "http://mock/v1", Model = "fail-model" });
+        t.UpdateGame(t.Game with { Models = new() { ["kp"] = "fail" } });
+        await Assert.ThrowsAsync<LlmException>(() => t.Advance());
+        Assert.NotNull(t.LastError);
+        Assert.Equal("坏接口", t.LastError.Model);
+        t.StoreFallbackFixForTest(s, "good");
+        await t.Retry();
+        Assert.Null(t.LastError);
+        Assert.Equal(2, t.Usage.Turns.Count);
+
+        // 删除存档会一并清理用量
+        s.Store.DeleteGame("g");
+        Assert.Null(s.Store.Setting<GameUsage>("usage:g"));
+    });
+}
+
+internal static class FallbackTestExt
+{
+    public static void StoreFallbackFixForTest(this HostTable t, Services s, string goodId)
+    {
+        // 通过修改同名 profile 模拟服务恢复后就地 Retry
+        s.Store.Save(new LlmProfile { Id = "fail", Name = "坏接口", BaseUrl = "http://mock/v1", Model = "good-model" });
+    }
 }

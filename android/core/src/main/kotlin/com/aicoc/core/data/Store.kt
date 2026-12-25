@@ -139,6 +139,7 @@ class Store(private val db: Sql) : AutoCloseable {
     fun deleteGame(id: String) = transaction {
         exec("DELETE FROM events WHERE game = ?", id)
         removeSetting("unsent:$id")
+        removeSetting("usage:$id")
         remove(GAME, id)
     }
 

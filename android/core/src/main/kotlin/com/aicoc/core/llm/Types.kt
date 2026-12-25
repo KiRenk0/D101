@@ -37,10 +37,33 @@ data class LlmProfile(
     val toolMode: ToolMode = ToolMode.Native,
     val thinking: ThinkingMode = ThinkingMode.Auto,
     val effort: Effort = Effort.Auto,
+    /** 计费单价（每百万 token），留空表示不估算费用 */
+    val priceInput: Double? = null,
+    val priceCache: Double? = null,
+    val priceOutput: Double? = null,
+    val priceUnit: String = "¥",
     /** 密钥本身只存在系统安全存储里 */
     val hasKey: Boolean = false,
 ) {
     val secretId: String get() = "llm-$id"
+
+    /** 按用户填写的单价估算一次或累计的费用；未填任何单价时返回 null。 */
+    fun estimateCost(u: TokenUsage): Double? {
+        if (priceInput == null && priceOutput == null && priceCache == null) return null
+        val normalInput = maxOf(0, u.input - u.cacheRead)
+        val cost = normalInput * (priceInput ?: 0.0) + u.cacheRead * (priceCache ?: priceInput ?: 0.0) + u.output * (priceOutput ?: 0.0)
+        return cost / 1_000_000.0
+    }
+}
+
+@Serializable
+data class TokenUsage(val input: Int = 0, val output: Int = 0, val cacheRead: Int = 0, val cacheWrite: Int = 0) {
+    val empty: Boolean get() = input == 0 && output == 0 && cacheRead == 0 && cacheWrite == 0
+    fun add(other: TokenUsage?): TokenUsage = if (other == null) this else TokenUsage(input + other.input, output + other.output, cacheRead + other.cacheRead, cacheWrite + other.cacheWrite)
+
+    companion object {
+        val Zero = TokenUsage()
+    }
 }
 
 @Serializable
@@ -75,7 +98,7 @@ data class NativeContent(val kind: ProviderKind, val model: String, val data: Js
 data class ChatRequest(val system: String, val messages: List<ChatMessage>, val tools: List<ToolDef> = emptyList())
 
 enum class StopReason { End, Tool, Length, Refusal }
-data class ChatResult(val text: String, val toolCalls: List<ToolCall> = emptyList(), val stop: StopReason = StopReason.End, val native: NativeContent? = null)
+data class ChatResult(val text: String, val toolCalls: List<ToolCall> = emptyList(), val stop: StopReason = StopReason.End, val native: NativeContent? = null, val usage: TokenUsage? = null)
 
 enum class LlmErrorKind { Auth, Rate, Network, Server, Request, NotFound, Aborted, Protocol }
 

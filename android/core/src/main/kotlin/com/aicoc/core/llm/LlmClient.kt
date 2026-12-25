@@ -122,12 +122,12 @@ class LlmClient(private val http: OkHttpClient, private val secrets: SecretStore
 
     // ---------- 对话 ----------
 
-    suspend fun chat(profile: LlmProfile, request: ChatRequest, onText: (String) -> Unit = {}): ChatResult {
+    suspend fun chat(profile: LlmProfile, request: ChatRequest, onThinking: () -> Unit = {}, onText: (String) -> Unit = {}): ChatResult {
         var attempt = 0
         while (true) {
             var emitted = false
             try {
-                return once(profile, request) {
+                return once(profile, request, onThinking = onThinking) {
                     emitted = true
                     onText(it)
                 }
@@ -140,11 +140,11 @@ class LlmClient(private val http: OkHttpClient, private val secrets: SecretStore
         }
     }
 
-    private suspend fun once(profile: LlmProfile, request: ChatRequest, onText: (String) -> Unit): ChatResult {
+    private suspend fun once(profile: LlmProfile, request: ChatRequest, onThinking: () -> Unit = {}, onText: (String) -> Unit = {}): ChatResult {
         val jsonMode = profile.toolMode == ToolMode.Json && request.tools.isNotEmpty()
         val filter = if (jsonMode) ToolBlockFilter(onText) else null
         val adapter = Adapter.of(profile.kind)
-        val reader = adapter.reader(profile) { if (filter != null) filter.push(it) else onText(it) }
+        val reader = adapter.reader(profile, { if (filter != null) filter.push(it) else onText(it) }, onThinking)
         val raw = StringBuilder()
         var events = 0
         var failure: LlmException? = null

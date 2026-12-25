@@ -194,4 +194,71 @@ public class LlmTests
         Assert.NotNull(JsonTools.Extract("```tool\n{坏的}\n```").Calls[0].Error);
         Assert.Equal("a", JsonTools.Extract("```tool\n{\"name\":\"a\",\"arguments\":{\"x\":1}}").Calls[0].Name);
     }
+
+    [Fact]
+    public async Task ParsesUsageAndThinkingCallbacks()
+    {
+        // OpenAI usage & reasoning callback
+        const string oa = """
+            data: {"choices":[{"delta":{"reasoning_content":"想"}}]}
+
+            data: {"choices":[{"delta":{"content":"好"},"finish_reason":"stop"}]}
+
+            data: {"choices":[],"usage":{"prompt_tokens":1000,"completion_tokens":200,"prompt_tokens_details":{"cached_tokens":600}}}
+
+
+            """;
+        var oaThought = false;
+        var oaMock = new MockLlm((_, _) => new(Raw: oa));
+        var oaRes = await Client(oaMock).Chat(Profile(ProviderKind.Openai), new("sys", Hello), onThinking: () => oaThought = true);
+        Assert.True(oaThought);
+        Assert.Equal(new TokenUsage(1000, 200, 600), oaRes.Usage);
+        Assert.True((bool)oaMock.Requests[0].Json["stream_options"]!["include_usage"]!);
+
+        // Anthropic cache_control breakpoints + usage + thinking callback
+        const string an = """
+            data: {"type":"message_start","message":{"usage":{"input_tokens":100,"cache_read_input_tokens":400,"cache_creation_input_tokens":50,"output_tokens":0}}}
+
+            data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}
+
+            data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"嗯"}}
+
+            data: {"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}
+
+            data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"好"}}
+
+            data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":80}}
+
+
+            """;
+        var anThought = false;
+        var anMock = new MockLlm((_, _) => new(Raw: an));
+        var sys = "规则正文\n\n<模组_仅KP可见>\n模组内容\n</模组_仅KP可见>";
+        var msgs = new ChatMessage[] { new UserMessage("开场"), new AssistantMessage("好的"), new UserMessage("继续") };
+        var anRes = await Client(anMock).Chat(Profile(ProviderKind.Anthropic), new(sys, msgs), onThinking: () => anThought = true);
+        Assert.True(anThought);
+        Assert.Equal(new TokenUsage(550, 80, 400, 50), anRes.Usage);
+        var sysBlocks = anMock.Requests[0].Json["system"]!.AsArray();
+        Assert.Equal(2, sysBlocks.Count);
+        Assert.Equal("ephemeral", (string)sysBlocks[0]!["cache_control"]!["type"]!);
+        Assert.Equal("ephemeral", (string)sysBlocks[1]!["cache_control"]!["type"]!);
+        Assert.Equal("ephemeral", (string)anMock.Requests[0].Json["messages"]!.AsArray()[1]!["content"]!.AsArray()[0]!["cache_control"]!["type"]!);
+
+        // Gemini usageMetadata + thought callback
+        const string gm = """
+            data: {"candidates":[{"content":{"parts":[{"text":"思","thought":true},{"text":"好"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":300,"candidatesTokenCount":50,"thoughtsTokenCount":30,"cachedContentTokenCount":120}}
+
+
+            """;
+        var gmThought = false;
+        var gmRes = await Client(new MockLlm((_, _) => new(Raw: gm))).Chat(Profile(ProviderKind.Gemini), new("sys", Hello), onThinking: () => gmThought = true);
+        Assert.True(gmThought);
+        Assert.Equal(new TokenUsage(300, 80, 120), gmRes.Usage);
+
+        // Pricing estimation
+        var priced = Profile(ProviderKind.Openai) with { PriceInput = 2.0, PriceCache = 0.5, PriceOutput = 8.0, PriceUnit = "$" };
+        var cost = priced.EstimateCost(new TokenUsage(1_000_000, 500_000, 400_000));
+        // (600k * 2 + 400k * 0.5 + 500k * 8) / 1M = 1.2 + 0.2 + 4.0 = 5.4
+        Assert.Equal(5.4, cost!.Value, 6);
+    }
 }

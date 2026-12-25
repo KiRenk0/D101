@@ -28,7 +28,7 @@ private const val BLANK = "（无内容）"
 internal sealed class Adapter {
     /** @param key 没有密钥时为 null，此时不发送鉴权头 */
     abstract fun build(p: LlmProfile, key: String?, r: ChatRequest): WireRequest
-    abstract fun reader(p: LlmProfile, onText: (String) -> Unit): StreamReader
+    abstract fun reader(p: LlmProfile, onText: (String) -> Unit, onThinking: () -> Unit = {}): StreamReader
 
     protected fun reuse(n: NativeContent?, p: LlmProfile): JsonElement? = n?.takeIf { it.kind == p.kind && it.model == p.model }?.data
 
@@ -96,6 +96,7 @@ internal object OpenAiAdapter : Adapter() {
             put("model", p.model)
             put("messages", messages)
             put("stream", true)
+            put("stream_options", buildJsonObject { put("include_usage", true) })
             put(if (url.startsWith("https://api.openai.com", ignoreCase = true)) "max_completion_tokens" else "max_tokens", p.maxTokens)
             p.temperature?.let { put("temperature", it) }
             Thinking.plan(p).fields.forEach { (k, v) -> put(k, v) }
@@ -119,12 +120,22 @@ internal object OpenAiAdapter : Adapter() {
         val args = StringBuilder()
     }
 
-    override fun reader(p: LlmProfile, onText: (String) -> Unit) = object : StreamReader {
+    override fun reader(p: LlmProfile, onText: (String) -> Unit, onThinking: () -> Unit) = object : StreamReader {
         val text = StringBuilder()
         val reasoning = StringBuilder()
         val calls = TreeMap<Int, Call>()
         val details = mutableListOf<JsonObject>()
         var finish = ""
+        var inTokens = 0
+        var outTokens = 0
+        var cacheRead = 0
+        var thought = false
+
+        fun signalThinking() {
+            if (thought) return
+            thought = true
+            onThinking()
+        }
 
         /** OpenRouter 的思考明细分段送达，同一段拼回一条，下一轮原样带回 */
         fun detail(d: JsonObject) {
@@ -140,11 +151,22 @@ internal object OpenAiAdapter : Adapter() {
         }
 
         override fun event(e: JsonElement) {
+            (e.get("usage") as? JsonObject)?.let { u ->
+                u.get("prompt_tokens").num()?.let { inTokens = it.toInt() }
+                u.get("completion_tokens").num()?.let { outTokens = it.toInt() }
+                (u.get("prompt_tokens_details")?.get("cached_tokens").num() ?: u.get("prompt_cache_hit_tokens").num())?.let { cacheRead = it.toInt() }
+            }
             val c = (e.get("choices") as? JsonArray)?.firstOrNull() ?: return
             c.get("finish_reason").str().ifEmpty { null }?.let { finish = it }
             val d = c.get("delta", "message") ?: return
-            d.get("reasoning_content").string()?.let(reasoning::append)
-            (d.get("reasoning_details") as? JsonArray)?.forEach { if (it is JsonObject) detail(it) }
+            d.get("reasoning_content").string()?.ifEmpty { null }?.let {
+                reasoning.append(it)
+                signalThinking()
+            }
+            (d.get("reasoning_details") as? JsonArray)?.takeIf { it.isNotEmpty() }?.let { arr ->
+                arr.forEach { if (it is JsonObject) detail(it) }
+                signalThinking()
+            }
             d.get("content").string()?.ifEmpty { null }?.let {
                 text.append(it)
                 onText(it)
@@ -173,7 +195,8 @@ internal object OpenAiAdapter : Adapter() {
                 if (details.isNotEmpty()) put("reasoning_details", JsonArray(details))
             }
             val native = if (extra.isEmpty()) null else NativeContent(p.kind, p.model, extra)
-            return ChatResult(text.toString(), list, stop, native)
+            val usage = TokenUsage(inTokens, outTokens, cacheRead)
+            return ChatResult(text.toString(), list, stop, native, if (usage.empty) null else usage)
         }
     }
 }
@@ -208,13 +231,38 @@ internal object AnthropicAdapter : Adapter() {
                 })
             }
         }
-        val messages = merge(if (converted.firstOrNull()?.first == "user") converted else listOf("user" to listOf(text("（继续）"))) + converted, "content")
+        val rawMessages = merge(if (converted.firstOrNull()?.first == "user") converted else listOf("user" to listOf(text("（继续）"))) + converted, "content")
+        // 给历史倒数第二条加上缓存断点，跳过思考块
+        val messages = if (rawMessages.size < 2) rawMessages else {
+            val idx = rawMessages.size - 2
+            val prev = rawMessages[idx] as? JsonObject
+            val content = prev?.get("content") as? JsonArray
+            val targetBlock = content?.indexOfLast { b ->
+                b is JsonObject && b.get("type").str() !in listOf("thinking", "redacted_thinking")
+            } ?: -1
+            if (prev != null && content != null && targetBlock >= 0) {
+                val newContent = JsonArray(content.mapIndexed { i, b ->
+                    if (i != targetBlock) b else JsonObject((b as JsonObject) + ("cache_control" to buildJsonObject { put("type", "ephemeral") }))
+                })
+                val newPrev = JsonObject(prev + ("content" to newContent))
+                JsonArray(rawMessages.mapIndexed { i, m -> if (i == idx) newPrev else m })
+            } else rawMessages
+        }
         val body = buildJsonObject {
             put("model", p.model)
             put("max_tokens", p.maxTokens)
             put("stream", true)
             put("messages", messages)
-            if (r.system.isNotEmpty()) put("system", r.system)
+            if (r.system.isNotEmpty()) {
+                fun cached(s: String) = buildJsonObject {
+                    put("type", "text")
+                    put("text", s)
+                    put("cache_control", buildJsonObject { put("type", "ephemeral") })
+                }
+                val marker = "\n\n<模组_仅KP可见>"
+                val cut = r.system.indexOf(marker)
+                put("system", if (cut > 0) buildJsonArray { add(cached(r.system.substring(0, cut))); add(cached(r.system.substring(cut + 2))) } else buildJsonArray { add(cached(r.system)) })
+            }
             val think = Thinking.plan(p).fields
             think.forEach { (k, v) -> put(k, v) }
             // Claude 思考时不接受温度
@@ -241,16 +289,37 @@ internal object AnthropicAdapter : Adapter() {
         var signature: String? = null
     }
 
-    override fun reader(p: LlmProfile, onText: (String) -> Unit) = object : StreamReader {
+    override fun reader(p: LlmProfile, onText: (String) -> Unit, onThinking: () -> Unit) = object : StreamReader {
         val blocks = TreeMap<Int, Block>()
         var stop = ""
+        var inTokens = 0
+        var outTokens = 0
+        var cacheRead = 0
+        var cacheWrite = 0
+        var thought = false
+
+        fun signalThinking() {
+            if (thought) return
+            thought = true
+            onThinking()
+        }
+
+        fun readUsage(u: JsonElement?) {
+            val obj = u as? JsonObject ?: return
+            obj.get("input_tokens").num()?.let { inTokens = it.toInt() }
+            obj.get("output_tokens").num()?.let { outTokens = it.toInt() }
+            obj.get("cache_read_input_tokens").num()?.let { cacheRead = it.toInt() }
+            obj.get("cache_creation_input_tokens").num()?.let { cacheWrite = it.toInt() }
+        }
 
         override fun event(e: JsonElement) {
             val index = e.get("index").num()?.toInt() ?: 0
             when (e.get("type").str()) {
+                "message_start" -> readUsage(e.get("message")?.get("usage"))
                 "content_block_start" -> (e.get("content_block") as? JsonObject)?.let {
                     val b = Block(it)
                     blocks[index] = b
+                    if (b.type == "thinking") signalThinking()
                     if (b.type == "text" && b.text.isNotEmpty()) onText(b.text.toString())
                 }
                 "content_block_delta" -> blocks[index]?.let { b ->
@@ -261,11 +330,17 @@ internal object AnthropicAdapter : Adapter() {
                             onText(it)
                         }
                         "input_json_delta" -> b.input.append(d.get("partial_json").str())
-                        "thinking_delta" -> b.thinking.append(d.get("thinking").str())
+                        "thinking_delta" -> {
+                            b.thinking.append(d.get("thinking").str())
+                            signalThinking()
+                        }
                         "signature_delta" -> b.signature = d.get("signature").str()
                     }
                 }
-                "message_delta" -> e.get("delta").get("stop_reason").str().ifEmpty { null }?.let { stop = it }
+                "message_delta" -> {
+                    readUsage(e.get("usage"))
+                    e.get("delta").get("stop_reason").str().ifEmpty { null }?.let { stop = it }
+                }
             }
         }
 
@@ -299,7 +374,8 @@ internal object AnthropicAdapter : Adapter() {
                 "refusal" -> StopReason.Refusal
                 else -> if (calls.isNotEmpty()) StopReason.Tool else StopReason.End
             }
-            return ChatResult(all.toString(), calls, reason, if (data.isEmpty()) null else NativeContent(p.kind, p.model, JsonArray(data)))
+            val usage = TokenUsage(inTokens + cacheRead + cacheWrite, outTokens, cacheRead, cacheWrite)
+            return ChatResult(all.toString(), calls, reason, if (data.isEmpty()) null else NativeContent(p.kind, p.model, JsonArray(data)), if (usage.empty) null else usage)
         }
     }
 }
@@ -362,18 +438,33 @@ internal object GeminiAdapter : Adapter() {
         return WireRequest(joinBase(p.baseUrl, "v1beta", "/models/$model:streamGenerateContent?alt=sse"), if (key == null) emptyMap() else mapOf("x-goog-api-key" to key), body)
     }
 
-    override fun reader(p: LlmProfile, onText: (String) -> Unit) = object : StreamReader {
+    override fun reader(p: LlmProfile, onText: (String) -> Unit, onThinking: () -> Unit) = object : StreamReader {
         val parts = mutableListOf<JsonElement>()
         val calls = mutableListOf<ToolCall>()
         val all = StringBuilder()
         var finish = ""
+        var inTokens = 0
+        var outTokens = 0
+        var cacheRead = 0
+        var thought = false
 
         override fun event(e: JsonElement) {
+            (e.get("usageMetadata") as? JsonObject)?.let { u ->
+                u.get("promptTokenCount").num()?.let { inTokens = it.toInt() }
+                val cand = u.get("candidatesTokenCount").num()?.toInt() ?: 0
+                val think = u.get("thoughtsTokenCount").num()?.toInt() ?: 0
+                if (cand + think > 0) outTokens = cand + think
+                u.get("cachedContentTokenCount").num()?.let { cacheRead = it.toInt() }
+            }
             if (e.get("promptFeedback").get("blockReason").truthy()) finish = "SAFETY"
             val c = (e.get("candidates") as? JsonArray)?.firstOrNull() ?: return
             c.get("finishReason").str().ifEmpty { null }?.let { finish = it }
             for (x in c.get("content").get("parts") as? JsonArray ?: return) {
                 parts += x
+                if (x.get("thought").truthy() && !thought) {
+                    thought = true
+                    onThinking()
+                }
                 val call = x.get("functionCall")
                 if (call != null) calls += ToolCall(call.get("id").str().ifEmpty { "call_${calls.size}" }, call.get("name").str(), call.get("args") as? JsonObject ?: JsonObject(emptyMap()))
                 else if (!x.get("thought").truthy()) x.get("text").string()?.ifEmpty { null }?.let {
@@ -389,7 +480,8 @@ internal object GeminiAdapter : Adapter() {
                 "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII" -> StopReason.Refusal
                 else -> if (calls.isNotEmpty()) StopReason.Tool else StopReason.End
             }
-            return ChatResult(all.toString(), calls, stop, if (parts.isEmpty()) null else NativeContent(p.kind, p.model, JsonArray(parts)))
+            val usage = TokenUsage(inTokens, outTokens, cacheRead)
+            return ChatResult(all.toString(), calls, stop, if (parts.isEmpty()) null else NativeContent(p.kind, p.model, JsonArray(parts)), if (usage.empty) null else usage)
         }
     }
 }

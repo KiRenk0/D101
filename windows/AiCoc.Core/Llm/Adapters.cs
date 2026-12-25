@@ -17,7 +17,7 @@ internal abstract class Adapter
 {
     /// <param name="key">没有密钥时为 null，此时不发送鉴权头</param>
     public abstract WireRequest Build(LlmProfile p, string? key, ChatRequest r);
-    public abstract IStreamReader Reader(LlmProfile p, Action<string> onText);
+    public abstract IStreamReader Reader(LlmProfile p, Action<string> onText, Action? onThinking = null);
 
     public static Adapter For(ProviderKind kind) => kind switch
     {
@@ -88,7 +88,7 @@ internal sealed class OpenAiAdapter : Adapter
                     break;
             }
         }
-        var body = new JsonObject { ["model"] = p.Model, ["messages"] = messages, ["stream"] = true };
+        var body = new JsonObject { ["model"] = p.Model, ["messages"] = messages, ["stream"] = true, ["stream_options"] = new JsonObject { ["include_usage"] = true } };
         body[url.StartsWith("https://api.openai.com", StringComparison.OrdinalIgnoreCase) ? "max_completion_tokens" : "max_tokens"] = p.MaxTokens;
         if (p.Temperature is { } temp) body["temperature"] = temp;
         Apply(p, body);
@@ -101,9 +101,9 @@ internal sealed class OpenAiAdapter : Adapter
         return new(url, key is null ? [] : new() { ["Authorization"] = $"Bearer {key}" }, body);
     }
 
-    public override IStreamReader Reader(LlmProfile p, Action<string> onText) => new R(p, onText);
+    public override IStreamReader Reader(LlmProfile p, Action<string> onText, Action? onThinking = null) => new R(p, onText, onThinking);
 
-    private sealed class R(LlmProfile p, Action<string> onText) : IStreamReader
+    private sealed class R(LlmProfile p, Action<string> onText, Action? onThinking) : IStreamReader
     {
         private sealed class Call
         {
@@ -115,6 +115,15 @@ internal sealed class OpenAiAdapter : Adapter
         private readonly SortedDictionary<int, Call> _calls = [];
         private readonly JsonArray _details = [];
         private string _finish = "";
+        private int _inTokens, _outTokens, _cacheRead;
+        private bool _thought;
+
+        private void SignalThinking()
+        {
+            if (_thought) return;
+            _thought = true;
+            onThinking?.Invoke();
+        }
 
         /// <summary>OpenRouter 的思考明细分段送达，同一段拼回一条，下一轮原样带回</summary>
         private void Detail(JsonObject d)
@@ -133,14 +142,27 @@ internal sealed class OpenAiAdapter : Adapter
 
         public void Event(JsonElement e)
         {
+            if (e.Get("usage") is { ValueKind: JsonValueKind.Object } u)
+            {
+                if (u.Get("prompt_tokens").Num() is { } pt) _inTokens = (int)pt;
+                if (u.Get("completion_tokens").Num() is { } ct) _outTokens = (int)ct;
+                if ((u.Get("prompt_tokens_details")?.Get("cached_tokens").Num() ?? u.Get("prompt_cache_hit_tokens").Num()) is { } cr) _cacheRead = (int)cr;
+            }
             if (e.Get("choices") is not { ValueKind: JsonValueKind.Array } choices || choices.GetArrayLength() == 0) return;
             var c = choices[0];
             if (c.Get("finish_reason").Str() is { Length: > 0 } f) _finish = f;
             if (c.Get("delta", "message") is not { } d) return;
-            if (d.Get("reasoning_content") is { ValueKind: JsonValueKind.String } think) _reasoning.Append(think.GetString());
-            if (d.Get("reasoning_details") is { ValueKind: JsonValueKind.Array } details)
+            if (d.Get("reasoning_content") is { ValueKind: JsonValueKind.String } think && think.GetString() is { Length: > 0 } ts)
+            {
+                _reasoning.Append(ts);
+                SignalThinking();
+            }
+            if (d.Get("reasoning_details") is { ValueKind: JsonValueKind.Array } details && details.GetArrayLength() > 0)
+            {
                 foreach (var x in details.EnumerateArray())
                     if (Node(x) is JsonObject o) Detail(o);
+                SignalThinking();
+            }
             if (d.Get("content") is { ValueKind: JsonValueKind.String } content && content.GetString() is { Length: > 0 } t)
             {
                 _text.Append(t);
@@ -172,7 +194,8 @@ internal sealed class OpenAiAdapter : Adapter
             if (_reasoning.Length > 0) extra["reasoning_content"] = _reasoning.ToString();
             if (_details.Count > 0) extra["reasoning_details"] = _details;
             var native = extra.Count > 0 ? new NativeContent(p.Kind, p.Model, extra) : null;
-            return new(_text.ToString(), calls, stop, native);
+            var usage = new TokenUsage(_inTokens, _outTokens, _cacheRead);
+            return new(_text.ToString(), calls, stop, native, usage.Empty ? null : usage);
         }
     }
 }
@@ -207,8 +230,28 @@ internal sealed class AnthropicAdapter : Adapter
         var messages = Merge(r.Messages.Select(Convert), "content");
         if (messages.Count == 0 || (string)messages[0]!["role"]! != "user")
             messages.Insert(0, new JsonObject { ["role"] = "user", ["content"] = new JsonArray(Text("（继续）")) });
+        // 给历史倒数第二条加上缓存断点，跳过思考块
+        if (messages.Count >= 2 && messages[^2]?["content"] is JsonArray prevParts)
+        {
+            for (var i = prevParts.Count - 1; i >= 0; i--)
+            {
+                if (prevParts[i] is JsonObject block && (string?)block["type"] is not ("thinking" or "redacted_thinking"))
+                {
+                    block["cache_control"] = new JsonObject { ["type"] = "ephemeral" };
+                    break;
+                }
+            }
+        }
         var body = new JsonObject { ["model"] = p.Model, ["max_tokens"] = p.MaxTokens, ["stream"] = true, ["messages"] = messages };
-        if (r.System.Length > 0) body["system"] = r.System;
+        if (r.System.Length > 0)
+        {
+            JsonObject Cached(string s) => new() { ["type"] = "text", ["text"] = s, ["cache_control"] = new JsonObject { ["type"] = "ephemeral" } };
+            const string marker = "\n\n<模组_仅KP可见>";
+            var cut = r.System.IndexOf(marker, StringComparison.Ordinal);
+            body["system"] = cut > 0
+                ? new JsonArray(Cached(r.System[..cut]), Cached(r.System[(cut + 2)..]))
+                : new JsonArray(Cached(r.System));
+        }
         Apply(p, body);
         // Claude 思考时不接受温度
         if (p.Temperature is { } temp && (string?)body["thinking"]?["type"] is null or "disabled") body["temperature"] = temp;
@@ -219,12 +262,30 @@ internal sealed class AnthropicAdapter : Adapter
         return new(LlmJson.JoinBase(p.BaseUrl, "v1", "/messages"), headers, body);
     }
 
-    public override IStreamReader Reader(LlmProfile p, Action<string> onText) => new R(p, onText);
+    public override IStreamReader Reader(LlmProfile p, Action<string> onText, Action? onThinking = null) => new R(p, onText, onThinking);
 
-    private sealed class R(LlmProfile p, Action<string> onText) : IStreamReader
+    private sealed class R(LlmProfile p, Action<string> onText, Action? onThinking) : IStreamReader
     {
         private readonly SortedDictionary<int, (JsonObject Block, StringBuilder Input)> _blocks = [];
         private string _stop = "";
+        private int _inTokens, _outTokens, _cacheRead, _cacheWrite;
+        private bool _thought;
+
+        private void SignalThinking()
+        {
+            if (_thought) return;
+            _thought = true;
+            onThinking?.Invoke();
+        }
+
+        private void ReadUsage(JsonElement? u)
+        {
+            if (u is not { ValueKind: JsonValueKind.Object } obj) return;
+            if (obj.Get("input_tokens").Num() is { } it) _inTokens = (int)it;
+            if (obj.Get("output_tokens").Num() is { } ot) _outTokens = (int)ot;
+            if (obj.Get("cache_read_input_tokens").Num() is { } cr) _cacheRead = (int)cr;
+            if (obj.Get("cache_creation_input_tokens").Num() is { } cw) _cacheWrite = (int)cw;
+        }
 
         private static void Append(JsonObject o, string key, string s) => o[key] = (o[key] is JsonValue v && v.TryGetValue<string>(out var old) ? old : "") + s;
 
@@ -233,8 +294,12 @@ internal sealed class AnthropicAdapter : Adapter
             var index = (int)(e.Get("index").Num() ?? 0);
             switch (e.Get("type").Str())
             {
+                case "message_start":
+                    ReadUsage(e.Get("message")?.Get("usage"));
+                    break;
                 case "content_block_start" when e.Get("content_block") is { ValueKind: JsonValueKind.Object } b:
                     _blocks[index] = ((JsonObject)Node(b)!, new());
+                    if (b.Get("type").Str() == "thinking") SignalThinking();
                     if (b.Get("type").Str() == "text" && b.Get("text").Str() is { Length: > 0 } first) onText(first);
                     break;
                 case "content_block_delta" when _blocks.TryGetValue(index, out var x) && e.Get("delta") is { } d:
@@ -246,12 +311,16 @@ internal sealed class AnthropicAdapter : Adapter
                             if (t.Length > 0) onText(t);
                             break;
                         case "input_json_delta": x.Input.Append(d.Get("partial_json").Str()); break;
-                        case "thinking_delta": Append(x.Block, "thinking", d.Get("thinking").Str()); break;
+                        case "thinking_delta":
+                            Append(x.Block, "thinking", d.Get("thinking").Str());
+                            SignalThinking();
+                            break;
                         case "signature_delta": x.Block["signature"] = d.Get("signature").Str(); break;
                     }
                     break;
-                case "message_delta" when (e.Get("delta")?.Get("stop_reason")).Str() is { Length: > 0 } s:
-                    _stop = s;
+                case "message_delta":
+                    ReadUsage(e.Get("usage"));
+                    if ((e.Get("delta")?.Get("stop_reason")).Str() is { Length: > 0 } s) _stop = s;
                     break;
             }
         }
@@ -285,7 +354,8 @@ internal sealed class AnthropicAdapter : Adapter
                 "refusal" => StopReason.Refusal,
                 _ => calls.Count > 0 ? StopReason.Tool : StopReason.End,
             };
-            return new(text.ToString(), calls, stop, data.Count > 0 ? new(p.Kind, p.Model, data) : null);
+            var usage = new TokenUsage(_inTokens + _cacheRead + _cacheWrite, _outTokens, _cacheRead, _cacheWrite);
+            return new(text.ToString(), calls, stop, data.Count > 0 ? new(p.Kind, p.Model, data) : null, usage.Empty ? null : usage);
         }
     }
 }
@@ -338,17 +408,27 @@ internal sealed class GeminiAdapter : Adapter
             key is null ? [] : new() { ["x-goog-api-key"] = key }, body);
     }
 
-    public override IStreamReader Reader(LlmProfile p, Action<string> onText) => new R(p, onText);
+    public override IStreamReader Reader(LlmProfile p, Action<string> onText, Action? onThinking = null) => new R(p, onText, onThinking);
 
-    private sealed class R(LlmProfile p, Action<string> onText) : IStreamReader
+    private sealed class R(LlmProfile p, Action<string> onText, Action? onThinking) : IStreamReader
     {
         private readonly JsonArray _parts = [];
         private readonly List<ToolCall> _calls = [];
         private readonly StringBuilder _text = new();
         private string _finish = "";
+        private int _inTokens, _outTokens, _cacheRead;
+        private bool _thought;
 
         public void Event(JsonElement e)
         {
+            if (e.Get("usageMetadata") is { ValueKind: JsonValueKind.Object } u)
+            {
+                if (u.Get("promptTokenCount").Num() is { } pt) _inTokens = (int)pt;
+                var cand = (int)(u.Get("candidatesTokenCount").Num() ?? 0);
+                var think = (int)(u.Get("thoughtsTokenCount").Num() ?? 0);
+                if (cand + think > 0) _outTokens = cand + think;
+                if (u.Get("cachedContentTokenCount").Num() is { } cr) _cacheRead = (int)cr;
+            }
             if ((e.Get("promptFeedback")?.Get("blockReason")).Truthy()) _finish = "SAFETY";
             if (e.Get("candidates") is not { ValueKind: JsonValueKind.Array } all || all.GetArrayLength() == 0) return;
             var c = all[0];
@@ -357,6 +437,11 @@ internal sealed class GeminiAdapter : Adapter
             foreach (var x in parts.EnumerateArray())
             {
                 _parts.Add(Node(x));
+                if (x.Get("thought").Truthy() && !_thought)
+                {
+                    _thought = true;
+                    onThinking?.Invoke();
+                }
                 if (x.Get("functionCall") is { } call)
                 {
                     var id = call.Get("id").Str();
@@ -379,7 +464,8 @@ internal sealed class GeminiAdapter : Adapter
                 "SAFETY" or "RECITATION" or "BLOCKLIST" or "PROHIBITED_CONTENT" or "SPII" => StopReason.Refusal,
                 _ => _calls.Count > 0 ? StopReason.Tool : StopReason.End,
             };
-            return new(_text.ToString(), _calls, stop, _parts.Count > 0 ? new(p.Kind, p.Model, _parts) : null);
+            var usage = new TokenUsage(_inTokens, _outTokens, _cacheRead);
+            return new(_text.ToString(), _calls, stop, _parts.Count > 0 ? new(p.Kind, p.Model, _parts) : null, usage.Empty ? null : usage);
         }
     }
 }

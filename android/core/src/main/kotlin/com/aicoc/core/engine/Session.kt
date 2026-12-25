@@ -30,6 +30,10 @@ enum class Role(val key: String) { Kp("kp"), Player("player"), Summary("summary"
 @Serializable
 data class Draft(val seatId: String, val text: String, val private: Boolean = false)
 
+/** 生成期间的当前阶段与步骤，用于等待提示。 */
+@Serializable
+data class TurnProgress(val phase: String, val step: Int = 0, val startedAt: Long = 0)
+
 class SessionOptions(
     val seats: List<Seat>,
     val log: List<GameEvent>,
@@ -44,6 +48,7 @@ class SessionOptions(
     val onChanged: () -> Unit = {},
     /** 正在生成的文字；null 表示清空 */
     val onDraft: (Draft?) -> Unit = {},
+    val onProgress: (TurnProgress?) -> Unit = {},
     val system: RuleSystem = RuleSystem.Coc7,
 )
 
@@ -145,8 +150,28 @@ class Session(private val o: SessionOptions) {
 
     // ---------- AI ----------
 
+    private var turnStarted = 0L
+
+    fun reportThinking(phase: String = "思考中", step: Int = 0) = setProgress(phase, step)
+    private fun setProgress(phase: String, step: Int = 0) = o.onProgress(TurnProgress(phase, step, turnStarted))
+
+    private fun toolLabel(name: String): String = when (name) {
+        "lookup_module" -> "查模组"
+        "lookup_lore" -> "查资料"
+        "lookup_rules" -> "查规则书"
+        "request_check", "opposed_check", "npc_check" -> "处理检定"
+        "san_check" -> "理智检定"
+        "attack", "npc_attack", "apply_damage" -> "计算伤害"
+        "roll_dice" -> "掷骰"
+        "combat" -> "更新战斗"
+        "give_clue" -> "记录线索"
+        "set_scene" -> "切换场景"
+        else -> "执行工具"
+    }
+
     private suspend fun <T> turn(run: suspend () -> T): T {
         if (running != null) throw CocException("上一轮还在进行中")
+        turnStarted = System.currentTimeMillis()
         try {
             return coroutineScope {
                 val job = async { run() }
@@ -159,16 +184,22 @@ class Session(private val o: SessionOptions) {
             throw LlmException.aborted()
         } finally {
             running = null
+            o.onProgress(null)
             o.onDraft(null)
             o.onChanged()
         }
     }
 
     /** 流式请求一次；中途停止时保留已经写出的文字。 */
-    private suspend fun stream(role: Role, r: ChatRequest, seatId: String, private: Boolean = false, keep: suspend (String) -> Unit): ChatResult {
+    private suspend fun stream(role: Role, r: ChatRequest, seatId: String, private: Boolean = false, step: Int = 0, keep: suspend (String) -> Unit): ChatResult {
         val text = StringBuilder()
+        var started = false
         try {
             val res = o.chat(role, r) {
+                if (!started) {
+                    started = true
+                    setProgress("正在输出", step)
+                }
                 text.append(it)
                 o.onDraft(Draft(seatId, text.toString(), private))
             }
@@ -197,7 +228,8 @@ class Session(private val o: SessionOptions) {
         var spoke = false
         var truncated = false
         for (step in 0 until MAX_STEPS) {
-            val r = stream(Role.Kp, ChatRequest(request.system, request.messages + added, activeTools), Seat.KP) { narrate(it) }
+            setProgress("等待模型响应", step + 1)
+            val r = stream(Role.Kp, ChatRequest(request.system, request.messages + added, activeTools), Seat.KP, step = step + 1) { narrate(it) }
             if (r.text.isNotBlank()) {
                 narrate(r.text)
                 spoke = true
@@ -208,6 +240,7 @@ class Session(private val o: SessionOptions) {
             added += AssistantMessage(r.text, r.toolCalls, r.native)
             for (c in r.toolCalls) {
                 currentCoroutineContext().ensureActive()
+                setProgress(toolLabel(c.name), step + 1)
                 added += answer(c, activeTools, activeTools)
             }
             currentCoroutineContext().ensureActive()
@@ -222,6 +255,7 @@ class Session(private val o: SessionOptions) {
         if (st.life != LifeState.Ok || st.sanity == Sanity.Permanent) throw CocException("${seat.displayName}目前无法行动")
         val prefix = Regex("\\A${Regex.escape(seat.displayName)}$S*[:：]$S*")
         suspend fun save(t: String) = say(seat.id, Channel.Action, t.trim().replace(prefix, ""))
+        setProgress("等待 ${seat.displayName} 行动")
         val r = stream(Role.Player, Prompts.player(o.seats, log, seat.id, o.limits(Role.Player), o.system), seat.id) { save(it) }
         if (r.text.isBlank()) throw LlmException(LlmErrorKind.Protocol, "模型没有输出内容，可以重试")
         save(r.text)
@@ -239,7 +273,8 @@ class Session(private val o: SessionOptions) {
             suspend fun save(t: String) = emit(listOf(AssistantEvent("assistant", t.trim())))
             val added = mutableListOf<ChatMessage>()
             for (step in 0 until 5) {
-                val r = stream(Role.Kp, ChatRequest(request.system, request.messages + added, lookups), Seat.KP, true) { save(it) }
+                setProgress("助理思考中", step + 1)
+                val r = stream(Role.Kp, ChatRequest(request.system, request.messages + added, lookups), Seat.KP, true, step + 1) { save(it) }
                 if (r.toolCalls.isEmpty()) {
                     if (r.text.isBlank()) throw LlmException(LlmErrorKind.Protocol, "模型没有输出内容，可以重试")
                     save(r.text)
@@ -247,7 +282,10 @@ class Session(private val o: SessionOptions) {
                 }
                 added += AssistantMessage(r.text, r.toolCalls, r.native)
                 // 助理只能查资料，不能改动游戏
-                for (c in r.toolCalls) added += answer(c, lookups, allTools)
+                for (c in r.toolCalls) {
+                    setProgress(toolLabel(c.name), step + 1)
+                    added += answer(c, lookups, allTools)
+                }
             }
             throw LlmException(LlmErrorKind.Protocol, "助理查阅次数过多仍没有答复，请换个问法")
         }
@@ -266,6 +304,7 @@ class Session(private val o: SessionOptions) {
         while (cut > 0 && keep + sizes[cut - 1] <= budget * 0.4) keep += sizes[--cut]
         cut = minOf(cut, pending.size - 1)
         // 摘要模型的窗口可能更小，分批压缩
+        setProgress("整理前情摘要")
         val limit = o.limits(Role.Summary)
         val room = maxOf(1500, limit.context - limit.output - 2500)
         var from = 0

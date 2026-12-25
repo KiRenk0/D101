@@ -172,7 +172,12 @@ class SettingsScreen(app: AppModel) : Screen(app) {
                 }
             }
         }
-        if (all.size > 1) for ((key, label, none) in listOf(Triple("kp", "KP 与助理使用", "第一个接口"), Triple("player", "AI 调查员使用", "与 KP 相同"), Triple("summary", "前情摘要使用", "与 KP 相同")))
+        if (all.size > 1) for ((key, label, none) in listOf(
+            Triple("kp", "KP 与助理使用", "第一个接口"),
+            Triple("player", "AI 调查员使用", "与 KP 相同"),
+            Triple("summary", "前情摘要使用", "与 KP 相同"),
+            Triple("fallback", "备用接口", "不启用"),
+        ))
             Pick(label, listOf("" to none) + all.map { it.id to it.name }, p.models[key].orEmpty()) { set(p.copy(models = if (it.isEmpty()) p.models - key else p.models + (key to it))) }
     }
 }
@@ -183,6 +188,10 @@ class ProfileScreen(app: AppModel, private val initial: LlmProfile?) : Screen(ap
     private var p by mutableStateOf(start)
     private var secret by mutableStateOf("")
     private var temperature by mutableStateOf(start.temperature?.toString().orEmpty())
+    private var priceIn by mutableStateOf(start.priceInput?.toString().orEmpty())
+    private var priceCache by mutableStateOf(start.priceCache?.toString().orEmpty())
+    private var priceOut by mutableStateOf(start.priceOutput?.toString().orEmpty())
+    private var priceUnit by mutableStateOf(start.priceUnit)
     private var models by mutableStateOf<List<String>>(emptyList())
     private var result by mutableStateOf("")
     private var saved = false
@@ -273,6 +282,23 @@ class ProfileScreen(app: AppModel, private val initial: LlmProfile?) : Screen(ap
                     Strong("工具调用方式")
                     Segments(ToolMode.entries.zip(listOf("接口原生", "文字指令")) { a, b -> a.name to b }, p.toolMode.name) { p = p.copy(toolMode = ToolMode.valueOf(it)) }
                     Muted("测试提示模型不会用工具时，改成文字指令。")
+                    Strong("计费单价（每百万 token，可选）")
+                    Field("货币符号", priceUnit, placeholder = "¥", max = 8) { v ->
+                        priceUnit = v
+                        p = p.copy(priceUnit = v.trim().ifEmpty { "¥" })
+                    }
+                    Field("输入单价", priceIn, hint = "可选，用于估算整局费用", max = 16, keyboard = KeyboardType.Decimal) { v ->
+                        priceIn = v
+                        p = p.copy(priceInput = v.toDoubleOrNull()?.takeIf { it >= 0.0 })
+                    }
+                    Field("缓存命中单价", priceCache, hint = "留空按输入单价计算", max = 16, keyboard = KeyboardType.Decimal) { v ->
+                        priceCache = v
+                        p = p.copy(priceCache = v.toDoubleOrNull()?.takeIf { it >= 0.0 })
+                    }
+                    Field("输出单价", priceOut, max = 16, keyboard = KeyboardType.Decimal) { v ->
+                        priceOut = v
+                        p = p.copy(priceOutput = v.toDoubleOrNull()?.takeIf { it >= 0.0 })
+                    }
                 }
             }
         }
