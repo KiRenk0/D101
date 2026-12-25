@@ -121,7 +121,7 @@ public struct RuleSheet: Codable, Equatable, Sendable {
     public static func parseMap(_ s: String) -> [String: Int] {
         var out: [String: Int] = [:]
         for p in parts(s) {
-            if let m = Rx.firstMatch(mapPartRx, p), Rx.range(m, in: p) == (p.startIndex..<p.endIndex),
+            if let m = Rx.fullMatch(mapPartRx, p),
                let k = Rx.group(m, 1, in: p), let vStr = Rx.group(m, 2, in: p), let v = Int(vStr) {
                 out[k] = v
             } else {
@@ -145,7 +145,7 @@ public struct RuleSheet: Codable, Equatable, Sendable {
 
     public static func parseResources(_ s: String) -> [RpgResource] {
         parts(s).compactMap { p in
-            guard let m = Rx.firstMatch(resourcePartRx, p), Rx.range(m, in: p) == (p.startIndex..<p.endIndex),
+            guard let m = Rx.fullMatch(resourcePartRx, p),
                   let name = Rx.group(m, 1, in: p) else { return nil }
             let n = Rx.group(m, 2, in: p).flatMap { $0.isEmpty ? 0 : Int($0) } ?? 0
             let rest: RestKind

@@ -60,9 +60,13 @@ public enum Rx {
         }
     }
 
-    public static func matches(_ rx: NSRegularExpression, _ s: String) -> Bool {
+    public static func fullMatch(_ rx: NSRegularExpression, _ s: String) -> NSTextCheckingResult? {
         let range = NSRange(s.startIndex..<s.endIndex, in: s)
-        return anchored(rx).firstMatch(in: s, options: [], range: range) != nil
+        return anchored(rx).firstMatch(in: s, options: [], range: range)
+    }
+
+    public static func matches(_ rx: NSRegularExpression, _ s: String) -> Bool {
+        fullMatch(rx, s) != nil
     }
 
     public static func contains(_ rx: NSRegularExpression, _ s: String) -> Bool {

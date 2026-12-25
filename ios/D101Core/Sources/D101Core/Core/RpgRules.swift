@@ -136,7 +136,8 @@ public enum RpgRules {
                 return RpgValue(name: name, modifier: statVal + level + wound, parts: "\(statPart)\(name)\(level)\(end)")
             }
         }
-        throw CocError("没有“\(raw)”这一项。属性有：\(def.stats.joined(separator: "、"))；技能有：\(def.skills.keys.sorted().joined(separator: "、"))")
+        let skillList = def.skillOrder.isEmpty ? def.skills.keys.sorted() : def.skillOrder
+        throw CocError("没有“\(raw)”这一项。属性有：\(def.stats.joined(separator: "、"))；技能有：\(skillList.joined(separator: "、"))")
     }
 
     // MARK: - 检定
