@@ -29,7 +29,7 @@ D101 是一个跑团软件。用户填入自己的大模型接口，就可以让
 |---|---|---|
 | Windows | C#、.NET 10、WPF | 功能最全，也是唯一能当房主的一端 |
 | Android | Kotlin、Jetpack Compose | 不能当房主，其余功能与 Windows 大体相同；可以扫码加入房间 |
-| iOS 6 | Objective-C，armv7 | 给越狱旧设备用，在 Windows 上交叉编译。目前只有源码，没有公开的安装包 |
+| iOS 6 | Objective-C，armv7 | 给越狱旧设备用，在 Windows 上交叉编译。已独立至 `iOS_classic` 分支（从 v0.4.2 切出），`main` 不再保留源码，后续改动默认不同步 |
 
 ## 仓库里有什么
 
@@ -47,13 +47,10 @@ windows/
 android/
   core/      核心，纯 JVM 模块，不依赖 Android
   app/       界面
-ios/
-  src/core/  核心
-  src/ui/    界面
-  test/      真机测试
-  tools/     自写的链接器等工具
 scripts/     环境、编译和打包脚本
 ```
+
+iOS 6 版源码（`ios/`）独立保存在 `iOS_classic` 分支，不放在 `main`。
 
 ## 名字为什么不统一
 

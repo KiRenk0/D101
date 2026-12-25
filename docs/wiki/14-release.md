@@ -18,7 +18,7 @@ bash scripts/pack.sh
 | `D101-<版本>-win-portable.zip` | Windows 便携版 |
 | `D101-<版本>-android.apk` | Android 安装包，需要自己的签名 |
 
-iOS 不在这个脚本里，见 [iOS 6 版](12-ios.md#编译)。
+iOS 不在这个脚本里，源码已独立至 `iOS_classic` 分支，见 [iOS 6 版](12-ios.md#编译)。
 
 Windows 版自带 .NET，用户不用另装。它没有做成单个文件，因为那样启动时会把组件解压到 C 盘。
 

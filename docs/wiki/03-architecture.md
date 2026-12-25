@@ -58,7 +58,7 @@ flowchart TB
 
 ### 数据共用，代码各写
 
-三端语言不同，没有共用的核心代码。为了不走样：
+`main` 分支维护 Windows 和 Android 两端（iOS 6 已独立至 `iOS_classic` 分支，后续改动默认不同步）。各端语言不同，没有共用的核心代码。为了不走样：
 
 - 规则表、提示词、工具定义和示例放在 `shared/data`，改一次各端都生效。
 - 同一组输入在各端必须得到同样的结果，由 `shared/spec` 里的 1877 条用例检查。
@@ -66,7 +66,7 @@ flowchart TB
 
 ## 三端对照
 
-| 职责 | Windows<br/>`windows/AiCoc.Core` | Android<br/>`android/core/…/com/aicoc/core` | iOS<br/>`ios/src/core` |
+| 职责 | Windows<br/>`windows/AiCoc.Core` | Android<br/>`android/core/…/com/aicoc/core` | iOS（`iOS_classic` 分支）<br/>`ios/src/core` |
 |---|---|---|---|
 | 骰子、COC 规则、角色 | `Dice` `Rules` `Skills` `Character` `Chargen` | 同名 | `Coc` |
 | 其他规则 | `Rpg/` | `rpg/` | `Rpg` |

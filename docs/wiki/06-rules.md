@@ -81,7 +81,7 @@ COC 共 14 个，D&D 和赛博朋克各 16 个，通用规则 12 个。这一局
 ## 怎样改一条规则
 
 1. 先在 `shared/spec` 里改或加用例，写明输入、点数和期望结果。
-2. 改 Windows 和 Android 的实现；iOS 仍在维护时一并修改。
+2. 改 Windows 和 Android 的实现（iOS 6 已独立至 `iOS_classic` 分支，默认不同步）。
 3. 跑各端的核心测试。
 
 具体做法见[测试](13-testing.md)。只改工具说明或提示词时，改 `shared/data` 就行，不用动代码。

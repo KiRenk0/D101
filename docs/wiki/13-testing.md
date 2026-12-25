@@ -2,7 +2,7 @@
 
 [目录](README.md) · 上一页：[iOS 6 版](12-ios.md) · 下一页：[打包与检查更新](14-release.md)
 
-涉及的文件：[shared/spec](../../shared/spec)、[SpecTests.cs](../../windows/AiCoc.Tests/SpecTests.cs)、[SpecTest.kt](../../android/core/src/test/kotlin/com/aicoc/core/SpecTest.kt)、[spec.m](../../ios/test/spec.m)
+涉及的文件：[shared/spec](../../shared/spec)、[SpecTests.cs](../../windows/AiCoc.Tests/SpecTests.cs)、[SpecTest.kt](../../android/core/src/test/kotlin/com/aicoc/core/SpecTest.kt)（iOS 用例在 `iOS_classic` 分支）
 
 ## 怎样运行
 
@@ -12,7 +12,7 @@
 | Android 核心 | `bash scripts/gradle.sh :core:test` |
 | Android 界面 | 首次先运行 `bash scripts/robolectric.sh`，再运行 `bash scripts/gradle.sh :app:testDebugUnitTest` |
 | Windows 界面 | 见下面的[界面测试](#界面测试) |
-| iOS | 见 [iOS 6 版](12-ios.md#测试) |
+| iOS | 仅在 `iOS_classic` 分支，见 [iOS 6 版](12-ios.md#测试) |
 
 所有自动测试都用模拟的模型接口，不需要密钥，也不访问真实的模型服务。
 
@@ -27,7 +27,7 @@
 
 ## 跨端标准用例
 
-三端的核心各写了一份，靠 `shared/spec` 里的同一组用例保证一致。目前共 1884 条：
+`main` 分支的 Windows 和 Android 两端核心各写了一份，靠 `shared/spec` 里的同一组用例保证一致（iOS 6 已独立至 `iOS_classic` 分支，默认不同步）。目前共 1884 条：
 
 | 文件 | 条数 | 内容 |
 |---|--:|---|
@@ -55,7 +55,7 @@
 ### 加一条用例
 
 1. 在对应的 JSON 文件里添加。期望结果要**按规则手算**，不要直接复制程序的输出，否则查不出错误。
-2. 用到新的 `fn` 时，在三端的运行器里登记：`SpecTests.cs`、`SpecTest.kt`、`ios/test/spec.m`。
+2. 用到新的 `fn` 时，在 `main` 两端的运行器里登记：`SpecTests.cs`、`SpecTest.kt`（`iOS_classic` 默认不同步）。
 3. 先看着测试失败，再改代码让它通过。
 
 ### `rpg.json` 是生成的

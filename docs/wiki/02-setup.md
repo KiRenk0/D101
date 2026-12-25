@@ -14,7 +14,7 @@
 | 编译 Android 端 | JDK 21、Android SDK 37.1 |
 | 打包 Windows 安装版 | NSIS，放在 `.tools/nsis/`；还需要 Python |
 | 打包 Android 正式版 | 自己的签名，写在 `.tools/keys/keystore.properties` |
-| 编译 iOS 版 | 见 [iOS 6 版](12-ios.md)，准备工作较多 |
+| 编译 iOS 版 | 见 [iOS 6 版](12-ios.md)（源码独立在 `iOS_classic` 分支，准备工作较多） |
 
 `.tools/` 是本机的工具和缓存目录，不进版本库。脚本会优先用里面的 SDK，没有时用系统安装的：
 
