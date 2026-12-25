@@ -1,5 +1,6 @@
 using System.Windows.Input;
 using System.Windows.Threading;
+using AiCoc.Core.Data;
 using AiCoc.Core.Engine;
 using AiCoc.Core.Net;
 
@@ -19,6 +20,14 @@ public sealed class PlayPage : PageView
     private readonly VStack _tail = new() { Spacing = 12 };
     private readonly ScrollViewer _scroll;
     private readonly UiButton _toBottom;
+    private readonly Border _searchBar;
+    private readonly UiTextBox _searchInput;
+    private readonly TextBlock _searchCount;
+    private readonly VStack _searchResults = new() { Spacing = 4 };
+    private readonly Dictionary<string, FrameworkElement> _entryMap = [];
+    private string? _highlightedId;
+    private int _recapDays;
+    private bool _recapDismissed;
     private readonly Flow _tabs = new() { Spacing = 4, Margin = new(14, 12, 14, 8) };
     private readonly ContentControl _side = new() { Focusable = false };
     private readonly List<(string Id, string Label, SidePanel Panel)> _panels = [];
@@ -65,12 +74,84 @@ public sealed class PlayPage : PageView
             _stick = true;
             UpdateToBottom();
         });
+        _searchInput = Ui.Input("", _ => UpdateSearch(), "搜索对话、线索、场景、手书…").Name("搜索记录");
+        _searchCount = Ui.Muted("", 12);
+        var resultScroll = Ui.Scroll(_searchResults);
+        resultScroll.MaxHeight = 220;
+        _searchBar = Ui.Box(Ui.Col(6,
+            Ui.Row(_searchInput.Grow(180), _searchCount, Ui.IconBtn(Icon.Dismiss24, "关闭搜索", () => { ToggleSearch(false); return Task.CompletedTask; })),
+            resultScroll), "Panel2", "Line", 12, 6);
+        _searchBar.Visibility = Visibility.Collapsed;
+        _searchBar.Margin = new(16, 8, 16, 0);
+        if (_host is not null)
+        {
+            var prev = _host.TouchOpened();
+            _recapDays = HostTable.DaysSince(prev, Store.Now);
+        }
 
         RebuildPanels();
         Content = Layout();
+        KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.F && Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
+            {
+                ToggleSearch(true);
+                e.Handled = true;
+            }
+        };
         _clock.Tick += (_, _) => UpdateWaitText();
         _t.Changed += Schedule;
         _t.Notice += Notice;
+    }
+
+    private void ToggleSearch(bool? open = null)
+    {
+        var show = open ?? _searchBar.Visibility != Visibility.Visible;
+        _searchBar.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (show)
+        {
+            UpdateSearch();
+            _searchInput.Focus();
+        }
+    }
+
+    private void SearchFor(string query)
+    {
+        _searchInput.Text = query;
+        ToggleSearch(true);
+    }
+
+    private void UpdateSearch()
+    {
+        _searchResults.Children.Clear();
+        var q = _searchInput.Text.Trim();
+        if (q.Length == 0)
+        {
+            _searchCount.Text = "";
+            return;
+        }
+        var v = _t.View;
+        var shared = !_t.IsKp && _t.Mine.Count(x => x != Seat.KpId) > 1;
+        var hits = Transcript.Search(v.State.Events, v.State.Seats, q, shared, _opened);
+        _searchCount.Text = $"{hits.Count} 条";
+        foreach (var h in hits.Take(40))
+        {
+            var hit = h;
+            _searchResults.Children.Add(Ui.Item(Ui.Col(2, Ui.Muted($"{hit.Kind} · #{hit.Seq}", 11), Ui.Text(hit.Preview, 13)), hit.Preview, () => JumpTo(hit.EventId)));
+        }
+    }
+
+    private void JumpTo(string eventId)
+    {
+        var events = _t.View.State.Events;
+        var idx = events.ToList().FindIndex(e => e.Id == eventId);
+        if (idx < 0) return;
+        var fromBack = events.Count - idx;
+        if (fromBack > _count) _count = fromBack + 50;
+        _stick = false;
+        _highlightedId = eventId;
+        Refresh();
+        if (_entryMap.TryGetValue(eventId, out var el)) el.BringIntoView();
     }
 
     private void UpdateWaitText()
@@ -96,6 +177,8 @@ public sealed class PlayPage : PageView
         if (_host is not null && isKp) _panels.Add(("tools", "主持", new KpToolsPanel(_host)));
         _panels.Add(("sheet", "角色", new SheetPanel(_t)));
         _panels.Add(("clues", "线索", new CluesPanel(_t)));
+        _panels.Add(("world", "人物地点", new WorldPanel(_t, SearchFor)));
+        _panels.Add(("notes", "笔记", new NotesPanel(_t)));
         if (_host is not null) _panels.Add(("seats", "座位", new SeatsPanel(_host)));
         if (_host is not null && isKp)
         {
@@ -125,8 +208,10 @@ public sealed class PlayPage : PageView
     {
         get
         {
+            yield return Ui.Btn("搜索", () => ToggleSearch(), icon: Icon.Search24);
             if (_host is not null)
             {
+                yield return Ui.Btn("上次讲到", () => PlayDialogs.Recap(_host), icon: Icon.History24);
                 yield return Ui.Btn("用量", () => PlayDialogs.Usage(_host), icon: Icon.DataBarVertical24);
                 yield return Ui.Btn("本局设置", () => PlayDialogs.Settings(_host), icon: Icon.Settings24);
                 yield return Ui.Btn("前情摘要", () => PlayDialogs.Summary(_host), icon: Icon.DocumentText24);
@@ -143,6 +228,8 @@ public sealed class PlayPage : PageView
         _closed = true;
         _clock.Stop();
         _composer.Save();
+        foreach (var (_, _, p) in _panels)
+            if (p is NotesPanel np) np.Flush();
         _t.Changed -= Schedule;
         _t.Notice -= Notice;
         _t.Dispose();
@@ -177,6 +264,8 @@ public sealed class PlayPage : PageView
         logHost.Children.Add(_toBottom);
 
         var talk = new DockPanel();
+        DockPanel.SetDock(_searchBar, Dock.Top);
+        talk.Children.Add(_searchBar);
         var input = Pane(_composer.View, new(0, 1, 0, 0));
         DockPanel.SetDock(input, Dock.Bottom);
         talk.Children.Add(input);
@@ -234,10 +323,15 @@ public sealed class PlayPage : PageView
     private void UpdateBanner()
     {
         var denied = (_t as GuestTable)?.Guest is { Status: GuestStatus.Denied } g ? g.Reason : null;
-        var sig = $"{_t.Offline}|{denied}|{string.Join(',', _host?.Joins.Select(j => j.ClientId) ?? [])}";
+        var showRecap = _host is not null && !_recapDismissed && _recapDays >= 2 && _t.View.Log.Count > 0;
+        var sig = $"{_t.Offline}|{denied}|{showRecap}|{_recapDays}|{string.Join(',', _host?.Joins.Select(j => j.ClientId) ?? [])}";
         if (sig == _bannerSig) return;
         _bannerSig = sig;
         _banner.Children.Clear();
+        if (showRecap && _host is not null)
+            _banner.Children.Add(Ui.Note(Ui.Row(Ui.Text($"距离上次游玩已过 {_recapDays} 天，要看看“上次讲到”吗？").Grow(200),
+                Ui.Btn("查看回顾", () => PlayDialogs.Recap(_host), Look.Primary),
+                Ui.Btn("关闭", () => { _recapDismissed = true; UpdateBanner(); }))));
         if (denied is not null) _banner.Children.Add(Ui.Note(Ui.Text($"已离开房间：{denied}"), "Danger"));
         else if (_t.Offline) _banner.Children.Add(Ui.Note(Ui.Text("与房主断开了连接，正在重连…"), "Danger"));
         foreach (var j in _host?.Joins ?? [])
@@ -321,7 +415,7 @@ public sealed class PlayPage : PageView
         var more = items.Count > _count;
         if (more) items = items[^_count..];
         bool CanPush(CheckEvent c) => c.SeatId is { } id && id != Seat.KpId && _t.Mine.Contains(id) && !c.Final && !c.Pushed && !c.Vis.IsKp && c.SkillName != "幸运" && checks[c.CheckId].Last().Id == c.Id && Rules.CanPush(c.Result) && !_t.Busy;
-        var next = items.Select(e => ($"{e.Id}|{(e is CheckEvent c && CanPush(c) ? _pushing == c.Id ? 2 : 1 : 0)}|{_opened.Contains(e.Id)}|{_t.IsKp}", Event: (GameEvent?)e)).ToList();
+        var next = items.Select(e => ($"{e.Id}|{(e is CheckEvent c && CanPush(c) ? _pushing == c.Id ? 2 : 1 : 0)}|{_opened.Contains(e.Id)}|{_t.IsKp}|{_highlightedId == e.Id}", Event: (GameEvent?)e)).ToList();
         if (more) next.Insert(0, ("more", null));
 
         // 只重建从第一处不同开始的部分
@@ -329,18 +423,28 @@ public sealed class PlayPage : PageView
         while (same < next.Count && same < _keys.Count && next[same].Item1 == _keys[same]) same++;
         if (_keys.Count > same)
         {
+            for (var i = same; i < _keys.Count; i++) _entryMap.Remove(_keys[i].Split('|')[0]);
             _entries.Children.RemoveRange(same, _keys.Count - same);
             _keys.RemoveRange(same, _keys.Count - same);
         }
         foreach (var (key, e) in next.Skip(same))
         {
             _keys.Add(key);
-            _entries.Children.Add(e is null ? Ui.Btn("显示更早的记录", () =>
+            if (e is null)
             {
-                _stick = false;
-                _count += 200;
-                Refresh();
-            }) : Entry(e, v.State, e is CheckEvent c && CanPush(c)));
+                _entries.Children.Add(Ui.Btn("显示更早的记录", () =>
+                {
+                    _stick = false;
+                    _count += 200;
+                    Refresh();
+                }));
+            }
+            else
+            {
+                var el = (FrameworkElement)Entry(e, v.State, e is CheckEvent c && CanPush(c));
+                _entryMap[e.Id] = el;
+                _entries.Children.Add(el);
+            }
         }
     }
 
@@ -423,6 +527,7 @@ public sealed class PlayPage : PageView
                 e.Result.Permanent ? "永久疯狂" : e.Result.Fumble ? "大失败" : e.Result.Success ? "稳住" : "动摇", e.Result.Success, e.Result.Fumble || e.Result.Permanent),
             StatusEvent e => Small(Ui.Text($"{Who(e.SeatId)}：{e.Note}", 13)),
             ClueEvent e => Ui.Note(Ui.Col(2, Ui.Text($"发现线索　{e.Title}", 14, true), Ui.Text(e.Text).Story())),
+            HandoutEvent e => HandoutCard(e),
             SceneEvent e => SceneLine(e),
             CombatEvent e => Small(Ui.Text(!string.IsNullOrEmpty(e.Note) ? e.Note : e.Combat is { } c ? $"战斗第 {c.Round} 轮，轮到 {c.Order[c.Turn].Name}" : "战斗结束", 13)),
             _ => Small(Ui.Text("", 13)),
@@ -442,6 +547,7 @@ public sealed class PlayPage : PageView
             }));
         if (_host is not null)
         {
+            actions.Children.Add(Ui.IconBtn(Icon.Branch24, "从这里分支", () => PlayDialogs.Branch(_host, ev)));
             var own = ev as MessageEvent is { } said && _t.Mine.Contains(said.By) ? said : null;
             actions.Children.Add(Ui.IconBtn(Icon.ArrowUndo24, "撤回到这里之前", async () =>
             {
@@ -458,7 +564,19 @@ public sealed class PlayPage : PageView
         g.Children.Add(actions);
         g.MouseEnter += (_, _) => actions.Opacity = 1;
         g.MouseLeave += (_, _) => actions.Opacity = 0.3;
+        if (_highlightedId == ev.Id)
+            return new Border { Child = g, BorderThickness = new(2), CornerRadius = new(8), Padding = new(2) }.Res(Border.BorderBrushProperty, "Mark");
         return g;
+    }
+
+    private static UIElement HandoutCard(HandoutEvent h)
+    {
+        var img = Ui.DecodeDataUrl(h.Image) is { } bmp ? new Image { Source = bmp, MaxHeight = 240, Stretch = Stretch.Uniform, Cursor = Cursors.Hand } : null;
+        if (img is not null) img.MouseLeftButtonUp += (_, _) => _ = PlayDialogs.ViewHandout(h);
+        return Ui.Note(Ui.Col(6,
+            Ui.Row(Ui.Text($"手书　{h.Title}", 14, true).Grow(120), Ui.Btn("查看大图", () => PlayDialogs.ViewHandout(h), icon: Icon.Image24)),
+            img,
+            h.Caption.Length > 0 ? Ui.Text(h.Caption, 13).Story() : null));
     }
 
     private void Reveal(string id, bool open)

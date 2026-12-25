@@ -5,7 +5,9 @@ using AiCoc.Core.Engine;
 
 namespace AiCoc.Core.Data;
 
-/// <summary>对话条目的纯文本复制与整局记录导出（Markdown / 独立网页）。</summary>
+public sealed record SearchHit(int Seq, string EventId, string Kind, string Preview);
+
+/// <summary>对话条目的纯文本复制、搜索与整局记录导出（Markdown / 独立网页）。</summary>
 public static partial class Transcript
 {
     private static string Who(IReadOnlyList<Seat> seats, string id) => seats.FirstOrDefault(x => x.Id == id)?.DisplayName ?? id;
@@ -25,6 +27,7 @@ public static partial class Transcript
         SanEvent e => $"{Who(seats, e.SeatId)} 理智检定：掷出 {e.Result.Roll.Value} / {e.Result.Before}，损失 {e.Result.Loss} 点{(e.Reason.Length > 0 ? $"（{e.Reason}）" : "")}",
         StatusEvent e => $"{Who(seats, e.SeatId)}：{e.Note}",
         ClueEvent e => $"线索 · {e.Title}\n{e.Text}",
+        HandoutEvent e => e.Caption.Length > 0 ? $"手书 · {e.Title}\n{e.Caption}" : $"手书 · {e.Title}",
         SceneEvent e => $"{e.Title}{(e.Time is { Length: > 0 } ? $"（{e.Time}）" : "")}{(e.Description.Length > 0 ? $"\n{e.Description}" : "")}",
         CombatEvent e => !string.IsNullOrEmpty(e.Note) ? e.Note : e.Combat is { } c ? $"战斗第 {c.Round} 轮，轮到 {c.Order[c.Turn].Name}" : "战斗结束",
         _ => "",
@@ -85,6 +88,11 @@ public static partial class Transcript
                     break;
                 case ClueEvent e:
                     sb.AppendLine($"> **线索：{e.Title}**{tag}").AppendLine($"> {e.Text.Replace("\n", "\n> ")}").AppendLine();
+                    break;
+                case HandoutEvent e:
+                    sb.AppendLine($"> **手书：{e.Title}**{tag}");
+                    if (e.Caption.Length > 0) sb.AppendLine($"> {e.Caption.Replace("\n", "\n> ")}");
+                    sb.AppendLine();
                     break;
                 default:
                     var line = Plain(ev, seats);
@@ -172,6 +180,13 @@ public static partial class Transcript
                 case ClueEvent e:
                     sb.Append("<div class=\"item note\"><strong>发现线索　").Append(WebUtility.HtmlEncode(e.Title)).Append("</strong><div>").Append(RichHtml(e.Text)).Append("</div>").Append(visHtml).AppendLine("</div>");
                     break;
+                case HandoutEvent e:
+                    sb.Append("<div class=\"item note\"><strong>手书　").Append(WebUtility.HtmlEncode(e.Title)).Append("</strong>");
+                    if (e.Caption.Length > 0) sb.Append("<div>").Append(RichHtml(e.Caption)).Append("</div>");
+                    if (e.Image.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase))
+                        sb.Append("<img src=\"").Append(WebUtility.HtmlEncode(e.Image)).Append("\" alt=\"").Append(WebUtility.HtmlEncode(e.Title)).Append("\" style=\"max-width:100%;border-radius:6px;margin-top:8px\">");
+                    sb.Append(visHtml).AppendLine("</div>");
+                    break;
                 case CheckEvent e:
                     sb.Append("<div class=\"item card\"><div><strong>").Append(WebUtility.HtmlEncode($"{e.Name}　{(e.Pushed ? "孤注一掷 " : "")}{e.SkillName}")).Append("</strong>");
                     if (!string.IsNullOrEmpty(e.Reason)) sb.Append("<div class=\"meta\">").Append(WebUtility.HtmlEncode(e.Reason)).Append("</div>");
@@ -193,5 +208,45 @@ public static partial class Transcript
         }
         sb.AppendLine("</main></body></html>");
         return sb.ToString();
+    }
+
+    /// <summary>在可见记录中搜索对话、线索、检定、场景与手书，按时间倒序返回。</summary>
+    public static List<SearchHit> Search(IReadOnlyList<GameEvent> events, IReadOnlyList<Seat> seats, string query, bool hidePrivate = false, IReadOnlySet<string>? opened = null)
+    {
+        var q = query.Trim();
+        if (q.Length == 0) return [];
+        var live = GameLog.Live(events);
+        var checks = live.OfType<CheckEvent>().ToLookup(e => e.CheckId);
+        var hits = new List<SearchHit>();
+        for (var i = live.Count - 1; i >= 0; i--)
+        {
+            var ev = live[i];
+            if (ev is SummaryEvent or AssistantEvent or SeatEvent) continue;
+            if (ev is StatusEvent { Note.Length: 0 }) continue;
+            if (ev is CheckEvent c && !(c.LuckSpent is > 0) && checks[c.CheckId].Any(x => x.LuckSpent is > 0)) continue;
+            if (hidePrivate && !ev.Vis.IsPublic && !ev.Vis.IsKp && (opened is null || !opened.Contains(ev.Id))) continue;
+            var text = Plain(ev, seats);
+            if (text.Length == 0) continue;
+            var idx = text.IndexOf(q, StringComparison.OrdinalIgnoreCase);
+            if (idx < 0) continue;
+            var kind = ev switch
+            {
+                ClueEvent => "线索",
+                HandoutEvent => "手书",
+                SceneEvent => "场景",
+                CheckEvent or TestEvent or RollEvent or SanEvent => "检定",
+                CombatEvent => "战斗",
+                StatusEvent => "状态",
+                MessageEvent { Channel: Channel.Npc } => "NPC",
+                MessageEvent { Channel: Channel.Ooc } => "场外",
+                _ => "对话",
+            };
+            var flat = text.Replace("\r\n", " ").Replace('\n', ' ').Trim();
+            var start = Math.Max(0, idx - 24);
+            var len = Math.Min(90, flat.Length - start);
+            var preview = (start > 0 ? "…" : "") + flat.Substring(start, len) + (start + len < flat.Length ? "…" : "");
+            hits.Add(new(ev.Seq, ev.Id, kind, preview));
+        }
+        return hits;
     }
 }

@@ -6,7 +6,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** 对话条目的纯文本复制与整局记录导出（Markdown / 独立网页）。 */
+data class SearchHit(val seq: Int, val eventId: String, val kind: String, val preview: String)
+
+/** 对话条目的纯文本复制、搜索与整局记录导出（Markdown / 独立网页）。 */
 object Transcript {
     private val emphasis = Regex("""(\*\*[^*\n]+\*\*|\*[^*\n]+\*)""")
     private fun who(seats: List<Seat>, id: String): String = seats.find { it.id == id }?.displayName ?: id
@@ -27,6 +29,7 @@ object Transcript {
         is SanEvent -> "${who(seats, ev.seatId)} 理智检定：掷出 ${ev.result.roll.value} / ${ev.result.before}，损失 ${ev.result.loss} 点${if (ev.reason.isEmpty()) "" else "（${ev.reason}）"}"
         is StatusEvent -> "${who(seats, ev.seatId)}：${ev.note}"
         is ClueEvent -> "线索 · ${ev.title}\n${ev.text}"
+        is HandoutEvent -> if (ev.caption.isNotEmpty()) "手书 · ${ev.title}\n${ev.caption}" else "手书 · ${ev.title}"
         is SceneEvent -> "${ev.title}${if (ev.time.isNullOrEmpty()) "" else "（${ev.time}）"}${if (ev.description.isEmpty()) "" else "\n${ev.description}"}"
         is CombatEvent -> if (!ev.note.isNullOrEmpty()) ev.note else ev.combat?.let { "战斗第 ${it.round} 轮，轮到 ${it.order[it.turn].name}" } ?: "战斗结束"
         else -> ""
@@ -76,6 +79,11 @@ object Transcript {
                     Channel.Action -> sb.appendLine("**${ev.speaker}**：${ev.text}$tag").appendLine()
                 }
                 is ClueEvent -> sb.appendLine("> **线索：${ev.title}**$tag").appendLine("> ${ev.text.replace("\n", "\n> ")}").appendLine()
+                is HandoutEvent -> {
+                    sb.appendLine("> **手书：${ev.title}**$tag")
+                    if (ev.caption.isNotEmpty()) sb.appendLine("> ${ev.caption.replace("\n", "\n> ")}")
+                    sb.appendLine()
+                }
                 else -> plain(ev, seats).takeIf { it.isNotEmpty() }?.let { sb.appendLine("`$it`$tag").appendLine() }
             }
         }
@@ -154,6 +162,14 @@ object Transcript {
                     else -> sb.append("<div class=\"item mine\"><div class=\"who\">").append(esc(ev.speaker)).append("</div>").append(richHtml(if (ev.channel == Channel.Say) quoted(ev.text) else ev.text)).append(visHtml).appendLine("</div>")
                 }
                 is ClueEvent -> sb.append("<div class=\"item note\"><strong>发现线索　").append(esc(ev.title)).append("</strong><div>").append(richHtml(ev.text)).append("</div>").append(visHtml).appendLine("</div>")
+                is HandoutEvent -> {
+                    sb.append("<div class=\"item note\"><strong>手书　").append(esc(ev.title)).append("</strong>")
+                    if (ev.caption.isNotEmpty()) sb.append("<div>").append(richHtml(ev.caption)).append("</div>")
+                    if (ev.image.startsWith("data:image/", ignoreCase = true)) {
+                        sb.append("<img src=\"").append(esc(ev.image)).append("\" alt=\"").append(esc(ev.title)).append("\" style=\"max-width:100%;border-radius:6px;margin-top:8px\">")
+                    }
+                    sb.append(visHtml).appendLine("</div>")
+                }
                 is CheckEvent -> {
                     sb.append("<div class=\"item card\"><div><strong>").append(esc("${ev.name}　${if (ev.pushed) "孤注一掷 " else ""}${ev.skillName}")).append("</strong>")
                     if (!ev.reason.isNullOrEmpty()) sb.append("<div class=\"meta\">").append(esc(ev.reason)).append("</div>")
@@ -172,5 +188,45 @@ object Transcript {
         }
         sb.appendLine("</main></body></html>")
         return sb.toString()
+    }
+
+    /** 在可见记录中搜索对话、线索、检定、场景与手书，按时间倒序返回。 */
+    fun search(events: List<GameEvent>, seats: List<Seat>, query: String, hidePrivate: Boolean = false, opened: Set<String>? = null): List<SearchHit> {
+        val q = query.trim()
+        if (q.isEmpty()) return emptyList()
+        val live = GameLog.live(events)
+        val checks = live.filterIsInstance<CheckEvent>().groupBy { it.checkId }
+        val hits = mutableListOf<SearchHit>()
+        for (i in live.indices.reversed()) {
+            val ev = live[i]
+            if (ev is SummaryEvent || ev is AssistantEvent || ev is SeatEvent) continue
+            if (ev is StatusEvent && ev.note.isEmpty()) continue
+            if (ev is CheckEvent && (ev.luckSpent ?: 0) <= 0 && checks.getValue(ev.checkId).any { (it.luckSpent ?: 0) > 0 }) continue
+            if (hidePrivate && ev.vis != Visibility.Public && ev.vis != Visibility.Kp && (opened == null || ev.id !in opened)) continue
+            val text = plain(ev, seats)
+            if (text.isEmpty()) continue
+            val idx = text.indexOf(q, ignoreCase = true)
+            if (idx < 0) continue
+            val kind = when (ev) {
+                is ClueEvent -> "线索"
+                is HandoutEvent -> "手书"
+                is SceneEvent -> "场景"
+                is CheckEvent, is TestEvent, is RollEvent, is SanEvent -> "检定"
+                is CombatEvent -> "战斗"
+                is StatusEvent -> "状态"
+                is MessageEvent -> when (ev.channel) {
+                    Channel.Npc -> "NPC"
+                    Channel.Ooc -> "场外"
+                    else -> "对话"
+                }
+                else -> "对话"
+            }
+            val flat = text.replace("\r\n", " ").replace('\n', ' ').trim()
+            val start = maxOf(0, idx - 24)
+            val end = minOf(flat.length, start + 90)
+            val preview = (if (start > 0) "…" else "") + flat.substring(start, end) + (if (end < flat.length) "…" else "")
+            hits += SearchHit(ev.seq, ev.id, kind, preview)
+        }
+        return hits
     }
 }

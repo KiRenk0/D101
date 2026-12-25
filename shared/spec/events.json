@@ -5286,5 +5286,49 @@
     "vis": "public"
    }
   ]
+ },
+ {
+  "fn": "logFor",
+  "in": {
+   "viewer": "kp",
+   "after": 0,
+   "log": [
+    { "type": "handout", "handoutId": "h1", "title": "渡口时刻表", "caption": "泛黄的船票", "image": "data:image/jpeg;base64,AAAA", "id": "eh1", "seq": 1, "ts": 3000, "by": "kp", "vis": "public" },
+    { "type": "handout", "handoutId": "h2", "title": "密信", "caption": "只给甲", "image": "data:image/jpeg;base64,BBBB", "id": "eh2", "seq": 2, "ts": 3001, "by": "kp", "vis": { "seats": ["p1"] } }
+   ]
+  },
+  "out": [
+   { "type": "handout", "handoutId": "h1", "title": "渡口时刻表", "caption": "泛黄的船票", "image": "data:image/jpeg;base64,AAAA", "id": "eh1", "seq": 1, "ts": 3000, "by": "kp", "vis": "public" },
+   { "type": "handout", "handoutId": "h2", "title": "密信", "caption": "只给甲", "image": "data:image/jpeg;base64,BBBB", "id": "eh2", "seq": 2, "ts": 3001, "by": "kp", "vis": { "seats": ["p1"] } }
+  ]
+ },
+ {
+  "fn": "logFor",
+  "in": {
+   "viewer": "p1",
+   "after": 0,
+   "log": [
+    { "type": "handout", "handoutId": "h1", "title": "渡口时刻表", "caption": "泛黄的船票", "image": "data:image/jpeg;base64,AAAA", "id": "eh1", "seq": 1, "ts": 3000, "by": "kp", "vis": "public" },
+    { "type": "handout", "handoutId": "h2", "title": "密信", "caption": "只给甲", "image": "data:image/jpeg;base64,BBBB", "id": "eh2", "seq": 2, "ts": 3001, "by": "kp", "vis": { "seats": ["p1"] } }
+   ]
+  },
+  "out": [
+   { "type": "handout", "handoutId": "h1", "title": "渡口时刻表", "caption": "泛黄的船票", "image": "data:image/jpeg;base64,AAAA", "id": "eh1", "seq": 1, "ts": 3000, "by": "kp", "vis": "public" },
+   { "type": "handout", "handoutId": "h2", "title": "密信", "caption": "只给甲", "image": "data:image/jpeg;base64,BBBB", "id": "eh2", "seq": 2, "ts": 3001, "by": "kp", "vis": { "seats": ["p1"] } }
+  ]
+ },
+ {
+  "fn": "logFor",
+  "in": {
+   "viewer": "p2",
+   "after": 0,
+   "log": [
+    { "type": "handout", "handoutId": "h1", "title": "渡口时刻表", "caption": "泛黄的船票", "image": "data:image/jpeg;base64,AAAA", "id": "eh1", "seq": 1, "ts": 3000, "by": "kp", "vis": "public" },
+    { "type": "handout", "handoutId": "h2", "title": "密信", "caption": "只给甲", "image": "data:image/jpeg;base64,BBBB", "id": "eh2", "seq": 2, "ts": 3001, "by": "kp", "vis": { "seats": ["p1"] } }
+   ]
+  },
+  "out": [
+   { "type": "handout", "handoutId": "h1", "title": "渡口时刻表", "caption": "泛黄的船票", "image": "data:image/jpeg;base64,AAAA", "id": "eh1", "seq": 1, "ts": 3000, "by": "kp", "vis": "public" }
+  ]
  }
 ]

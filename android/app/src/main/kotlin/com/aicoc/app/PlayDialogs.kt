@@ -1,13 +1,16 @@
 package com.aicoc.app
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -17,15 +20,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import com.aicoc.core.CocException
 import com.aicoc.core.Control
+import com.aicoc.core.HandoutEvent
 import com.aicoc.core.LifeState
 import com.aicoc.core.RpgRules
 import com.aicoc.core.RpgState
 import com.aicoc.core.RuleSystem
 import com.aicoc.core.Sanity
 import com.aicoc.core.Seat
+import com.aicoc.core.Visibility
 import com.aicoc.core.engine.Book
 import com.aicoc.core.engine.BookRole
 import com.aicoc.core.play.HostTable
@@ -141,17 +148,19 @@ class GameSettingsScreen(app: AppModel, private val host: HostTable) : Screen(ap
     override val title = "本局设置"
     private val g = host.game
     private val allBooks by stored { s -> s.books().map { it.copy(text = "", entries = emptyList()) } }
+    private val allCampaigns by stored { it.campaigns() }
     private val profiles by stored { it.profiles() }
 
     private var name by mutableStateOf(g.title)
     private var module by mutableStateOf(g.moduleId.orEmpty())
+    private var campaignId by mutableStateOf(g.campaignId.orEmpty())
     private var house by mutableStateOf(g.house)
     private val selected = mutableStateListOf<String>().apply { addAll(g.bookIds) }
     private val models = mutableStateMapOf<String, String>().apply { putAll(g.models) }
 
     @Composable
     override fun Actions(row: RowScope) = Btn("保存", Look.Primary, Icons.Save) {
-        host.updateGame(g.copy(title = name, moduleId = module.ifEmpty { null }, bookIds = selected.toList(), models = LinkedHashMap(models), house = house))
+        host.updateGame(g.copy(title = name, moduleId = module.ifEmpty { null }, campaignId = campaignId.ifEmpty { null }, bookIds = selected.toList(), models = LinkedHashMap(models), house = house))
         app.say("本局设置已保存，下一轮起生效")
         app.close(this@GameSettingsScreen)
     }
@@ -159,6 +168,7 @@ class GameSettingsScreen(app: AppModel, private val host: HostTable) : Screen(ap
     @Composable
     override fun Content(pad: PaddingValues) {
         val books = (allBooks ?: return).filter { it.system == null || it.system == g.system }
+        val camps = allCampaigns.orEmpty().filter { it.system == g.system }
         val profs = profiles.orEmpty()
         val modelOpts = listOf("" to "按设置") + profs.map { it.id to it.name }
         Body(pad, 12.dp) {
@@ -176,6 +186,7 @@ class GameSettingsScreen(app: AppModel, private val host: HostTable) : Screen(ap
             item("books") {
                 Panel("模组与资料") {
                     Pick("模组", listOf("" to "无") + books.filter { it.role == BookRole.Module }.map { it.id to it.title }, module) { module = it }
+                    Pick("所属战役", listOf("" to "无") + camps.map { it.id to it.title }, campaignId) { campaignId = it }
                     Choose("规则书", books.filter { it.role == BookRole.Rules })
                     Choose("故事书", books.filter { it.role == BookRole.Story })
                     Field("给 AI 的额外要求", house, max = 4000, lines = 4) { house = it }
@@ -326,6 +337,104 @@ class UsageScreen(app: AppModel, private val host: HostTable) : Screen(app) {
                     }
                 }
             }
+        }
+    }
+}
+
+// ---------- 上次讲到 ----------
+
+class RecapScreen(app: AppModel, private val host: HostTable) : Screen(app) {
+    override val title = "上次讲到"
+    private var text by mutableStateOf("")
+    private var loading by mutableStateOf(true)
+
+    private fun refresh(force: Boolean) = task {
+        loading = true
+        try {
+            text = host.generateRecap(force)
+        } finally {
+            loading = false
+        }
+    }
+
+    @Composable
+    override fun Content(pad: PaddingValues) {
+        LaunchedEffect(Unit) { refresh(false) }
+        Body(pad, 12.dp) {
+            item("hint") { Muted("仅基于玩家已亲身经历的可见记录生成，不包含 KP 摘要、模组内幕或隐藏信息。") }
+            item("body") {
+                Panel {
+                    if (loading) Loading("正在整理玩家视角的回顾…")
+                    else Rich(text)
+                }
+            }
+            item("refresh") {
+                Btn("重新生成", icon = Icons.Refresh, enabled = !loading) { refresh(true) }
+            }
+        }
+    }
+}
+
+// ---------- 图片手书 ----------
+
+class SendHandoutScreen(app: AppModel, private val host: HostTable) : Screen(app) {
+    override val title = "发放图片手书"
+    private var name by mutableStateOf("")
+    private var caption by mutableStateOf("")
+    private var to by mutableStateOf("public")
+    private var image by mutableStateOf("")
+
+    @Composable
+    override fun Actions(row: RowScope) = Btn("发放", Look.Primary, Icons.Send) {
+        if (image.isEmpty()) throw CocException("请先选择一张图片")
+        val vis = when (to) {
+            "public" -> Visibility.Public
+            "kp" -> Visibility.Kp
+            else -> Visibility.Seats(listOf(to))
+        }
+        host.session.sendHandout(name, caption, image, vis)
+        app.say("手书已发放")
+        app.close(this@SendHandoutScreen)
+    }
+
+    @Composable
+    override fun Content(pad: PaddingValues) {
+        val pcs = host.session.state.investigators
+        val bmp = remember(image) { if (image.isEmpty()) null else decodeAvatar(image)?.asImageBitmap() }
+        Body(pad, 12.dp) {
+            item("pick") {
+                Panel {
+                    Btn("选择图片", icon = Icons.Image) {
+                        val picked = app.pickFiles(multiple = false, mime = "image/*").firstOrNull() ?: return@Btn
+                        image = io { makeHandout(picked.data) }
+                        if (name.isEmpty()) name = picked.name.substringBeforeLast('.')
+                    }
+                    if (bmp != null) Image(bmp, name, Modifier.fillMaxWidth().heightIn(max = 260.dp), contentScale = ContentScale.Fit)
+                    else Muted("支持 PNG / JPG / WebP，自动缩放至长边 1600px。")
+                }
+            }
+            item("meta") {
+                Panel {
+                    Field("手书标题", name, placeholder = "例如：旧收条、老水闸草图", max = 80) { name = it }
+                    Field("说明文字（可选）", caption, placeholder = "给玩家的提示", max = 1000, lines = 3) { caption = it }
+                    Pick("发给谁", listOf("public" to "所有人", "kp" to "仅自己") + pcs.map { it.id to "只给 ${it.displayName}" }, to) { to = it }
+                }
+            }
+        }
+    }
+}
+
+class HandoutViewScreen(app: AppModel, private val h: HandoutEvent) : Screen(app) {
+    override val title = h.title
+
+    @Composable
+    override fun Content(pad: PaddingValues) {
+        val bmp = remember(h.image) { decodeAvatar(h.image)?.asImageBitmap() }
+        Body(pad, 12.dp) {
+            if (bmp != null) item("img") {
+                Image(bmp, h.title, Modifier.fillMaxWidth().heightIn(max = 600.dp), contentScale = ContentScale.Fit)
+            }
+            if (h.caption.isNotEmpty()) item("cap") { Story(h.caption) }
         }
     }
 }

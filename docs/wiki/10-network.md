@@ -70,7 +70,7 @@ sequenceDiagram
 
 ## 修改协议
 
-所有客户端必须用相同的协议版本，目前是 2。改动消息格式时：
+所有客户端必须用相同的协议版本，目前是 3（0.8 起支持 `handout` 图片手书）。改动消息格式时：
 
 1. 同步修改三端的消息定义。
 2. 提高三处版本号：`GuestMsg.Version`、`PROTOCOL_VERSION`、`ROOM_PROTOCOL`。

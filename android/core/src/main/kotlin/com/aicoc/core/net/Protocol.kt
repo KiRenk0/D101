@@ -15,7 +15,7 @@ import java.net.URLDecoder
 
 // 与 Windows 端通用的联机消息。改动这里要同时改 C# 版，并提高 PROTOCOL_VERSION。
 
-const val PROTOCOL_VERSION = 2
+const val PROTOCOL_VERSION = 3
 
 @Serializable
 @JsonClassDiscriminator("t")

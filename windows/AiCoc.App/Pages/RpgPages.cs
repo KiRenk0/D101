@@ -40,6 +40,14 @@ internal static class RpgUi
         }, Look.Primary));
         await Shell.Current.Dialog("载入示例", Ui.Col(10,
             One(RuleSystem.Coc7, "《雾钟》：1925 年的海岛与一口不该停下的钟。"),
+            Ui.Line(Ui.Col(2, Ui.Text("克苏鲁的呼唤（长篇）", 14, true), Ui.Muted("《青潮公馆》：1926 年江南运河古镇，可玩满一晚的原创调查模组（3–4 小时，同时补齐示例卡）。")), Ui.Btn("载入长篇示例", () =>
+            {
+                Program.Services.Store.InstallLongSample();
+                Last = RuleSystem.Coc7;
+                Shell.Current.Toast("已载入长篇示例模组《青潮公馆》和示例角色卡");
+                close();
+                done();
+            }, Look.Primary)),
             One(RuleSystem.Dnd5e, "《磨坊下的灯》：1 级冒险，小镇磨坊底下有什么醒了。"),
             One(RuleSystem.Cpred, "《静默频道》：天亮之前，让一家电台重新开口。"),
             One(RuleSystem.Custom, "《灯火轻规则》：一本两页长的规则书，演示怎样用自己的规则。")), opened: x => close = x);

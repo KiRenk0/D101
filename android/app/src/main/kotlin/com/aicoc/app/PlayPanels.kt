@@ -1,6 +1,7 @@
 package com.aicoc.app
 
 import android.util.Log
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -34,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -42,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import com.aicoc.core.AssistantEvent
 import com.aicoc.core.Attr
 import com.aicoc.core.Channel
+import com.aicoc.core.CocException
 import com.aicoc.core.Control
 import com.aicoc.core.MessageEvent
 import com.aicoc.core.RuleSystem
@@ -357,15 +361,137 @@ class SheetPanel(private val page: PlayScreen) {
 @Composable
 fun CluesPanel(page: PlayScreen) {
     val clues = page.view.state.clueList
+    val handouts = page.view.state.handoutList
     val shared = !page.t.isKp && page.t.mine.size > 1
     Pane {
-        if (clues.isEmpty()) item { Muted("还没有发现线索。") }
+        page.host?.let { h ->
+            item("send-handout") {
+                Btn("发手书", Look.Primary, Icons.Image, enabled = !page.busy) { page.app.open(SendHandoutScreen(page.app, h)) }
+            }
+        }
+        if (handouts.isNotEmpty()) {
+            item("h-head") { Strong("手书") }
+            items(handouts, { "h-${it.id}" }) { h ->
+                Note {
+                    Text(h.title, style = MaterialTheme.typography.titleMediumEmphasized)
+                    if (shared && h.vis != Visibility.Public) Muted("这是私人手书，请在对话中由本人查看。")
+                    else {
+                        val bmp = remember(h.image) { decodeAvatar(h.image)?.asImageBitmap() }
+                        if (bmp != null) {
+                            androidx.compose.foundation.Image(
+                                bmp, h.title,
+                                Modifier.fillMaxWidth().heightIn(max = 180.dp).clickable { page.app.open(HandoutViewScreen(page.app, h)) },
+                                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                            )
+                        }
+                        if (h.caption.isNotEmpty()) Story(h.caption, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    if (page.t.isKp && h.vis != Visibility.Public) Muted("并非所有人可见")
+                }
+            }
+        }
+        if (clues.isNotEmpty() && handouts.isNotEmpty()) item("c-head") { Strong("线索") }
+        if (clues.isEmpty() && handouts.isEmpty()) item { Muted("还没有发现线索或收到手书。") }
         items(clues, { it.id }) { c ->
             Note {
                 Text(c.title, style = MaterialTheme.typography.titleMediumEmphasized)
                 if (shared && c.vis != Visibility.Public) Muted("这是私人线索，请在对话中由本人查看。") else Story(c.text)
                 if (page.t.isKp && c.vis != Visibility.Public) Muted("并非所有人可见")
             }
+        }
+    }
+}
+
+// ---------- 人物与地点 ----------
+
+class WorldPanel(private val page: PlayScreen, private val onFind: (String) -> Unit) {
+    @Composable
+    fun View() {
+        val itemsList = com.aicoc.core.data.WorldDirectory.build(page.view.state, page.t.worldNotes)
+        val npcs = itemsList.filter { it.kind == "npc" }
+        val places = itemsList.filter { it.kind == "place" }
+        Pane {
+            item("top") {
+                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                    Muted("自动从可见记录整理", Modifier.weight(1f))
+                    PlainBtn("添加记录", icon = Icons.Add) { edit(null, "npc") }
+                }
+            }
+            if (itemsList.isEmpty()) item("empty") { Muted("还没有登场的人物或地点。") }
+            if (npcs.isNotEmpty()) {
+                item("npc-h") { Strong("人物（${npcs.size}）") }
+                items(npcs, { "n-${it.name}" }) { WorldRow(it) }
+            }
+            if (places.isNotEmpty()) {
+                item("place-h") { Strong("地点（${places.size}）") }
+                items(places, { "p-${it.name}" }) { WorldRow(it) }
+            }
+        }
+    }
+
+    @Composable
+    private fun WorldRow(it: com.aicoc.core.data.WorldItem) = Panel(it.name) {
+        Muted(if (it.custom) "手动记录" else "${it.summary} · 出现 ${it.count} 次")
+        if (it.note.isNotEmpty()) Story(it.note, style = MaterialTheme.typography.bodyMedium)
+        Buttons {
+            PlainBtn("备注", icon = Icons.Edit) { edit(it.name, it.kind, it.note) }
+            if (!it.custom) PlainBtn("查找", icon = Icons.Search) { onFind(it.name) }
+            if (it.custom) PlainBtn("删除", Look.Danger) {
+                val cur = page.t.worldNotes
+                page.t.worldNotes = if (it.kind == "npc") cur.copy(npcs = cur.npcs - it.name) else cur.copy(places = cur.places - it.name)
+            }
+        }
+    }
+
+    private fun edit(initialName: String?, kind: String, initialNote: String = "") = page.task {
+        var name = initialName.orEmpty()
+        var note = initialNote
+        var curKind = kind
+        val ok = page.app.confirm(if (initialName == null) "添加人物或地点" else "备注：$initialName", "", "保存") {
+            if (initialName == null) {
+                Segments(listOf("npc" to "人物", "place" to "地点"), curKind) { curKind = it }
+                Field("名称", name, max = 60) { name = it }
+            }
+            Field("备注", note, placeholder = "仅保存在本机", max = 1000, lines = 3) { note = it }
+        }
+        if (!ok) return@task
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) throw CocException("请填写名称")
+        val cur = page.t.worldNotes
+        val valNote = note.trim()
+        page.t.worldNotes = if (curKind == "npc") {
+            cur.copy(npcs = if (valNote.isEmpty() && initialName != null) cur.npcs - trimmed else cur.npcs + (trimmed to valNote))
+        } else {
+            cur.copy(places = if (valNote.isEmpty() && initialName != null) cur.places - trimmed else cur.places + (trimmed to valNote))
+        }
+    }
+}
+
+// ---------- 私人笔记 ----------
+
+class NotesPanel(private val page: PlayScreen) {
+    private var text by mutableStateOf(page.t.notes)
+    private var saved by mutableStateOf(page.t.notes)
+    private var status by mutableStateOf(if (page.t.notes.isNotEmpty()) "已自动保存" else "仅自己可见，不会发给模型或其他玩家")
+
+    fun flush() {
+        if (text == saved) return
+        page.t.notes = text
+        saved = text
+        status = "已自动保存"
+    }
+
+    @Composable
+    fun View() {
+        LaunchedEffect(text) {
+            if (text == saved) return@LaunchedEffect
+            status = "正在保存…"
+            delay(800)
+            flush()
+        }
+        Column(Modifier.fillMaxSize().padding(16.dp, 12.dp), Arrangement.spacedBy(8.dp)) {
+            Field("私人笔记", text, placeholder = "随手记下怀疑、人名、推理或待办…", max = 30000, lines = 14, story = true) { text = it }
+            Muted(status)
         }
     }
 }
@@ -524,6 +650,7 @@ class EndScreen(app: AppModel, private val play: PlayScreen) : Screen(app) {
     private val coc = play.t.system == RuleSystem.Coc7
     override val title = if (coc) "结团与幕后成长" else "结团"
     private val cards by stored { s -> s.characters().associateBy { it.id } }
+    private val campaigns by stored { it.campaigns() }
 
     @Composable
     override fun Content(pad: PaddingValues) {
@@ -553,6 +680,72 @@ class EndScreen(app: AppModel, private val play: PlayScreen) : Screen(app) {
                     )
                     if (now.changed) Btn("结算", Look.Primary) { io { store.save(Sheet.settle(card, st, latest = store.character(card.id), game = key).character) } }
                 }
+            }
+            play.host?.let { host -> item("campaign") { CampaignExtractCard(host) } }
+        }
+    }
+
+    @Composable
+    private fun CampaignExtractCard(host: HostTable) {
+        val camps = campaigns
+        val avail = camps.orEmpty().filter { it.system == host.system }
+        var targetId by remember { mutableStateOf(host.game.campaignId.orEmpty()) }
+        var newName by remember { mutableStateOf("${host.title}战役") }
+        var facts by remember { mutableStateOf("") }
+        var rels by remember { mutableStateOf("") }
+        var clues by remember { mutableStateOf("") }
+        var loaded by remember { mutableStateOf(false) }
+        if (!loaded && camps != null) {
+            loaded = true
+            avail.find { it.id == targetId }?.let { c ->
+                facts = c.facts.joinToString("\n")
+                rels = c.relations.joinToString("\n")
+                clues = c.openClues.joinToString("\n")
+            }
+        }
+        fun lines(raw: String) = raw.replace("\r\n", "\n").split('\n').map { it.trim() }.filter { it.isNotEmpty() }
+        Panel("战役延续（已知事实）") {
+            Muted("把本局结果沉淀到战役里，供下一局开局带入。生成后请核对并删改再保存。")
+            Pick("保存到", listOf("" to "新建战役") + avail.map { it.id to it.title }, targetId) { id ->
+                targetId = id
+                avail.find { it.id == id }?.let { c ->
+                    facts = c.facts.joinToString("\n")
+                    rels = c.relations.joinToString("\n")
+                    clues = c.openClues.joinToString("\n")
+                }
+            }
+            if (targetId.isEmpty()) Field("新战役名称", newName, max = 60) { newName = it }
+            Btn("AI 提取已知事实", icon = Icons.Sparkle, busy = "提取中…") {
+                val draft = host.extractCampaignFacts(avail.find { it.id == targetId })
+                facts = draft.facts.joinToString("\n")
+                rels = draft.relations.joinToString("\n")
+                clues = draft.openClues.joinToString("\n")
+            }
+            Field("已知事实", facts, max = 8000, lines = 3) { facts = it }
+            Field("人物关系", rels, max = 4000, lines = 2) { rels = it }
+            Field("遗留线索", clues, max = 4000, lines = 2) { clues = it }
+            Btn("保存到战役", Look.Primary, Icons.Save) {
+                val now = System.currentTimeMillis()
+                val charIds = host.view.state.seats.mapNotNull { it.character?.id }
+                val existing = avail.find { it.id == targetId }
+                val next = if (existing != null) {
+                    existing.copy(
+                        facts = lines(facts), relations = lines(rels), openClues = lines(clues),
+                        characterIds = (existing.characterIds + charIds).distinct(), updatedAt = now,
+                    )
+                } else {
+                    val name = newName.trim()
+                    if (name.isEmpty()) throw CocException("请填写新战役名称")
+                    com.aicoc.core.data.Campaign(
+                        id = com.aicoc.core.newId(), title = name.take(60), system = host.system,
+                        facts = lines(facts), relations = lines(rels), openClues = lines(clues),
+                        characterIds = charIds.distinct(), createdAt = now, updatedAt = now,
+                    )
+                }
+                io { store.save(next, now) }
+                host.updateGame(host.game.copy(campaignId = next.id))
+                targetId = next.id
+                app.say("已保存到战役《${next.title}》")
             }
         }
     }

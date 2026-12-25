@@ -114,6 +114,7 @@ public sealed record Unsent(string Text)
 }
 
 public sealed record TurnError(string Message, string? Model = null);
+public sealed record RecapCache(int LastSeq, string Text, long CreatedAt);
 
 /// <summary>跑团界面只认这个类型，不区分自己是房主还是加入者。</summary>
 public abstract class Table : IDisposable
@@ -142,6 +143,12 @@ public abstract class Table : IDisposable
 
     /// <summary>输入框里还没发出的内容；没有时为空</summary>
     public abstract Unsent? Unsent { get; set; }
+
+    /// <summary>每局一份的私人笔记（不进模型提示词，不发给其他玩家）。</summary>
+    public abstract string Notes { get; set; }
+
+    /// <summary>人物与地点备注（按存档存本地设置）。</summary>
+    public abstract WorldNotes WorldNotes { get; set; }
 
     /// <summary>常用检定：固定在输入框上方的技能名（按角色卡保存）。</summary>
     public virtual IReadOnlyList<string> PinnedSkills(string characterId) => [];
@@ -218,7 +225,8 @@ public sealed class HostTable : Table, IGates
         Session? created = null;
         created = new(new()
         {
-            System = Game.System, Seats = Game.Seats, Log = s.Store.Log(gameId), Library = Library, House = Game.House, Gates = this,
+            System = Game.System, Seats = Game.Seats, Log = s.Store.Log(gameId), Library = Library, House = Game.House,
+            Campaign = Game.CampaignId is { } cid ? s.Store.Campaign(cid) : null, Gates = this,
             Append = (items, by) => Task.Run<IReadOnlyList<GameEvent>>(() => s.Store.Append(gameId, items, by)),
             Chat = (role, r, onText, ct) =>
             {
@@ -300,11 +308,12 @@ public sealed class HostTable : Table, IGates
             BookIds = [.. updated.BookIds],
             Models = new(updated.Models),
             House = updated.House,
+            CampaignId = updated.CampaignId,
         };
         _s.Store.Save(next);
         Game = next;
         Library = BuildLibrary(next);
-        Session.UpdateConfig(Library, next.House);
+        Session.UpdateConfig(Library, next.House, next.CampaignId is { } cid ? _s.Store.Campaign(cid) : null);
         _lastError = null;
         Bump();
     }
@@ -334,6 +343,75 @@ public sealed class HostTable : Table, IGates
             else _s.Store.SetSetting($"unsent:{Game.Id}", value);
         }
     }
+
+    public override string Notes
+    {
+        get => _s.Store.Setting<string>($"notes:{Game.Id}") ?? "";
+        set
+        {
+            if (string.IsNullOrEmpty(value)) _s.Store.RemoveSetting($"notes:{Game.Id}");
+            else _s.Store.SetSetting($"notes:{Game.Id}", value);
+        }
+    }
+
+    public override WorldNotes WorldNotes
+    {
+        get => _s.Store.Setting<WorldNotes>($"world:{Game.Id}") ?? new();
+        set
+        {
+            if (value.Npcs.Count == 0 && value.Places.Count == 0) _s.Store.RemoveSetting($"world:{Game.Id}");
+            else _s.Store.SetSetting($"world:{Game.Id}", value);
+            Bump();
+        }
+    }
+
+    /// <summary>记录打开时间戳，并返回上一次打开的时间戳（首次为 0）。</summary>
+    public long TouchOpened()
+    {
+        var key = $"opened:{Game.Id}";
+        var prev = _s.Store.Setting<long>(key);
+        _s.Store.SetSetting(key, Store.Now);
+        return prev;
+    }
+
+    public static int DaysSince(long prevMs, long nowMs) => prevMs <= 0 || nowMs <= prevMs ? 0 : (int)((nowMs - prevMs) / 86_400_000L);
+
+    /// <summary>生成无剧透的“上次讲到”回顾（按视角与最新序号本地缓存）。</summary>
+    public async Task<string> GenerateRecap(bool forceRefresh = false, CancellationToken ct = default)
+    {
+        var viewer = IsKp ? Seat.KpId : Mine.FirstOrDefault() ?? "viewer";
+        var key = $"recap:{Game.Id}:{viewer}";
+        var lastSeq = View.State.LastSeq;
+        if (!forceRefresh && _s.Store.Setting<RecapCache>(key) is { } cached && cached.LastSeq == lastSeq && cached.Text.Length > 0)
+            return cached.Text;
+        var log = Session.Log.ToArray();
+        if (_s.Store.Profiles().Count == 0)
+            return Prompts.LocalRecap(Session.State.Seats, log, viewer);
+        var p = _s.ProfileFor(Role.Summary, Game);
+        var req = Prompts.Recap(Session.State.Seats, log, viewer, new(p.ContextTokens, Math.Min(p.MaxTokens, p.ContextTokens / 3)), Game.System);
+        var res = await _s.Chat(Role.Summary, req, null, ct, Game);
+        var text = res.Text.Trim();
+        if (text.Length == 0) return Prompts.LocalRecap(Session.State.Seats, log, viewer);
+        _s.Store.SetSetting(key, new RecapCache(lastSeq, text, Store.Now));
+        return text;
+    }
+
+    /// <summary>从当前可见记录提取战役草稿（供用户审阅后保存）。</summary>
+    public async Task<CampaignDraft> ExtractCampaignFacts(Campaign? existing, CancellationToken ct = default)
+    {
+        var vis = View.State;
+        if (_s.Store.Profiles().Count == 0)
+        {
+            var clues = vis.Clues.Select(c => $"{c.Title}：{c.Text}").ToList();
+            var places = WorldDirectory.Build(vis).Where(x => x.Kind == "place").Select(x => x.Name).ToList();
+            var facts = places.Count > 0 ? new List<string> { $"曾到访：{string.Join('、', places)}" } : [];
+            return new(existing is null ? facts : [.. existing.Facts.Concat(facts).Distinct()], [.. existing?.Relations ?? []], [.. (existing?.OpenClues ?? []).Concat(clues).Distinct()]);
+        }
+        var res = await _s.Chat(Role.Summary, Prompts.CampaignFacts(vis, existing, Game.System), null, ct, Game);
+        return Campaign.ParseDraft(res.Text);
+    }
+
+    public Game Branch(int upToSeq, string? title = null) => _s.Store.BranchGame(Game.Id, upToSeq, title);
 
     public override IReadOnlyList<string> PinnedSkills(string characterId) =>
         _s.Store.Setting<List<string>>($"pins:{characterId}") ?? [];
@@ -721,6 +799,25 @@ public sealed class GuestTable : Table
         {
             if (value is null) _store.RemoveSetting(UnsentKey);
             else _store.SetSetting(UnsentKey, value with { Room = _room });
+        }
+    }
+    public override string Notes
+    {
+        get => _store.Setting<string>($"notes:guest:{_room}") ?? "";
+        set
+        {
+            if (string.IsNullOrEmpty(value)) _store.RemoveSetting($"notes:guest:{_room}");
+            else _store.SetSetting($"notes:guest:{_room}", value);
+        }
+    }
+    public override WorldNotes WorldNotes
+    {
+        get => _store.Setting<WorldNotes>($"world:guest:{_room}") ?? new();
+        set
+        {
+            if (value.Npcs.Count == 0 && value.Places.Count == 0) _store.RemoveSetting($"world:guest:{_room}");
+            else _store.SetSetting($"world:guest:{_room}", value);
+            Bump();
         }
     }
     public override IReadOnlyList<string> PinnedSkills(string characterId) =>

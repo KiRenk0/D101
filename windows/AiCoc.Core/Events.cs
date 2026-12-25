@@ -141,6 +141,7 @@ public sealed record StatusPatch
 [JsonDerivedType(typeof(SanEvent), "san")]
 [JsonDerivedType(typeof(StatusEvent), "status")]
 [JsonDerivedType(typeof(ClueEvent), "clue")]
+[JsonDerivedType(typeof(HandoutEvent), "handout")]
 [JsonDerivedType(typeof(SceneEvent), "scene")]
 [JsonDerivedType(typeof(CombatEvent), "combat")]
 [JsonDerivedType(typeof(SummaryEvent), "summary")]
@@ -170,6 +171,7 @@ public sealed record CheckEvent(string CheckId, string? SeatId, string Name, str
 public sealed record SanEvent(string SeatId, string Reason, string Expr, SanResult Result) : GameEvent;
 public sealed record StatusEvent(string SeatId, StatusPatch Set, string Note) : GameEvent;
 public sealed record ClueEvent(string ClueId, string Title, string Text) : GameEvent;
+public sealed record HandoutEvent(string HandoutId, string Title, string Caption, string Image) : GameEvent;
 public sealed record SceneEvent(string Title, string Description, string? Time = null) : GameEvent;
 public sealed record CombatEvent(Combat? Combat, string? Note = null) : GameEvent;
 public sealed record SummaryEvent(int UpToSeq, string Text) : GameEvent;
@@ -189,6 +191,7 @@ public sealed class GameState
     public Dictionary<string, Status> Status { get; } = [];
     public Scene? Scene { get; set; }
     public List<ClueEvent> Clues { get; } = [];
+    [JsonIgnore] public List<HandoutEvent> Handouts { get; } = [];
     public Combat? Combat { get; set; }
     public Summary? Summary { get; set; }
     public int LastSeq { get; init; }
@@ -228,6 +231,10 @@ public static class GameLog
                 case ClueEvent e:
                     s.Clues.RemoveAll(c => c.ClueId == e.ClueId);
                     s.Clues.Add(e);
+                    break;
+                case HandoutEvent e:
+                    s.Handouts.RemoveAll(h => h.HandoutId == e.HandoutId);
+                    s.Handouts.Add(e);
                     break;
                 case CombatEvent e:
                     s.Combat = e.Combat;

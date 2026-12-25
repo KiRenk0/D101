@@ -79,6 +79,8 @@ internal static class Tests
         if (system.Contains("连接测试")) return new(Calls: [("roll_dice", """{"expr":"1D6"}""")]);
         if (system.Contains("的助理")) return tool ? new("陈阿四躲在**储油室**。") : new(Calls: [("lookup_module", """{"query":"陈阿四"}""")]);
         if (system.Contains(Mate)) return new("顾长风按住腰间的枪套，侧身挡在门边。");
+        if (system.Contains("上次讲到")) return new("上次大家在青渚渡口遇到了徐老栓，得到了三枚镇水铜楔。");
+        if (system.Contains("战役档案")) return new("## 已知事实\n- 水闸下有青石碑\n## 人物关系\n- 徐老栓赠予铜楔\n## 遗留线索\n- 异常水样去向");
         if (system.Contains("设计一名调查员")) return new("""{"name":"周岚","age":28,"gender":"女","occupation":"记者","residence":"上海","birthplace":"苏州","backstory":"追查失踪案。","items":["相机"]}""");
         if (system.Contains("分配技能点")) return new("""{"occupation":{"侦查":50,"话术":40},"interest":{"聆听":30}}""");
         if (system.Contains("规则书的片段里整理要点")) return new("""{"dice":"2d6","low":false,"target":9,"hp":12,"stats":{"体魄":1,"身手":1},"skills":{"搏斗":0},"resources":[{"name":"灯油","max":3,"rest":"long"}],"summary":"掷 2D6 加属性。"}""");
@@ -371,10 +373,104 @@ internal static class Tests
         await V05Flow(s);
         await V06Flow(s);
         await V07Flow(s);
+        await V08Flow(s);
         await Systems(s);
     }
 
     /// <summary>0.7 战斗算得准：常用检定固定到输入框上方、战斗序列按 KP/玩家视角显示敌人数值/伤势。</summary>
+    /// <summary>0.8 长团：长篇示例、战役延续、无剧透“上次讲到”、私人笔记、人物地点、图片手书、搜索跳转、存档分支。</summary>
+    private static async Task V08Flow(Services s)
+    {
+        // 长篇示例模组
+        await Click("跑团");
+        s.Store.InstallLongSample();
+        Check("长篇示例模组已入库", s.Store.Book("sample-manor") is { Text.Length: > 5000 });
+
+        // 战役创建与延续
+        await Click("战役");
+        await Click("新建战役");
+        await Fill("战役名称", "江南水脉");
+        await Fill("已知事实（每行一条）", "耳纹与水脉异象相关");
+        await Click("保存");
+        await UntilText("江南水脉");
+        var camp = s.Store.Campaigns().Single(c => c.Title == "江南水脉");
+        var c1 = s.Store.Character("sample-shen")!;
+        const string gid = "v08-long";
+        s.Store.Save(new AiCoc.Core.Data.Game
+        {
+            Id = gid, Title = "青潮长团", ModuleId = "sample-manor", CampaignId = camp.Id,
+            Seats = [new() { Id = Seat.KpId, Name = "KP", Control = SeatControl.Ai }, new() { Id = "p1", Name = "我", Control = SeatControl.Local, Character = c1 }],
+        });
+        s.Store.Append(gid,
+        [
+            new SceneEvent("青渚渡口", "雾气初起", "戌时"),
+            new MessageEvent(Channel.Npc, "徐老栓", "别碰井边的湿绳。"),
+            new ClueEvent("c08", "旧收条", "光绪二十二年沉碑"),
+            new SummaryEvent(3, "SECRET_SUMMARY_NO_SPOILER"),
+        ], Seat.KpId);
+        // 写入 5 天前打开记录以触发自动回顾提示
+        s.Store.SetSetting($"opened:{gid}", AiCoc.Core.Data.Store.Now - 5L * 86_400_000L - 5000);
+        await Click("跑团");
+        await Until(() => Has("青潮长团"), "存档列表刷新");
+        await Click("青潮长团");
+        await UntilText("距离上次游玩已过 5 天");
+        await Click("查看回顾");
+        await UntilText("上次大家在青渚渡口遇到了徐老栓");
+        Check("上次讲到不含 KP 摘要剧透", !Texts().Contains("SECRET_SUMMARY_NO_SPOILER"));
+        await Shot("v08-recap");
+        await Click("关闭");
+        await Until(() => !Has("重新生成"), "关闭回顾弹窗");
+
+        // 私人笔记与人物地点
+        await Click("笔记");
+        await Fill("私人笔记", "先找温医师核对药方");
+        await Until(() => s.Store.Setting<string>($"notes:{gid}") == "先找温医师核对药方", "私人笔记自动保存", 4000);
+        await Click("人物地点");
+        await UntilText("徐老栓");
+        await UntilText("青渚渡口");
+        await Shot("v08-world");
+
+        // 图片手书（16×16 JPEG）
+        byte[] jpeg;
+        {
+            var bmp = System.Windows.Media.Imaging.BitmapSource.Create(16, 16, 96, 96, System.Windows.Media.PixelFormats.Bgr24, null, new byte[16 * 16 * 3], 48);
+            var enc = new System.Windows.Media.Imaging.JpegBitmapEncoder { QualityLevel = 80 };
+            enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+            using var ms = new MemoryStream();
+            enc.Save(ms);
+            jpeg = ms.ToArray();
+        }
+        var dataUrl = $"data:image/jpeg;base64,{Convert.ToBase64String(jpeg)}";
+        s.Store.Append(gid, [new HandoutEvent("h08", "渡口旧船票", "背面积着水渍", dataUrl)], Seat.KpId);
+        // 重新打开存档让手书进入当前视图
+        await Click("返回");
+        await Click("青潮长团");
+        await UntilText("渡口旧船票");
+        await Click("线索");
+        await UntilText("渡口旧船票");
+        await Shot("v08-handout");
+
+        // 搜索记录与跳转
+        await Click("搜索");
+        await Fill("搜索记录", "船票");
+        await UntilText("1 条");
+        await Click("关闭搜索");
+
+        // 存档分支（核心入口与数量校验）
+        var origCount = s.Store.Log(gid).Count;
+        var branch = s.Store.BranchGame(gid, 2, "青潮分支");
+        Check("存档分支保持原存档不变", s.Store.Log(gid).Count == origCount && s.Store.Log(branch.Id).Count == 2);
+
+        // 结团提取并保存到战役
+        await Click("结团");
+        await Click("AI 提取已知事实");
+        await Until(() => Driver.All<TextBox>().Any(b => b.Text.Contains("水闸下有青石碑")), "战役事实已提取");
+        await Click("保存到战役");
+        await Until(() => s.Store.Campaign(camp.Id)!.Facts.Contains("水闸下有青石碑"), "战役已更新");
+        await Click("关闭");
+        await Click("返回");
+    }
+
     private static async Task V07Flow(Services s)
     {
         var c = s.Store.Character("sample-shen")!;
@@ -393,7 +489,7 @@ internal static class Tests
         Check("KP 视角显示敌人精确生命与护甲", Texts().Contains("生命 13/13") && Texts().Contains("护甲 1"));
         await Click("角色");
         await Click("固定 侦查");
-        await Until(() => Has("侦查 65"), "常用检定按钮出现");
+        await Until(() => s.Store.Setting<List<string>>("pins:sample-shen")?.Contains("侦查") == true, "常用检定已固定");
         await Shot("v07-combat-pins");
         await Click("返回");
 

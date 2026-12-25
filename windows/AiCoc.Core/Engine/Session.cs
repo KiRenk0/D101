@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using AiCoc.Core.Data;
 using AiCoc.Core.Llm;
 
 namespace AiCoc.Core.Engine;
@@ -18,6 +19,7 @@ public sealed class SessionOptions
     public IReadOnlyList<GameEvent> Log { get; init; } = [];
     public required Library Library { get; init; }
     public string House { get; init; } = "";
+    public Campaign? Campaign { get; init; }
     /// <summary>写入存储，返回带序号的事件。第二个参数是发起者座位。</summary>
     public required Func<IReadOnlyList<GameEvent>, string, Task<IReadOnlyList<GameEvent>>> Append { get; init; }
     public required Func<Role, ChatRequest, Action<string>?, CancellationToken, Task<ChatResult>> Chat { get; init; }
@@ -36,6 +38,7 @@ public sealed class Session(SessionOptions o)
     private readonly SemaphoreSlim _writing = new(1);
     private Library _library = o.Library;
     private string _house = o.House;
+    private Campaign? _campaign = o.Campaign;
     private GameState? _state;
     private CancellationTokenSource? _running;
 
@@ -92,11 +95,12 @@ public sealed class Session(SessionOptions o)
         LookupRules = q => _library.SearchRules(q, 5), Check = _library.Check,
     };
 
-    /// <summary>开局后更换模组、故事书、规则书或额外要求，下一轮起生效。</summary>
-    public void UpdateConfig(Library library, string house)
+    /// <summary>开局后更换模组、故事书、规则书、战役或额外要求，下一轮起生效。</summary>
+    public void UpdateConfig(Library library, string house, Campaign? campaign = null)
     {
         _library = library;
         _house = house;
+        _campaign = campaign;
         Changed?.Invoke();
     }
 
@@ -148,6 +152,19 @@ public sealed class Session(SessionOptions o)
         var cur = State.Summary;
         if (cur is null && trimmed.Length == 0) return;
         await Emit([new SummaryEvent(trimmed.Length == 0 ? 0 : cur?.UpToSeq ?? 0, trimmed)]);
+    }
+
+    /// <summary>发放图片手书（地图、信件、照片），可指定只给某些玩家。</summary>
+    public async Task SendHandout(string title, string caption, string image, Visibility? vis = null)
+    {
+        if (Busy) throw new CocException("请先停止正在进行的生成");
+        var t = title.Trim();
+        if (t.Length is 0 or > 80) throw new CocException("请填写手书标题（1–80 字）");
+        var cap = caption.Trim();
+        if (cap.Length > 1000) throw new CocException("手书说明不能超过 1000 字");
+        if (!image.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase) || image.Length > 1_600_000)
+            throw new CocException("手书图片格式不正确或体积过大");
+        await Emit([new HandoutEvent(Guid.NewGuid().ToString(), t, cap, image) { Vis = vis ?? Visibility.Public }]);
     }
 
     // ---------- AI ----------
@@ -207,7 +224,7 @@ public sealed class Session(SessionOptions o)
     public Task<bool> KpTurn(string? hint = null, bool allowTools = true) => Turn(async ct =>
     {
         await Summarize(ct);
-        var request = Prompts.Kp(State, _library, _house, o.Limits(Role.Kp), hint, o.System);
+        var request = Prompts.Kp(State, _library, _house, o.Limits(Role.Kp), hint, o.System, _campaign);
         var tools = allowTools ? Actions.ToolsFor(o.System, _library.Rules.Count > 0) : [];
         var added = new List<ChatMessage>();
         bool spoke = false, truncated = false;
@@ -250,7 +267,7 @@ public sealed class Session(SessionOptions o)
         if (st.Life != LifeState.Ok || st.Sanity == Sanity.Permanent) throw new CocException($"{seat.DisplayName}目前无法行动");
         Task Save(string t) => Say(seat.Id, Channel.Action, Regex.Replace(t.Trim(), $@"^{Regex.Escape(seat.DisplayName)}\s*[:：]\s*", ""));
         SetProgress($"等待 {seat.DisplayName} 行动");
-        var r = await Stream(Role.Player, Prompts.Player(o.Seats, _log, seat.Id, o.Limits(Role.Player), o.System), seat.Id, ct, Save);
+        var r = await Stream(Role.Player, Prompts.Player(o.Seats, _log, seat.Id, o.Limits(Role.Player), o.System, _campaign), seat.Id, ct, Save);
         if (r.Text.Trim().Length == 0) throw new LlmException(LlmErrorKind.Protocol, "模型没有输出内容，可以重试");
         await Save(r.Text);
         return true;
@@ -263,7 +280,7 @@ public sealed class Session(SessionOptions o)
     {
         var q = question.Trim();
         if (q.Length == 0) return true;
-        var request = Prompts.Assistant(State, _library, _house, o.Limits(Role.Kp), q, o.System);
+        var request = Prompts.Assistant(State, _library, _house, o.Limits(Role.Kp), q, o.System, _campaign);
         await Emit([new AssistantEvent("user", q)]);
         Task Save(string t) => Emit([new AssistantEvent("assistant", t)]);
         var added = new List<ChatMessage>();
@@ -300,7 +317,7 @@ public sealed class Session(SessionOptions o)
     private async Task Summarize(CancellationToken ct)
     {
         var s = State;
-        var budget = Prompts.HistoryBudget(s, _library, _house, o.Limits(Role.Kp), o.System);
+        var budget = Prompts.HistoryBudget(s, _library, _house, o.Limits(Role.Kp), o.System, _campaign);
         var pending = Prompts.Unsummarized(s);
         var sizes = pending.Select(e => Retrieval.EstimateTokens(Prompts.EventText(e, s.Seats)) + 4).ToArray();
         if (sizes.Sum() <= budget * 0.8) return;

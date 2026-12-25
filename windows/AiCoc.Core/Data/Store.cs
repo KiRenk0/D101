@@ -1,9 +1,61 @@
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using AiCoc.Core.Engine;
 using AiCoc.Core.Llm;
 using Microsoft.Data.Sqlite;
 
 namespace AiCoc.Core.Data;
+
+public sealed record CampaignDraft(List<string> Facts, List<string> Relations, List<string> OpenClues);
+
+/// <summary>战役：串联多局跑团，继承已知事实、人物关系、遗留线索与常用角色。</summary>
+public sealed partial record Campaign
+{
+    public required string Id { get; init; }
+    public string Title { get; init; } = "";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public RuleSystem System { get; init; }
+    public List<string> Facts { get; init; } = [];
+    public List<string> Relations { get; init; } = [];
+    public List<string> OpenClues { get; init; } = [];
+    public List<string> CharacterIds { get; init; } = [];
+    public long CreatedAt { get; init; }
+    public long UpdatedAt { get; init; }
+
+    public string ToContext()
+    {
+        if (Facts.Count == 0 && Relations.Count == 0 && OpenClues.Count == 0) return "";
+        var parts = new List<string> { $"# 战役延续（《{Title}》）" };
+        if (Facts.Count > 0) parts.Add($"## 已知事实\n{string.Join('\n', Facts.Select(x => $"- {x}"))}");
+        if (Relations.Count > 0) parts.Add($"## 人物关系\n{string.Join('\n', Relations.Select(x => $"- {x}"))}");
+        if (OpenClues.Count > 0) parts.Add($"## 遗留线索\n{string.Join('\n', OpenClues.Select(x => $"- {x}"))}");
+        return string.Join("\n\n", parts);
+    }
+
+    [GeneratedRegex(@"^\s*(?:[-*•·]|\d+[.、)）])\s*")] private static partial Regex Bullet();
+
+    public static CampaignDraft ParseDraft(string text)
+    {
+        var facts = new List<string>();
+        var relations = new List<string>();
+        var clues = new List<string>();
+        List<string>? cur = facts;
+        foreach (var raw in text.ReplaceLineEndings("\n").Split('\n'))
+        {
+            var line = raw.Trim();
+            if (line.Length == 0) continue;
+            var heading = line.TrimStart('#', ' ', '*').TrimEnd('*', '：', ':');
+            if (line.StartsWith('#') || heading is "已知事实" or "人物关系" or "遗留线索" or "未解线索")
+            {
+                if (heading.Contains("事实")) { cur = facts; continue; }
+                if (heading.Contains("关系")) { cur = relations; continue; }
+                if (heading.Contains("线索") || heading.Contains("悬念")) { cur = clues; continue; }
+            }
+            var item = Bullet().Replace(line, "").Trim();
+            if (item.Length > 0 && cur is not null && item != "无" && item != "暂无") cur.Add(item);
+        }
+        return new(facts, relations, clues);
+    }
+}
 
 public sealed record Game
 {
@@ -18,6 +70,7 @@ public sealed record Game
     public Dictionary<string, string> Models { get; init; } = [];
     /// <summary>额外的主持要求，如风格、尺度</summary>
     public string House { get; init; } = "";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? CampaignId { get; init; }
     public long CreatedAt { get; init; }
     public long UpdatedAt { get; init; }
 }
@@ -25,7 +78,7 @@ public sealed record Game
 /// <summary>本地 SQLite 数据库。可在任意线程调用。</summary>
 public sealed class Store : IDisposable
 {
-    private const string CharacterKind = "character", BookKindName = "book", GameKind = "game", ProfileKind = "profile";
+    private const string CharacterKind = "character", BookKindName = "book", GameKind = "game", ProfileKind = "profile", CampaignKind = "campaign";
 
     private readonly SqliteConnection _db;
     private readonly Lock _lock = new();
@@ -151,6 +204,11 @@ public sealed class Store : IDisposable
         Remove(BookKindName, id);
     }
 
+    public List<Campaign> Campaigns() => [.. All<Campaign>(CampaignKind, "updated DESC, rowid DESC").Select(x => x.Value with { UpdatedAt = x.Updated })];
+    public Campaign? Campaign(string id) => One<Campaign>(CampaignKind, id) is { } x ? x.Value with { UpdatedAt = x.Updated } : null;
+    public void Save(Campaign c, long? updated = null) => Put(CampaignKind, c.Id, c, updated);
+    public void DeleteCampaign(string id) => Remove(CampaignKind, id);
+
     public List<Game> Games() => [.. All<Game>(GameKind, "updated DESC, rowid DESC").Select(x => x.Value with { UpdatedAt = x.Updated })];
     public Game? Game(string id) => One<Game>(GameKind, id) is { } x ? x.Value with { UpdatedAt = x.Updated } : null;
     public void Save(Game g, long? updated = null) => Put(GameKind, g.Id, g, updated);
@@ -160,8 +218,28 @@ public sealed class Store : IDisposable
         RemoveSetting($"room:{id}");
         RemoveSetting($"unsent:{id}");
         RemoveSetting($"usage:{id}");
+        RemoveSetting($"notes:{id}");
+        RemoveSetting($"world:{id}");
+        RemoveSetting($"opened:{id}");
+        Exec("DELETE FROM settings WHERE key LIKE $p", ("$p", $"recap:{id}:%"));
         Remove(GameKind, id);
         return 0;
+    });
+
+    /// <summary>从指定序号处复制出一份新存档分支，原存档与日志保持不变。</summary>
+    public Game BranchGame(string gameId, int upToSeq, string? title = null) => Transaction(() =>
+    {
+        var orig = Game(gameId) ?? throw new CocException("找不到这个存档");
+        var log = Log(gameId).Where(e => e.Seq <= upToSeq).Select(e => e with { Id = Guid.NewGuid().ToString() }).ToList();
+        var now = Now;
+        var nextTitle = (title?.Trim() is { Length: > 0 } t ? t : $"{orig.Title}（分支）");
+        if (nextTitle.Length > 60) nextTitle = nextTitle[..60];
+        var copy = orig with { Id = Guid.NewGuid().ToString(), Title = nextTitle, CreatedAt = now, UpdatedAt = now };
+        Save(copy, now);
+        AddRaw(copy.Id, log);
+        if (Setting<string>($"notes:{gameId}") is { } notes) SetSetting($"notes:{copy.Id}", notes);
+        if (Setting<WorldNotes>($"world:{gameId}") is { } world) SetSetting($"world:{copy.Id}", world);
+        return copy;
     });
 
     public List<LlmProfile> Profiles() => [.. All<LlmProfile>(ProfileKind, "rowid").Select(x => x.Value)];
@@ -199,6 +277,10 @@ public sealed class Store : IDisposable
 
     public void RemoveSetting(string key) => Exec("DELETE FROM settings WHERE key = $k", ("$k", key));
 
+    /// <summary>列出所有符合前缀的设置键与原始 JSON。</summary>
+    public List<(string Key, string Json)> SettingsWithPrefix(string prefix) =>
+        Query("SELECT key, json FROM settings WHERE key LIKE $p", r => (r.GetString(0), r.GetString(1)), ("$p", $"{prefix}%"));
+
     /// <summary>载入示例。已有的不重复添加，也不覆盖用户改过的内容。</summary>
     /// <summary>通用规则的示例是一本小规则书，其余为短模组和示例卡。</summary>
     public void InstallSamples(RuleSystem system = default) => Transaction(() =>
@@ -213,6 +295,17 @@ public sealed class Store : IDisposable
         foreach (var c in s.Characters)
             if (Character(c.Id) is null) Save(c);
         if (Book(s.Module.Id) is null) Save(s.Module with { CreatedAt = Now });
+        return 0;
+    });
+
+    /// <summary>载入长篇原创示例模组（以及缺失的 COC 示例角色卡）。幂等，不覆盖已有内容。</summary>
+    public void InstallLongSample() => Transaction(() =>
+    {
+        var s = SampleSet.Load(RuleSystem.Coc7);
+        foreach (var c in s.Characters)
+            if (Character(c.Id) is null) Save(c);
+        foreach (var m in s.ExtraModules ?? [])
+            if (Book(m.Id) is null) Save(m with { CreatedAt = Now });
         return 0;
     });
 }

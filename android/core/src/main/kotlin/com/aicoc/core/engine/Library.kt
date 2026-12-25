@@ -91,7 +91,7 @@ class Library(val module: Book?, books: List<Book>) {
 
 /** 随程序附带的短模组和两张示例卡。 */
 @Serializable
-data class SampleSet(val characters: List<Character>, val module: Book) {
+data class SampleSet(val characters: List<Character>, val module: Book, val extraModules: List<Book> = emptyList()) {
     companion object {
         fun load(system: RuleSystem = RuleSystem.Coc7): SampleSet = when (system) {
             RuleSystem.Coc7 -> json.decodeFromString(GameData.text("samples.json"))

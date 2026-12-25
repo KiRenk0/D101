@@ -17,7 +17,7 @@ namespace AiCoc.Core.Net;
 [JsonDerivedType(typeof(AdvanceMsg), "advance")]
 public abstract record GuestMsg
 {
-    public const int Version = 2;
+    public const int Version = 3;
 
     /// <summary>检查来自网络的内容，不合要求时抛出 CocException。</summary>
     public virtual void Validate() { }

@@ -230,6 +230,15 @@ data class ClueEvent(
 }
 
 @Serializable
+@SerialName("handout")
+data class HandoutEvent(
+    val handoutId: String, val title: String, val caption: String = "", val image: String,
+    override val vis: Visibility = Visibility.Public, override val by: String = KP, override val id: String = "", override val seq: Int = 0, override val ts: Long = 0,
+) : GameEvent() {
+    override fun stamped(id: String, seq: Int, ts: Long, by: String, vis: Visibility) = copy(id = id, seq = seq, ts = ts, by = by, vis = vis)
+}
+
+@Serializable
 @SerialName("scene")
 data class SceneEvent(
     val title: String, val description: String, val time: String? = null,
@@ -298,6 +307,15 @@ data class GameState(
     val lastSeq: Int,
 ) {
     val clueList: List<ClueEvent> get() = clues.filterIsInstance<ClueEvent>()
+    val handoutList: List<HandoutEvent>
+        get() {
+            val out = mutableListOf<HandoutEvent>()
+            for (e in events) if (e is HandoutEvent) {
+                out.removeAll { it.handoutId == e.handoutId }
+                out += e
+            }
+            return out
+        }
     fun seat(id: String): Seat? = seats.find { it.id == id }
     val investigators: List<Seat> get() = seats.filter { it.id != Seat.KP && it.character != null }
 }

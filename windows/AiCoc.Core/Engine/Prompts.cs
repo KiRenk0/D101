@@ -1,3 +1,4 @@
+using AiCoc.Core.Data;
 using AiCoc.Core.Import;
 using AiCoc.Core.Llm;
 
@@ -126,6 +127,7 @@ public static class Prompts
             SanEvent e => $"{secret}[理智] {Who(e.SeatId)}：掷出 {e.Result.Roll.Value}，损失 {e.Result.Loss} 点{(e.Reason.Length > 0 ? $"（{e.Reason}）" : "")}",
             StatusEvent e => e.Note.Length > 0 ? $"{secret}[状态] {Who(e.SeatId)}：{e.Note}" : "",
             ClueEvent e => $"{secret}[线索] {e.Title}：{e.Text}",
+            HandoutEvent e => $"{secret}[手书] {e.Title}{(e.Caption.Length > 0 ? $"：{e.Caption}" : "")}",
             SceneEvent e => $"[场景] {e.Title}{(e.Time is { Length: > 0 } ? $"（{e.Time}）" : "")}{(e.Description.Length > 0 ? $"：{e.Description}" : "")}",
             CombatEvent e => !string.IsNullOrEmpty(e.Note) ? $"[战斗] {e.Note}" : e.Combat is { } c ? $"[战斗] 第 {c.Round} 轮，轮到 {c.Order[c.Turn].Name}" : "[战斗] 结束",
             _ => "",
@@ -210,13 +212,15 @@ public static class Prompts
         return $"{head}；敌人：{string.Join("、", parts)}";
     }
 
-    private static (string Lead, string Volatile, int Budget) KpBase(GameState s, Library lib, string house, Limits limits, RuleSystem system)
+    private static (string Lead, string Volatile, int Budget) KpBase(GameState s, Library lib, string house, Limits limits, RuleSystem system, Campaign? campaign)
     {
         var m = ModuleText(lib, limits, system);
         var rules = RulesText(lib, limits);
+        var camp = campaign?.ToContext() ?? "";
         var lead = Blocks(
             rules.Text,
             house.Trim().Length > 0 ? $"# 本局的额外要求\n{house.Trim()}" : null,
+            camp.Length > 0 ? camp : null,
             $"# {RpgSystem.PcOf(system)}\n{string.Join("\n\n", Actions.Investigators(s).Select(x => $"{CharacterSheet(x.Character!)}\n（由{(x.Control == Control.Ai ? "AI" : "真人玩家")}扮演）"))}",
             Block("模组_仅KP可见", m.Text));
         var query = $"{s.Scene?.Title}\n{string.Join('\n', s.Events.Where(e => e is MessageEvent or SceneEvent).TakeLast(6).Select(e => EventText(e, s.Seats)))}";
@@ -230,16 +234,17 @@ public static class Prompts
                 .. Actions.Investigators(s).Select(x => StatusLine(x, s.Status[x.Id])),
                 s.Combat is { } c ? CombatLine(c, system, kp: true) : null,
                 s.Clues.Count > 0 ? $"已发现线索：{string.Join('、', s.Clues.Select(x => x.Title))}" : null,
+                s.Handouts.Count > 0 ? $"已发手书：{string.Join('、', s.Handouts.Select(x => x.Title))}" : null,
             ])));
         var budget = Math.Max(1500, limits.Context - limits.Output - Retrieval.EstimateTokens(AllRules[system] + lead) - Retrieval.EstimateTokens(now) - (system == RuleSystem.Coc7 ? 3500 : 5000));
         return (lead, now, budget);
     }
 
-    public static int HistoryBudget(GameState s, Library lib, string house, Limits limits, RuleSystem system = default) => KpBase(s, lib, house, limits, system).Budget;
+    public static int HistoryBudget(GameState s, Library lib, string house, Limits limits, RuleSystem system = default, Campaign? campaign = null) => KpBase(s, lib, house, limits, system, campaign).Budget;
 
-    public static ChatRequest Kp(GameState s, Library lib, string house, Limits limits, string? hint = null, RuleSystem system = default)
+    public static ChatRequest Kp(GameState s, Library lib, string house, Limits limits, string? hint = null, RuleSystem system = default, Campaign? campaign = null)
     {
-        var (lead, now, budget) = KpBase(s, lib, house, limits, system);
+        var (lead, now, budget) = KpBase(s, lib, house, limits, system, campaign);
         var messages = new List<(bool Kp, string Text)>();
         foreach (var (e, text) in Recent(Unsummarized(s), s.Seats, budget))
         {
@@ -258,13 +263,14 @@ public static class Prompts
     // ---------- AI 队友 ----------
 
     /// <summary>AI 队友只能看到自己座位可见的内容。入参是完整日志，过滤在这里统一完成。</summary>
-    public static ChatRequest Player(IReadOnlyList<Seat> seats, IReadOnlyList<GameEvent> log, string seatId, Limits limits, RuleSystem system = default)
+    public static ChatRequest Player(IReadOnlyList<Seat> seats, IReadOnlyList<GameEvent> log, string seatId, Limits limits, RuleSystem system = default, Campaign? campaign = null)
     {
         var s = GameLog.Replay(seats, GameLog.Visible(log, seatId));
         var me = s.Seats.First(x => x.Id == seatId);
         var others = Actions.Investigators(s).Where(x => x.Id != seatId)
             .Select(x => $"- {x.DisplayName}（{string.Join('，', new[] { x.Character!.Gender, x.Character.Occupation }.Where(t => t.Length > 0))}）").ToList();
-        var text = $"""
+        var camp = campaign?.ToContext() ?? "";
+        var text = Blocks($"""
             你在一场{(system == RuleSystem.Coc7 ? "《克苏鲁的呼唤》第七版" : system == RuleSystem.Custom ? "" : $"《{RpgSystem.Label(system)}》")}跑团里扮演{RpgSystem.PcOf(system)} {me.DisplayName}，和其他玩家合作。
 
             - 只写自己角色的言行，用第三人称或直接引语，1–3 句话，具体而可执行，符合性格与处境。
@@ -278,12 +284,13 @@ public static class Prompts
 
             # 同伴
             {(others.Count > 0 ? string.Join('\n', others) : "无")}
-            """;
+            """, camp.Length > 0 ? camp : null);
         var status = Lines(
             StatusLine(me, s.Status[seatId]),
             s.Scene is { } scene ? $"当前场景：{scene.Title}" : null,
             s.Combat is { } combat ? CombatLine(combat.PublicFor(seatId), system, kp: false) : null,
-            s.Clues.Count > 0 ? $"已知线索：\n{string.Join('\n', s.Clues.Select(c => $"- {c.Title}：{c.Text}"))}" : null);
+            s.Clues.Count > 0 ? $"已知线索：\n{string.Join('\n', s.Clues.Select(c => $"- {c.Title}：{c.Text}"))}" : null,
+            s.Handouts.Count > 0 ? $"已知手书：{string.Join('、', s.Handouts.Select(h => h.Title))}" : null);
         var budget = Math.Max(1200, Math.Min(12000, limits.Context - limits.Output - Retrieval.EstimateTokens(text + status) - 500));
         var past = string.Join('\n', Recent(s.Events, s.Seats, budget).Select(x => x.Text));
         return new(text, [new UserMessage($"{Block("最近经过", past.Length > 0 ? past : "（游戏刚开始）")}\n\n{Block("你的状态", status)}\n\n轮到{me.DisplayName}行动。")]);
@@ -292,9 +299,9 @@ public static class Prompts
     // ---------- 助理与摘要 ----------
 
     /// <summary>真人 KP 的助理：可以看到模组，但只给建议。</summary>
-    public static ChatRequest Assistant(GameState s, Library lib, string house, Limits limits, string question, RuleSystem system = default)
+    public static ChatRequest Assistant(GameState s, Library lib, string house, Limits limits, string question, RuleSystem system = default, Campaign? campaign = null)
     {
-        var (lead, now, budget) = KpBase(s, lib, house, limits, system);
+        var (lead, now, budget) = KpBase(s, lib, house, limits, system, campaign);
         var past = string.Join('\n', Recent(Unsummarized(s), s.Seats, (int)(budget * 0.6)).Select(x => x.Text));
         var talk = s.Events.OfType<AssistantEvent>().TakeLast(8).SkipWhile(e => e.Role == "assistant")
             .Select(ChatMessage (e) => e.Role == "user" ? new UserMessage(e.Text) : new AssistantMessage(e.Text));
@@ -308,4 +315,66 @@ public static class Prompts
             s.Summary is { } old ? Block("已有摘要", old.Text) : null,
             Block("新增记录", Lines(events.Select(e => EventText(e, s.Seats)))),
             "请输出合并后的完整摘要。"))]);
+
+    // ---------- 玩家视角回顾与战役事实 ----------
+
+    private static List<GameEvent> SafeEvents(IEnumerable<GameEvent> log, string viewer) =>
+        [.. GameLog.Visible(log, viewer)
+            .Where(e => e is not (SummaryEvent or AssistantEvent or SeatEvent))
+            .Select(e => e is CombatEvent { Combat: { } c } ce ? ce with { Combat = c.PublicFor(viewer) } : e)];
+
+    /// <summary>玩家视角的“上次讲到”：绝不使用模组、故事书或 KP 前情摘要。</summary>
+    public static ChatRequest Recap(IReadOnlyList<Seat> seats, IReadOnlyList<GameEvent> log, string viewer, Limits limits, RuleSystem system = default)
+    {
+        var safe = SafeEvents(GameLog.Live(log), viewer);
+        var s = GameLog.Replay(seats, safe);
+        var budget = Math.Max(1500, Math.Min(12000, limits.Context - limits.Output - 1200));
+        var past = string.Join('\n', Recent(s.Events, s.Seats, budget).Select(x => x.Text));
+        var status = Lines(
+            s.Scene is { } sc ? $"当前场景：{sc.Title}{(sc.Time is { Length: > 0 } ? $"（{sc.Time}）" : "")}" : null,
+            s.Clues.Count > 0 ? $"已发现线索：{string.Join('、', s.Clues.Select(c => c.Title))}" : null,
+            s.Handouts.Count > 0 ? $"已知手书：{string.Join('、', s.Handouts.Select(h => h.Title))}" : null);
+        return new(
+            $"你负责为刚回到桌边的玩家写一段“上次讲到”的简短回顾（200–400 字）。只根据下面玩家已经亲身经历的记录来写，说明当前所在地与处境、已知的关键线索、以及眼前未解决的问题。严禁推测未发生的事，不要添加任何记录里没提到的真相或剧透。",
+            [new UserMessage(Blocks(
+                Block("玩家已知记录", past.Length > 0 ? past : "（故事刚开始）"),
+                status.Length > 0 ? Block("当前已知状况", status) : null,
+                $"请以温和简洁的叙事口吻，帮{RpgSystem.PcOf(system)}回忆上次讲到哪了。"))]);
+    }
+
+    /// <summary>无可用模型时的离线回顾，严格只读取玩家可见内容。</summary>
+    public static string LocalRecap(IReadOnlyList<Seat> seats, IReadOnlyList<GameEvent> log, string viewer)
+    {
+        var safe = SafeEvents(GameLog.Live(log), viewer);
+        var s = GameLog.Replay(seats, safe);
+        var parts = new List<string>();
+        if (s.Scene is { } sc)
+            parts.Add($"当前场景：{sc.Title}{(sc.Time is { Length: > 0 } ? $"（{sc.Time}）" : "")}");
+        if (s.Clues.Count > 0)
+            parts.Add($"已知线索：{string.Join('、', s.Clues.Select(c => c.Title))}");
+        if (s.Handouts.Count > 0)
+            parts.Add($"已知手书：{string.Join('、', s.Handouts.Select(h => h.Title))}");
+        var tail = safe.OfType<MessageEvent>()
+            .Where(m => m.Channel != Channel.Ooc)
+            .TakeLast(6)
+            .Select(m => m.Channel == Channel.Narration ? Drafts.Cut(m.Text.Replace('\n', ' '), 100) : $"{m.Speaker}：{Drafts.Cut(m.Text.Replace('\n', ' '), 80)}")
+            .ToList();
+        if (tail.Count > 0) parts.Add("最近经过：\n" + string.Join('\n', tail.Select(x => $"- {x}")));
+        return parts.Count > 0 ? string.Join("\n\n", parts) : "这一局还没有可回顾的记录。";
+    }
+
+    /// <summary>从可见记录提取战役延续草稿（已知事实 / 人物关系 / 遗留线索），供用户审阅后再写入战役。</summary>
+    public static ChatRequest CampaignFacts(GameState visibleState, Campaign? existing, RuleSystem system = default)
+    {
+        var events = visibleState.Events.Where(e => e is not (SummaryEvent or AssistantEvent or SeatEvent)).ToList();
+        var recent = string.Join('\n', Recent(events, visibleState.Seats, 9000).Select(x => x.Text));
+        var old = existing?.ToContext() ?? "";
+        return new(
+            $"你负责把本局{RpgSystem.Label(system)}跑团整理成可供下一局继承的“战役档案”。严格使用以下三个 Markdown 二级标题分组输出，每组用 `- ` 列出简短条目（每条不超过 40 字，只写已发生的内容，不要编造未出现的内幕）：\n## 已知事实\n## 人物关系\n## 遗留线索",
+            [new UserMessage(Blocks(
+                old.Length > 0 ? Block("已有战役内容", old) : null,
+                visibleState.Clues.Count > 0 ? Block("本局已知线索", Lines(visibleState.Clues.Select(c => $"- {c.Title}：{c.Text}"))) : null,
+                Block("本局记录", recent.Length > 0 ? recent : "（暂无记录）"),
+                "请合并去重后输出更新后的三组清单。"))]);
+    }
 }

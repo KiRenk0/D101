@@ -1,12 +1,17 @@
 package com.aicoc.core.play
 
 import com.aicoc.core.*
+import com.aicoc.core.data.Campaign
+import com.aicoc.core.data.CampaignDraft
 import com.aicoc.core.data.Game
 import com.aicoc.core.data.Store
+import com.aicoc.core.data.WorldDirectory
+import com.aicoc.core.data.WorldNotes
 import com.aicoc.core.engine.Draft
 import com.aicoc.core.engine.Gates
 import com.aicoc.core.engine.Library
 import com.aicoc.core.engine.Limits
+import com.aicoc.core.engine.Prompts
 import com.aicoc.core.engine.Role
 import com.aicoc.core.engine.Session
 import com.aicoc.core.engine.SessionOptions
@@ -148,6 +153,9 @@ data class Unsent(val text: String, val seat: String = "", val mode: Channel? = 
 
 data class TurnError(val message: String, val model: String? = null)
 
+@Serializable
+data class RecapCache(val lastSeq: Int, val text: String, val createdAt: Long)
+
 /** 跑团界面只认这个类型，不区分自己是房主还是加入者。 */
 abstract class Table {
     private var cached: View? = null
@@ -182,6 +190,12 @@ abstract class Table {
     /** 输入框里还没发出的内容；没有时为空 */
     abstract var unsent: Unsent?
 
+    /** 每局一份的私人笔记（不进模型提示词，不发给其他玩家）。 */
+    abstract var notes: String
+
+    /** 人物与地点备注（按存档存本地设置）。 */
+    abstract var worldNotes: WorldNotes
+
     /** 常用检定：固定在输入框上方的技能名（按角色卡保存）。 */
     open fun pinnedSkills(characterId: String): List<String> = emptyList()
     open fun togglePin(characterId: String, skill: String) {}
@@ -209,7 +223,7 @@ abstract class Table {
 }
 
 /** 本机主持（AI 或真人 KP）的一局。手机目前不能开房，局域网座位按离线处理。 */
-class HostTable private constructor(private val s: Services, game: Game, library: Library, log: List<GameEvent>) : Table(), Gates {
+class HostTable private constructor(private val s: Services, game: Game, library: Library, log: List<GameEvent>, campaign: Campaign?) : Table(), Gates {
     var game: Game = game
         private set
     var library: Library = library
@@ -295,6 +309,7 @@ class HostTable private constructor(private val s: Services, game: Game, library
                 }
             },
             system = game.system,
+            campaign = campaign,
         ),
     )
 
@@ -309,22 +324,29 @@ class HostTable private constructor(private val s: Services, game: Game, library
     suspend fun updateGame(updated: Game) {
         val title = updated.title.trim()
         if (title.isEmpty()) throw CocException("请填写存档名称")
-        val next = game.copy(title = title.take(60), moduleId = updated.moduleId, bookIds = updated.bookIds.toList(), models = LinkedHashMap(updated.models), house = updated.house)
-        val lib = withContext(Dispatchers.IO) {
+        val next = game.copy(title = title.take(60), moduleId = updated.moduleId, bookIds = updated.bookIds.toList(), models = LinkedHashMap(updated.models), house = updated.house, campaignId = updated.campaignId)
+        val (lib, camp) = withContext(Dispatchers.IO) {
             s.store.save(next)
-            Library(next.moduleId?.let(s.store::book), next.bookIds.mapNotNull(s.store::book))
+            Library(next.moduleId?.let(s.store::book), next.bookIds.mapNotNull(s.store::book)) to next.campaignId?.let(s.store::campaign)
         }
         game = next
         library = lib
-        session.updateConfig(lib, next.house)
+        session.updateConfig(lib, next.house, camp)
         lastErrorNow = null
         bump()
     }
 
     companion object {
+        fun daysSince(prevMs: Long, nowMs: Long): Int = if (prevMs <= 0L || nowMs <= prevMs) 0 else ((nowMs - prevMs) / 86_400_000L).toInt()
+
         suspend fun open(s: Services, gameId: String): HostTable = withContext(Dispatchers.IO) {
             val game = s.store.game(gameId) ?: throw CocException("找不到这个存档")
-            HostTable(s, game, Library(game.moduleId?.let(s.store::book), game.bookIds.mapNotNull(s.store::book)), s.store.log(gameId))
+            HostTable(
+                s, game,
+                Library(game.moduleId?.let(s.store::book), game.bookIds.mapNotNull(s.store::book)),
+                s.store.log(gameId),
+                game.campaignId?.let(s.store::campaign),
+            )
         }
     }
 
@@ -338,6 +360,67 @@ class HostTable private constructor(private val s: Services, game: Game, library
     override var unsent: Unsent?
         get() = s.store.setting<Unsent>("unsent:${game.id}")
         set(v) = if (v == null) s.store.removeSetting("unsent:${game.id}") else s.store.setSetting("unsent:${game.id}", v)
+
+    override var notes: String
+        get() = s.store.setting<String>("notes:${game.id}").orEmpty()
+        set(v) = if (v.isEmpty()) s.store.removeSetting("notes:${game.id}") else s.store.setSetting("notes:${game.id}", v)
+
+    override var worldNotes: WorldNotes
+        get() = s.store.setting<WorldNotes>("world:${game.id}") ?: WorldNotes()
+        set(v) {
+            if (v.npcs.isEmpty() && v.places.isEmpty()) s.store.removeSetting("world:${game.id}")
+            else s.store.setSetting("world:${game.id}", v)
+            bump(logChanged = false)
+        }
+
+    /** 记录打开时间戳，并返回上一次打开的时间戳（首次为 0）。 */
+    fun touchOpened(): Long {
+        val key = "opened:${game.id}"
+        val prev = s.store.setting<Long>(key) ?: 0L
+        s.store.setSetting(key, System.currentTimeMillis())
+        return prev
+    }
+
+    /** 生成无剧透的“上次讲到”回顾（按视角与最新序号本地缓存）。 */
+    suspend fun generateRecap(forceRefresh: Boolean = false): String {
+        val viewer = if (isKp) Seat.KP else mine.firstOrNull() ?: "viewer"
+        val key = "recap:${game.id}:$viewer"
+        val lastSeq = view.state.lastSeq
+        if (!forceRefresh) {
+            val cached = withContext(Dispatchers.IO) { s.store.setting<RecapCache>(key) }
+            if (cached != null && cached.lastSeq == lastSeq && cached.text.isNotEmpty()) return cached.text
+        }
+        val log = session.log
+        val hasProfile = withContext(Dispatchers.IO) { s.store.profiles().isNotEmpty() }
+        if (!hasProfile) return Prompts.localRecap(session.state.seats, log, viewer)
+        val p = s.profileFor(Role.Summary, game)
+        val req = Prompts.recap(session.state.seats, log, viewer, Limits(p.contextTokens, minOf(p.maxTokens, p.contextTokens / 3)), game.system)
+        val res = s.chat(Role.Summary, req, game)
+        val text = res.text.trim()
+        if (text.isEmpty()) return Prompts.localRecap(session.state.seats, log, viewer)
+        withContext(Dispatchers.IO) { s.store.setSetting(key, RecapCache(lastSeq, text, System.currentTimeMillis())) }
+        return text
+    }
+
+    /** 从当前可见记录提取战役草稿（供用户审阅后保存）。 */
+    suspend fun extractCampaignFacts(existing: Campaign?): CampaignDraft {
+        val vis = view.state
+        val hasProfile = withContext(Dispatchers.IO) { s.store.profiles().isNotEmpty() }
+        if (!hasProfile) {
+            val clues = vis.clueList.map { "${it.title}：${it.text}" }
+            val places = WorldDirectory.build(vis).filter { it.kind == "place" }.map { it.name }
+            val facts = if (places.isNotEmpty()) listOf("曾到访：${places.joinToString("、")}") else emptyList()
+            return CampaignDraft(
+                ((existing?.facts.orEmpty()) + facts).distinct(),
+                existing?.relations.orEmpty(),
+                ((existing?.openClues.orEmpty()) + clues).distinct(),
+            )
+        }
+        val res = s.chat(Role.Summary, Prompts.campaignFacts(vis, existing, game.system), game)
+        return Campaign.parseDraft(res.text)
+    }
+
+    fun branch(upToSeq: Int, title: String? = null): Game = s.store.branchGame(game.id, upToSeq, title)
 
     override fun pinnedSkills(characterId: String): List<String> =
         s.store.setting<List<String>>("pins:$characterId") ?: emptyList()
@@ -636,6 +719,18 @@ class GuestTable(private val s: Services, info: JoinInfo, scope: CoroutineScope,
     override var unsent: Unsent?
         get() = s.store.setting<Unsent>("unsent:guest")?.takeIf { it.room == room }
         set(v) = if (v == null) s.store.removeSetting("unsent:guest") else s.store.setSetting("unsent:guest", v.copy(room = room))
+
+    override var notes: String
+        get() = s.store.setting<String>("notes:guest:$room").orEmpty()
+        set(v) = if (v.isEmpty()) s.store.removeSetting("notes:guest:$room") else s.store.setSetting("notes:guest:$room", v)
+
+    override var worldNotes: WorldNotes
+        get() = s.store.setting<WorldNotes>("world:guest:$room") ?: WorldNotes()
+        set(v) {
+            if (v.npcs.isEmpty() && v.places.isEmpty()) s.store.removeSetting("world:guest:$room")
+            else s.store.setSetting("world:guest:$room", v)
+            bump(logChanged = false)
+        }
 
     override fun pinnedSkills(characterId: String): List<String> =
         s.store.setting<List<String>>("pins:$characterId") ?: emptyList()

@@ -279,24 +279,65 @@ public static partial class Ui
         return b;
     }
 
+    public static BitmapImage? DecodeDataUrl(string url)
+    {
+        if (url.IndexOf("base64,", StringComparison.Ordinal) is not (> 0 and var i)) return null;
+        try
+        {
+            return Image(Convert.FromBase64String(url[(i + 7)..]));
+        }
+        catch (Exception e) when (e is FormatException or NotSupportedException or IOException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
     public static Border Avatar(Character c, double size = 44)
     {
         var b = new Border { Width = size, Height = size, CornerRadius = new(Theme.IsPlain ? size / 2 : 4), VerticalAlignment = VerticalAlignment.Top }.Res(Border.BackgroundProperty, "Panel2");
-        if (c.Avatar is { } url && url.IndexOf("base64,", StringComparison.Ordinal) is > 0 and var i)
+        if (c.Avatar is { } url && DecodeDataUrl(url) is { } img)
         {
-            try
-            {
-                b.Background = new ImageBrush(Image(Convert.FromBase64String(url[(i + 7)..]))) { Stretch = Stretch.UniformToFill };
-                return b;
-            }
-            catch (Exception e) when (e is FormatException or NotSupportedException or IOException)
-            {
-            }
+            b.Background = new ImageBrush(img) { Stretch = Stretch.UniformToFill };
+            return b;
         }
         var t = Head(c.Name[..1], size * 0.45);
         t.HorizontalAlignment = HorizontalAlignment.Center;
         b.Child = t;
         return b;
+    }
+
+    /// <summary>缩放并压缩手书图片（保持长宽比，长边最多 1600px），返回 data:image/jpeg;base64,...</summary>
+    public static string MakeHandout(byte[] data)
+    {
+        const int maxSide = 1600;
+        BitmapImage src;
+        try
+        {
+            src = Image(data);
+        }
+        catch (Exception e) when (e is NotSupportedException or IOException or ArgumentException)
+        {
+            throw new CocException("无法读取这张图片");
+        }
+        BitmapSource frame = src;
+        var longest = Math.Max(src.PixelWidth, src.PixelHeight);
+        if (longest > maxSide)
+        {
+            var scale = (double)maxSide / longest;
+            frame = new TransformedBitmap(src, new ScaleTransform(scale, scale));
+        }
+        string Encode(int quality)
+        {
+            var enc = new JpegBitmapEncoder { QualityLevel = quality };
+            enc.Frames.Add(BitmapFrame.Create(frame));
+            using var ms = new MemoryStream();
+            enc.Save(ms);
+            return $"data:image/jpeg;base64,{Convert.ToBase64String(ms.ToArray())}";
+        }
+        var url = Encode(85);
+        if (url.Length > 1_100_000) url = Encode(72);
+        if (url.Length > 1_600_000) throw new CocException("图片压缩后仍然过大，请换一张分辨率更低的图片");
+        return url;
     }
 
     /// <summary>缩成小图，避免头像拖慢存储和联机。</summary>

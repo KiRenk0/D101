@@ -84,7 +84,7 @@ public sealed class Library
     }
 }
 
-public sealed record SampleSet(List<Character> Characters, Book Module)
+public sealed record SampleSet(List<Character> Characters, Book Module, List<Book>? ExtraModules = null)
 {
     /// <summary>随程序附带的短模组和两张示例卡。</summary>
     public static SampleSet Load(RuleSystem system = default) => system switch

@@ -11,11 +11,63 @@ import com.aicoc.core.engine.RulePack
 import com.aicoc.core.engine.SampleSet
 import com.aicoc.core.json
 import com.aicoc.core.llm.LlmProfile
+import com.aicoc.core.newId
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.Serializable
+
+data class CampaignDraft(val facts: List<String>, val relations: List<String>, val openClues: List<String>)
+
+/** 战役：串联多局跑团，继承已知事实、人物关系、遗留线索与常用角色。 */
+@Serializable
+data class Campaign(
+    val id: String,
+    val title: String = "",
+    val facts: List<String> = emptyList(),
+    val relations: List<String> = emptyList(),
+    val openClues: List<String> = emptyList(),
+    val characterIds: List<String> = emptyList(),
+    val createdAt: Long = 0,
+    val updatedAt: Long = 0,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val system: RuleSystem = RuleSystem.Coc7,
+) {
+    fun toContext(): String {
+        if (facts.isEmpty() && relations.isEmpty() && openClues.isEmpty()) return ""
+        val parts = mutableListOf("# 战役延续（《$title》）")
+        if (facts.isNotEmpty()) parts += "## 已知事实\n" + facts.joinToString("\n") { "- $it" }
+        if (relations.isNotEmpty()) parts += "## 人物关系\n" + relations.joinToString("\n") { "- $it" }
+        if (openClues.isNotEmpty()) parts += "## 遗留线索\n" + openClues.joinToString("\n") { "- $it" }
+        return parts.joinToString("\n\n")
+    }
+
+    companion object {
+        private val bullet = Regex("""^\s*(?:[-*•·]|\d+[.、)）])\s*""")
+
+        fun parseDraft(text: String): CampaignDraft {
+            val facts = mutableListOf<String>()
+            val relations = mutableListOf<String>()
+            val clues = mutableListOf<String>()
+            var cur: MutableList<String> = facts
+            for (raw in text.replace("\r\n", "\n").split('\n')) {
+                val line = raw.trim()
+                if (line.isEmpty()) continue
+                val heading = line.trimStart('#', ' ', '*').trimEnd('*', '：', ':')
+                if (line.startsWith('#') || heading in listOf("已知事实", "人物关系", "遗留线索", "未解线索")) {
+                    when {
+                        "事实" in heading -> { cur = facts; continue }
+                        "关系" in heading -> { cur = relations; continue }
+                        "线索" in heading || "悬念" in heading -> { cur = clues; continue }
+                    }
+                }
+                val item = line.replace(bullet, "").trim()
+                if (item.isNotEmpty() && item != "无" && item != "暂无") cur += item
+            }
+            return CampaignDraft(facts, relations, clues)
+        }
+    }
+}
 
 /** 查询结果的一行。 */
 interface Row {
@@ -45,6 +97,7 @@ data class Game(
     val createdAt: Long = 0,
     val updatedAt: Long = 0,
     @EncodeDefault(EncodeDefault.Mode.NEVER) val system: RuleSystem = RuleSystem.Coc7,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val campaignId: String? = null,
 )
 
 data class Stamped<T>(val value: T, val updated: Long)
@@ -56,6 +109,7 @@ class Store(private val db: Sql) : AutoCloseable {
         const val BOOK = "book"
         const val GAME = "game"
         const val PROFILE = "profile"
+        const val CAMPAIGN = "campaign"
     }
 
     private val lock = Any()
@@ -133,6 +187,11 @@ class Store(private val db: Sql) : AutoCloseable {
         remove(BOOK, id)
     }
 
+    fun campaigns(): List<Campaign> = all<Campaign>(CAMPAIGN, "updated DESC, rowid DESC").map { it.value.copy(updatedAt = it.updated) }
+    fun campaign(id: String): Campaign? = one<Campaign>(CAMPAIGN, id)?.let { it.value.copy(updatedAt = it.updated) }
+    fun save(c: Campaign, updated: Long = now()) = put(CAMPAIGN, c.id, json.encodeToString(c), updated)
+    fun deleteCampaign(id: String) = remove(CAMPAIGN, id)
+
     fun games(): List<Game> = all<Game>(GAME, "updated DESC, rowid DESC").map { it.value.copy(updatedAt = it.updated) }
     fun game(id: String): Game? = one<Game>(GAME, id)?.let { it.value.copy(updatedAt = it.updated) }
     fun save(g: Game, updated: Long = now()) = put(GAME, g.id, json.encodeToString(g), updated)
@@ -140,7 +199,25 @@ class Store(private val db: Sql) : AutoCloseable {
         exec("DELETE FROM events WHERE game = ?", id)
         removeSetting("unsent:$id")
         removeSetting("usage:$id")
+        removeSetting("notes:$id")
+        removeSetting("world:$id")
+        removeSetting("opened:$id")
+        exec("DELETE FROM settings WHERE key LIKE ?", "recap:$id:%")
         remove(GAME, id)
+    }
+
+    /** 从指定序号处复制出一份新存档分支，原存档与日志保持不变。 */
+    fun branchGame(gameId: String, upToSeq: Int, title: String? = null): Game = transaction {
+        val orig = game(gameId) ?: throw CocException("找不到这个存档")
+        val log = log(gameId).filter { it.seq <= upToSeq }.map { it.stamped(newId(), it.seq, it.ts, it.by, it.vis) }
+        val now = now()
+        val nextTitle = title?.trim()?.takeIf { it.isNotEmpty() } ?: "${orig.title}（分支）"
+        val copy = orig.copy(id = newId(), title = nextTitle.take(60), createdAt = now, updatedAt = now)
+        save(copy, now)
+        addRaw(copy.id, log)
+        setting<String>("notes:$gameId")?.let { setSetting("notes:${copy.id}", it) }
+        setting<WorldNotes>("world:$gameId")?.let { setSetting("world:${copy.id}", it) }
+        copy
     }
 
     fun profiles(): List<LlmProfile> = all<LlmProfile>(PROFILE, "rowid").map { it.value }
@@ -193,5 +270,12 @@ class Store(private val db: Sql) : AutoCloseable {
         val s = SampleSet.load(system)
         for (c in s.characters) if (character(c.id) == null) save(c)
         if (book(s.module.id) == null) save(s.module.copy(createdAt = now()))
+    }
+
+    /** 载入长篇原创示例模组（以及缺失的 COC 示例角色卡）。幂等，不覆盖已有内容。 */
+    fun installLongSample() = transaction {
+        val s = SampleSet.load(RuleSystem.Coc7)
+        for (c in s.characters) if (character(c.id) == null) save(c)
+        for (m in s.extraModules) if (book(m.id) == null) save(m.copy(createdAt = now()))
     }
 }

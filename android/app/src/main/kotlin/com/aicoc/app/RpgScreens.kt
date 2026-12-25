@@ -63,7 +63,18 @@ class SamplesScreen(app: AppModel) : Screen(app) {
 
     @Composable
     override fun Content(pad: PaddingValues) = Body(pad) {
-        item("hint") { Muted("前三份各有一个短模组和两张角色卡，载入后可以直接开局；最后一份是规则书。") }
+        item("hint") { Muted("点击载入示例模组、长篇模组或规则书，不会覆盖已有内容。") }
+        item("long-coc") {
+            Panel("克苏鲁的呼唤（长篇）") {
+                Text("《青潮公馆》：1926 年江南运河古镇，可玩满一晚的原创调查模组（3–4 小时，同时补齐示例卡）。")
+                Btn("载入长篇示例", Look.Primary) {
+                    io { store.installLongSample() }
+                    app.lastSystem = RuleSystem.Coc7
+                    app.say("已载入长篇示例模组《青潮公馆》和示例角色卡")
+                    app.close(this@SamplesScreen)
+                }
+            }
+        }
         items(
             listOf(
                 RuleSystem.Coc7 to "《雾钟》：1925 年的海岛与一口不该停下的钟。",

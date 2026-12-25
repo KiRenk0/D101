@@ -34,6 +34,7 @@ flowchart LR
 | `san` | 理智检定 |
 | `status` | 状态变化，只记录改动的字段 |
 | `clue` | 发现线索 |
+| `handout` | 图片手书（标题、说明、data URL 图片，支持公开/仅 KP/指定座位） |
 | `scene` | 切换场景 |
 | `combat` | 战斗轮次；内容为空表示战斗结束 |
 | `summary` | 前情摘要，只给 KP |
@@ -54,7 +55,7 @@ flowchart LR
 KP 什么都能看到。过滤集中在几个地方：
 
 - `GameLog.Visible`：挑出某个座位能看的事件。AI 队友的提示词用的就是它，所以队友不会“不小心”知道模组的秘密。
-- `GameLog.ForDevice`：**发往其他设备的唯一出口。** 除了按座位过滤，还会去掉队友卡片里的私密字段（含弹药 `ammo`），并将战斗中敌人的精确生命与护甲（`hp`、`hpMax`、`armor`、`headArmor`）隐藏，只保留伤势等级（`injury`）和公开状态。
+- `GameLog.ForDevice`：**发往其他设备的唯一出口。** 除了按座位过滤，还会去掉队友卡片里的私密字段（含弹药 `ammo`），过滤非目标座位的 `handout` 手书，并将战斗中敌人的精确生命与护甲（`hp`、`hpMax`、`armor`、`headArmor`）隐藏，只保留伤势等级（`injury`）和公开状态。
 - `CombatEvent.note`：可用于记录敌人受伤伤势、增援加入或状态更新的公共摘要，避免向玩家泄露具体数字。
 - `Seat.PublicFor`：决定队友能看到一张角色卡的哪些内容。技能、物品、背景和结算记录都不会给别人。
 

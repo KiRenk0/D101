@@ -93,6 +93,8 @@ private fun script(r: Seen, n: Int): Reply {
         return Reply(status = 400, raw = """{"error":{"message":"模拟故障"}}""")
     }
     val system = r.json.getValue("messages").jsonArray[0].jsonObject.getValue("content").jsonPrimitive.content
+    if ("上次讲到" in system) return Reply("上次大家在青渚渡口遇到了徐老栓。")
+    if ("战役档案" in system) return Reply("## 已知事实\n- 水闸下有青石碑\n## 人物关系\n- 徐老栓赠予铜楔\n## 遗留线索\n- 异常水样去向")
     val tool = r.lastRole == "tool"
     if ("连接测试" in system) return Reply(calls = listOf("roll_dice" to """{"expr":"1D6"}"""))
     if ("的助理" in system) return if (tool) Reply("陈阿四躲在**储油室**。") else Reply(calls = listOf("lookup_module" to """{"query":"陈阿四"}"""))
@@ -922,5 +924,77 @@ class FlowTest {
         assertEquals(0, count(hasText("6/13", substring = true)))
         assertEquals(0, count(hasText("护甲 1", substring = true)))
         shot("v07-player-combat")
+    }
+
+    /** 0.8 长团：长篇示例、战役延续、无剧透“上次讲到”、私人笔记、人物地点、图片手书、搜索跳转、存档分支、结团保存战役。 */
+    @Test fun v08() {
+        seed()
+        store.installLongSample()
+        assertTrue((store.book("sample-manor")?.text?.length ?: 0) > 5000)
+
+        tap("跑团")
+        tap("战役")
+        tap("新建战役")
+        type("战役名称", "江南水脉")
+        type("已知事实（每行一条）", "耳纹与水脉异象相关")
+        tap("保存")
+        see("江南水脉")
+        val camp = store.campaigns().single { it.title == "江南水脉" }
+        val c = store.characters().first { it.name == "沈砚秋" }
+        val gid = "v08-long"
+        store.save(com.aicoc.core.data.Game(
+            gid, "青潮长团",
+            listOf(Seat(Seat.KP, "KP", Control.Ai), Seat("p1", "我", Control.Local, c)),
+            moduleId = "sample-manor", campaignId = camp.id,
+        ))
+        val bmp = android.graphics.Bitmap.createBitmap(16, 16, android.graphics.Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(android.graphics.Color.rgb(90, 120, 150))
+        val baos = java.io.ByteArrayOutputStream()
+        bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, baos)
+        val imgUrl = "data:image/jpeg;base64," + android.util.Base64.encodeToString(baos.toByteArray(), android.util.Base64.NO_WRAP)
+        store.append(gid, listOf(
+            com.aicoc.core.SceneEvent("青渚渡口", "雾气初起", "戌时"),
+            MessageEvent(com.aicoc.core.Channel.Npc, "徐老栓", "别碰井边的湿绳。"),
+            com.aicoc.core.ClueEvent("c08", "旧收条", "光绪二十二年沉碑"),
+            com.aicoc.core.HandoutEvent("h08", "渡口旧船票", "背面积着水渍", imgUrl),
+            com.aicoc.core.SummaryEvent(4, "SECRET_SUMMARY_NO_SPOILER"),
+        ), Seat.KP)
+        store.setSetting("opened:$gid", System.currentTimeMillis() - 5L * 86_400_000L - 5000L)
+
+        tap("返回")
+        tap("青潮长团")
+        see("距离上次游玩已过 5 天")
+        tap("查看回顾")
+        see("上次大家在青渚渡口遇到了徐老栓")
+        assertEquals(0, count(hasText("SECRET_SUMMARY_NO_SPOILER", substring = true)))
+        shot("v08-recap")
+        tap("返回")
+
+        tap("笔记")
+        type("私人笔记", "先找温医师核对药方")
+        wait("私人笔记已保存") { store.setting<String>("notes:$gid") == "先找温医师核对药方" }
+        tap("人物地点")
+        see("徐老栓")
+        see("青渚渡口")
+        shot("v08-world")
+
+        tap("线索")
+        see("渡口旧船票")
+        shot("v08-handout")
+
+        tap("搜索")
+        type("搜索记录", "船票")
+        see("命中 1 条")
+        tap("关闭")
+
+        val branch = store.branchGame(gid, 2, "青潮分支")
+        assertEquals(5, store.log(gid).size)
+        assertEquals(2, store.log(branch.id).size)
+
+        find(hasContentDescription("结团")).performClick()
+        tap("AI 提取已知事实")
+        wait("事实已提取") { count(hasText("水闸下有青石碑", substring = true)) > 0 }
+        tap("保存到战役")
+        wait("战役已更新") { store.campaign(camp.id)!!.facts.contains("水闸下有青石碑") }
     }
 }

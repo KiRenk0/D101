@@ -29,6 +29,7 @@ import com.aicoc.core.RpgSystem
 import com.aicoc.core.RuleSystem
 import com.aicoc.core.Seat
 import com.aicoc.core.data.Backup
+import com.aicoc.core.data.Campaign
 import com.aicoc.core.data.Game
 import com.aicoc.core.engine.Book
 import com.aicoc.core.engine.BookRole
@@ -47,6 +48,7 @@ class HomeScreen(app: AppModel) : Screen(app) {
     override val title = "跑团"
     override val root = Root.Play
     private val games by stored { it.games() }
+    private val campaigns by stored { it.campaigns().associateBy { c -> c.id } }
     private val hasModel by stored { it.profiles().isNotEmpty() }
     private val hasCard by stored { it.characters().isNotEmpty() }
 
@@ -58,6 +60,7 @@ class HomeScreen(app: AppModel) : Screen(app) {
             item("new") {
                 Buttons {
                     PlainBtn("新开一局", Look.Primary, icon = Icons.Add) { app.open(NewGameScreen(app)) }
+                    PlainBtn("战役", icon = Icons.Book) { app.open(CampaignsScreen(app)) }
                     PlainBtn("加入房间", icon = Icons.Group) { app.open(JoinScreen(app)) }
                 }
             }
@@ -82,10 +85,11 @@ class HomeScreen(app: AppModel) : Screen(app) {
     private fun Item(g: Game) = ListCard({ task { app.open(PlayScreen(app, HostTable.open(services, g.id))) } }) {
         val kp = if (g.seats.find { it.id == Seat.KP }?.control == Control.Ai) "AI 主持" else "我主持"
         val who = g.seats.filter { it.character != null }.joinToString("、") { it.displayName }.ifEmpty { "等待玩家" }
+        val camp = g.campaignId?.let { campaigns?.get(it)?.title }?.let { " · 战役：$it" }.orEmpty()
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
                 Text(g.title, style = MaterialTheme.typography.titleMediumEmphasized)
-                Muted("${RpgSystem.shortLabel(g.system)} · $kp · $who")
+                Muted("${RpgSystem.shortLabel(g.system)} · $kp · $who$camp")
                 Muted(DateFormat.format("M月d日 HH:mm", g.updatedAt).toString())
             }
             MoreMenu(
@@ -121,7 +125,81 @@ private class RenameScreen(app: AppModel, private val g: Game) : Screen(app) {
     }
 }
 
-class NewGameScreen(app: AppModel) : Screen(app) {
+class CampaignsScreen(app: AppModel) : Screen(app) {
+    override val title = "战役"
+    private val list by stored { it.campaigns() }
+
+    @Composable
+    override fun Actions(row: androidx.compose.foundation.layout.RowScope) = PlainBtn("新建战役", Look.Primary, icon = Icons.Add) {
+        app.open(CampaignEditScreen(app, null))
+    }
+
+    @Composable
+    override fun Content(pad: PaddingValues) {
+        val itemsList = list ?: return
+        Body(pad, 12.dp) {
+            item("hint") { Muted("把多局跑团串成一个战役：结团时沉淀已知事实、人物关系与遗留线索，下一局开局时自动带入。") }
+            if (itemsList.isEmpty()) item("empty") { Empty("还没有战役。点击“新建战役”，或在结团时保存到战役。") }
+            items(itemsList, { it.id }) { c ->
+                Panel(c.title) {
+                    Muted("${RpgSystem.shortLabel(c.system)} · 事实 ${c.facts.size} 条 · 关系 ${c.relations.size} 条 · 遗留线索 ${c.openClues.size} 条")
+                    if (c.facts.isNotEmpty()) Story(c.facts.take(2).joinToString("；"), style = MaterialTheme.typography.bodyMedium)
+                    Buttons {
+                        Btn("续开下一局", Look.Primary, Icons.Play) { app.open(NewGameScreen(app, c.id)) }
+                        PlainBtn("编辑", icon = Icons.Edit) { app.open(CampaignEditScreen(app, c)) }
+                        PlainBtn("删除", Look.Danger) {
+                            task {
+                                if (app.confirm("删除战役“${c.title}”？", "关联的存档不会被删除，只会解除关联。", "删除", true)) io { store.deleteCampaign(c.id) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+class CampaignEditScreen(app: AppModel, private val existing: Campaign?) : Screen(app) {
+    override val title = if (existing == null) "新建战役" else "编辑战役"
+    private var name by mutableStateOf(existing?.title.orEmpty())
+    private var system by mutableStateOf(existing?.system ?: app.lastSystem)
+    private var facts by mutableStateOf(existing?.facts.orEmpty().joinToString("\n"))
+    private var relations by mutableStateOf(existing?.relations.orEmpty().joinToString("\n"))
+    private var clues by mutableStateOf(existing?.openClues.orEmpty().joinToString("\n"))
+
+    private fun lines(raw: String) = raw.replace("\r\n", "\n").split('\n').map { it.trim() }.filter { it.isNotEmpty() }
+
+    @Composable
+    override fun Actions(row: androidx.compose.foundation.layout.RowScope) = Btn("保存", Look.Primary, Icons.Save) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) throw CocException("请填写战役名称")
+        val now = System.currentTimeMillis()
+        val next = (existing ?: Campaign(newId(), system = system, createdAt = now)).copy(
+            title = trimmed.take(60),
+            facts = lines(facts),
+            relations = lines(relations),
+            openClues = lines(clues),
+            updatedAt = now,
+        )
+        io { store.save(next, now) }
+        app.close(this@CampaignEditScreen)
+    }
+
+    @Composable
+    override fun Content(pad: PaddingValues) = Body(pad, 12.dp) {
+        item {
+            Panel {
+                Field("战役名称", name, placeholder = "例如：江南水脉", max = 60) { name = it }
+                if (existing == null) SystemPick(app, system) { system = it }
+                Field("已知事实（每行一条）", facts, max = 8000, lines = 4) { facts = it }
+                Field("人物关系（每行一条）", relations, max = 4000, lines = 3) { relations = it }
+                Field("遗留线索（每行一条）", clues, max = 4000, lines = 3) { clues = it }
+            }
+        }
+    }
+}
+
+class NewGameScreen(app: AppModel, private val initialCampaignId: String? = null) : Screen(app) {
     private class Slot(val n: Int, ai: Boolean) {
         var ai by mutableStateOf(ai)
         var name by mutableStateOf(if (ai) "" else "我")
@@ -131,15 +209,27 @@ class NewGameScreen(app: AppModel) : Screen(app) {
     override val title = "新开一局"
     private val allCards by stored { it.characters() }
     private val allBooks by stored { s -> s.books().map { it.copy(text = "", entries = emptyList()) } }
+    private val allCampaigns by stored { it.campaigns() }
     private val profiles by stored { it.profiles() }
     private var system by mutableStateOf(app.lastSystem)
     private var aiKp by mutableStateOf(true)
     private val slots = mutableStateListOf(Slot(1, false))
     private var name by mutableStateOf("")
     private var module by mutableStateOf("")
+    private var campaignId by mutableStateOf(initialCampaignId.orEmpty())
     private var house by mutableStateOf("")
     private var model by mutableStateOf("")
     private val chosenBooks = mutableStateListOf<String>()
+    private var initializedCamp = false
+
+    private fun fillCampaignCards(c: Campaign, cards: List<Character>) {
+        val ids = c.characterIds.filter { id -> cards.any { it.id == id && it.system == c.system } }
+        if (ids.isEmpty() || slots.any { it.card.isNotEmpty() }) return
+        slots.clear()
+        ids.take(8).forEachIndexed { i, id ->
+            slots += Slot(i + 1, !(i == 0 && aiKp)).apply { card = id }
+        }
+    }
 
     private fun identity(ai: Boolean) {
         aiKp = ai
@@ -155,8 +245,20 @@ class NewGameScreen(app: AppModel) : Screen(app) {
 
     @Composable
     override fun Content(pad: PaddingValues) {
-        val cards = (allCards ?: return).filter { it.system == system }
+        val cardsAll = allCards ?: return
+        val campsAll = allCampaigns ?: return
+        if (!initializedCamp && initialCampaignId != null) {
+            initializedCamp = true
+            campsAll.find { it.id == initialCampaignId }?.let { c ->
+                system = c.system
+                campaignId = c.id
+                fillCampaignCards(c, cardsAll)
+            }
+        }
+        val cards = cardsAll.filter { it.system == system }
         val books = (allBooks ?: return).filter { it.system == null || it.system == system }
+        val camps = campsAll.filter { it.system == system }
+        val activeCamp = camps.find { it.id == campaignId }
         val pc = RpgSystem.pc(system)
         val profiles = profiles.orEmpty()
         Body(pad) {
@@ -166,6 +268,7 @@ class NewGameScreen(app: AppModel) : Screen(app) {
                         system = it
                         for (s in slots) s.card = ""
                         module = ""
+                        campaignId = ""
                         chosenBooks.clear()
                     }
                     if (system == RuleSystem.Custom) Muted("通用规则可以玩任何掷骰方式。选用一本规则书，或在下面“给 AI 的额外要求”里写明：检定用什么骰子、怎样算成功、受伤和恢复怎么处理。")
@@ -189,6 +292,11 @@ class NewGameScreen(app: AppModel) : Screen(app) {
             item("story") {
                 Panel("故事") {
                     Pick("模组", listOf("" to if (aiKp) "无，由 AI 即兴创作" else "无") + books.filter { it.role == BookRole.Module }.map { it.id to it.title }, module) { module = it }
+                    Pick("所属战役（可选）", listOf("" to "无") + camps.map { it.id to it.title }, campaignId) { id ->
+                        campaignId = id
+                        camps.find { it.id == id }?.let { fillCampaignCards(it, cardsAll) }
+                    }
+                    if (activeCamp != null) Muted("将继承《${activeCamp.title}》：已知事实 ${activeCamp.facts.size} 条、人物关系 ${activeCamp.relations.size} 条、遗留线索 ${activeCamp.openClues.size} 条。")
                     Field("存档名称", name, placeholder = "留空则用模组名", max = 60) { name = it }
                     if (profiles.size > 1) Pick("本局模型", listOf("" to "按设置") + profiles.map { it.id to it.name }, model) { model = it }
                     Choose("故事书", books.filter { it.role == BookRole.Story })
@@ -225,9 +333,17 @@ class NewGameScreen(app: AppModel) : Screen(app) {
             newId(), name.trim().ifEmpty { books.find { it.id == module }?.title ?: "未命名的故事" },
             listOf(Seat(Seat.KP, "KP", if (aiKp) Control.Ai else Control.Local)) +
                 chosen.map { (s, c) -> Seat("p${s.n}", if (s.ai) "AI" else s.name.trim().ifEmpty { "玩家" }, if (s.ai) Control.Ai else Control.Local, c) },
-            module.ifEmpty { null }, chosenBooks.toList(), if (model.isEmpty()) emptyMap() else mapOf("kp" to model), house, now, now, system = system,
+            module.ifEmpty { null }, chosenBooks.toList(), if (model.isEmpty()) emptyMap() else mapOf("kp" to model), house, now, now,
+            system = system, campaignId = campaignId.ifEmpty { null },
         )
-        io { store.save(game) }
+        io {
+            store.save(game)
+            game.campaignId?.let { cid ->
+                store.campaign(cid)?.let { camp ->
+                    store.save(camp.copy(characterIds = (camp.characterIds + chosen.map { it.second.id }).distinct(), updatedAt = now), now)
+                }
+            }
+        }
         app.replace(PlayScreen(app, HostTable.open(services, game.id)))
     }
 }

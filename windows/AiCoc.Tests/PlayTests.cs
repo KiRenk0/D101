@@ -782,6 +782,184 @@ public class PlayTests : IDisposable
             Assert.Equal((20, 6, 7), (npc.Hp, npc.Armor, npc.HeadArmor));
         }
     });
+
+    [Fact]
+    public Task V08CampaignRecapWorldSearchBranchAndLongModule() => Pump.Run(async () =>
+    {
+        var store = NewStore();
+        // 长篇原创示例模组：独立于 InstallSamples()，幂等载入
+        store.InstallSamples();
+        Assert.Single(store.Books());
+        var set = SampleSet.Load(RuleSystem.Coc7);
+        var manor = Assert.Single(set.ExtraModules ?? []);
+        Assert.Equal("sample-manor", manor.Id);
+        Assert.True(manor.Text.Length >= 5000);
+        Assert.NotNull(manor.Index);
+        Assert.True(manor.Index!.Scenes.Count >= 6 && manor.Index.Npcs.Count >= 6 && manor.Index.Clues.Count >= 6);
+        store.InstallLongSample();
+        store.InstallLongSample();
+        Assert.Equal(2, store.Books().Count);
+        Assert.NotNull(store.Book("sample-manor"));
+
+        var shen = store.Character("sample-shen")!;
+        var gu = store.Character("sample-gu")!;
+        var camp = new Campaign
+        {
+            Id = "camp1", Title = "江南水脉", System = RuleSystem.Coc7,
+            Facts = ["耳纹与水脉异象相关"], Relations = ["温砚冰愿意协助"], OpenClues = ["丙寅秋南洋潮声"],
+        };
+        store.Save(camp);
+        store.Save(new Game
+        {
+            Id = "g08", Title = "长团局", ModuleId = "sample-manor", CampaignId = "camp1",
+            Seats =
+            [
+                new() { Id = Seat.KpId, Name = "KP", Control = Control.Ai },
+                new() { Id = "p1", Name = "我", Control = Control.Local, Character = shen },
+                new() { Id = "p2", Name = "AI", Control = Control.Ai, Character = gu },
+            ],
+        });
+        store.Save(new LlmProfile { Id = "m1", Name = "模拟", BaseUrl = "http://mock/v1", Model = "mock-1" });
+
+        var recapCalls = 0;
+        var seenRecapPrompt = "";
+        var mock = new MockLlm((r, _) =>
+        {
+            var body = string.Join('\n', r.Json["messages"]!.AsArray().Select(m => m!["content"]?.ToString() ?? ""));
+            if (body.Contains("上次讲到"))
+            {
+                recapCalls++;
+                seenRecapPrompt = body;
+                return new("上次大家在青渚渡口遇到了徐老栓。");
+            }
+            if (body.Contains("战役档案"))
+                return new("## 已知事实\n- 水闸下有青石碑\n## 人物关系\n- 徐老栓赠予铜楔\n## 遗留线索\n- 异常水样去向");
+            return new("好。");
+        });
+        var s = new Services(store, new MemorySecrets(), new(mock, new MemorySecrets()));
+        using var t = new HostTable(s, "g08");
+
+        // 私人笔记与人物地点备注
+        t.Notes = "先去诊所问问温医师";
+        t.WorldNotes = new() { Npcs = { ["神秘邮差"] = "留下半张船票" }, Places = { ["青渚渡口"] = "水在倒流" } };
+        Assert.Equal("先去诊所问问温医师", store.Setting<string>("notes:g08"));
+
+        // 造日志：公开场景/NPC/线索/手书 + 仅 KP 备注 + 摘要（用于验证无剧透）
+        await t.Session.Act("set_scene", new() { ["title"] = "青渚渡口", ["time"] = "戌时", ["description"] = "雾气初起" });
+        await t.Session.Npc("徐老栓", "别碰井边的湿绳。");
+        await t.Session.Act("give_clue", new() { ["title"] = "旧收条", ["text"] = "光绪二十二年沉碑" });
+        await t.Session.Narrate("SECRET_KP_NOTE", Visibility.Kp);
+        await t.Session.SetSummary("SECRET_SUMMARY_TEXT");
+        var img = "data:image/jpeg;base64," + Convert.ToBase64String([0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4]);
+        await t.Session.SendHandout("渡口时刻表", "泛黄的旧船票", img, Visibility.For("p1"));
+        await Assert.ThrowsAsync<CocException>(() => t.Session.SendHandout("坏图", "", "http://bad", Visibility.Public));
+
+        // 战役注入到 KP / Player 提示词
+        var kpReq = Prompts.Kp(t.Session.State, t.Library, "", new(32000, 4000), system: RuleSystem.Coc7, campaign: camp);
+        var plReq = Prompts.Player(t.Game.Seats, t.Session.Log, "p2", new(32000, 4000), RuleSystem.Coc7, camp);
+        Assert.Contains("耳纹与水脉异象相关", kpReq.System);
+        Assert.Contains("温砚冰愿意协助", plReq.System);
+        Assert.Contains("渡口时刻表", kpReq.Messages.Last().ToString() + Json.Write(kpReq));
+        Assert.DoesNotContain("渡口时刻表", Json.Write(plReq));
+        Assert.DoesNotContain("base64,", Json.Write(kpReq));
+
+        // 无剧透“上次讲到”与本地缓存
+        var prev = t.TouchOpened();
+        Assert.Equal(0, prev);
+        var now = Store.Now;
+        Assert.Equal(3, HostTable.DaysSince(now - 3L * 86_400_000L - 5000, now));
+        var localRecap = Prompts.LocalRecap(t.Game.Seats, t.Session.Log, "p1");
+        Assert.Contains("青渚渡口", localRecap);
+        Assert.Contains("渡口时刻表", localRecap);
+        Assert.DoesNotContain("SECRET_KP_NOTE", localRecap);
+        Assert.DoesNotContain("SECRET_SUMMARY_TEXT", localRecap);
+        var r1 = await t.GenerateRecap();
+        var r2 = await t.GenerateRecap();
+        Assert.Equal(r1, r2);
+        Assert.Equal(1, recapCalls);
+        Assert.DoesNotContain("SECRET_KP_NOTE", seenRecapPrompt);
+        Assert.DoesNotContain("SECRET_SUMMARY_TEXT", seenRecapPrompt);
+
+        // 战役事实提取
+        var draft = await t.ExtractCampaignFacts(camp);
+        Assert.Equal(["水闸下有青石碑"], draft.Facts);
+        Assert.Equal(["徐老栓赠予铜楔"], draft.Relations);
+        Assert.Equal(["异常水样去向"], draft.OpenClues);
+
+        // 人物与地点目录（排除 PC，不剧透，含自定义备注）
+        var world = WorldDirectory.Build(t.View.State, t.WorldNotes);
+        Assert.Contains(world, x => x.Kind == "npc" && x.Name == "徐老栓" && !x.Custom);
+        Assert.Contains(world, x => x.Kind == "npc" && x.Name == "神秘邮差" && x.Custom);
+        Assert.Contains(world, x => x.Kind == "place" && x.Name == "青渚渡口" && x.Note == "水在倒流");
+        Assert.DoesNotContain(world, x => x.Name == "沈砚秋" || x.Name == "顾长风");
+
+        // 搜索记录与导出 HTML
+        var hits = Transcript.Search(t.View.State.Events, t.View.State.Seats, "时刻表");
+        Assert.Single(hits);
+        Assert.Equal("手书", hits[0].Kind);
+        var html = Transcript.ToHtml(t.Title, t.System, t.View.State.Seats, t.View.Log, includePrivate: true);
+        Assert.Contains("data:image/jpeg;base64,", html);
+        var md = Transcript.ToMarkdown(t.Title, t.System, t.View.State.Seats, t.View.Log, includePrivate: true);
+        Assert.Contains("手书：渡口时刻表", md);
+        Assert.DoesNotContain("base64,", md);
+
+        // 存档分支（原存档不变，分支拥有独立 SettleKey）
+        var origCount = t.Session.Log.Count;
+        var branch = t.Branch(2, "青渚分支");
+        Assert.Equal(origCount, store.Log("g08").Count);
+        Assert.Equal(2, store.Log(branch.Id).Count);
+        Assert.NotEqual(store.Log("g08")[0].Id, store.Log(branch.Id)[0].Id);
+        Assert.Equal("先去诊所问问温医师", store.Setting<string>($"notes:{branch.Id}"));
+
+        // 备份 v2（含战役、笔记、人地备注、手书二进制条目）与 v1 兼容
+        var file = Backup.Export(store);
+        using (var zip = new ZipArchive(new MemoryStream(file)))
+        {
+            Assert.Contains(zip.Entries, e => e.FullName.StartsWith("handouts/", StringComparison.Ordinal) && e.FullName.EndsWith(".jpg", StringComparison.Ordinal));
+            using var sr = new StreamReader(zip.GetEntry("backup.json")!.Open());
+            var txt = sr.ReadToEnd();
+            Assert.Contains("\"version\":2", txt);
+            Assert.DoesNotContain("data:image/jpeg;base64,", txt);
+        }
+        var target = NewStore();
+        Backup.Import(target, file);
+        Assert.NotNull(target.Campaign("camp1"));
+        Assert.Equal("先去诊所问问温医师", target.Setting<string>("notes:g08"));
+        Assert.Equal("水在倒流", target.Setting<WorldNotes>("world:g08")!.Places["青渚渡口"]);
+        var importedHandout = target.Log("g08").OfType<HandoutEvent>().Single();
+        Assert.Equal(img, importedHandout.Image);
+
+        // v1 旧备份兼容
+        byte[] v1Zip;
+        using (var ms = new MemoryStream())
+        {
+            using (var z = new ZipArchive(ms, ZipArchiveMode.Create, true))
+            using (var w = new StreamWriter(z.CreateEntry("backup.json").Open()))
+                w.Write("""{"format":"aicoc-backup","version":1,"characters":[],"books":[],"games":[],"events":[],"profiles":[]}""");
+            v1Zip = ms.ToArray();
+        }
+        Assert.Equal(new ImportReport(0, 0, 0), Backup.Import(target, v1Zip));
+
+        // 联机协议 v3 手书可见性隔离
+        var sentTo = new List<(string Id, string Msg)>();
+        var save = new RoomSave { Code = "123456" };
+        var host = new RoomHost(new()
+        {
+            Save = save, SaveChanged = () => { }, Send = (id, data) => sentTo.Add((id, data)), Kick = _ => { },
+            Title = () => "联机测试", BaseSeats = () => t.Game.Seats, Seats = () => t.Session.State.Seats, Log = () => t.Session.Log, Busy = () => false,
+            Approve = (_, _, _) => Task.FromResult(true), Assign = (_, _, _) => Task.CompletedTask, Act = (_, _) => Task.CompletedTask,
+        });
+        save.Tokens["tok-p1"] = new("甲", "p1");
+        save.Tokens["tok-p2"] = new("乙", "p2");
+        host.Connect("c1", "127.0.0.1");
+        host.Connect("c2", "127.0.0.1");
+        await host.Message("c1", Json.Write<GuestMsg>(new JoinMsg(GuestMsg.Version, "123456", "甲", "tok-p1")));
+        await host.Message("c2", Json.Write<GuestMsg>(new JoinMsg(GuestMsg.Version, "123456", "乙", "tok-p2")));
+        var c1Welcome = sentTo.Last(x => x.Id == "c1").Msg;
+        var c2Welcome = sentTo.Last(x => x.Id == "c2").Msg;
+        Assert.Contains("渡口时刻表", c1Welcome);
+        Assert.DoesNotContain("渡口时刻表", c2Welcome);
+    });
 }
 
 internal static class FallbackTestExt

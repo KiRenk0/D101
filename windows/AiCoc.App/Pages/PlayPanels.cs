@@ -1,5 +1,7 @@
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using System.Windows.Threading;
+using AiCoc.Core.Data;
 using AiCoc.Core.Engine;
 using AiCoc.Core.Net;
 using QRCoder;
@@ -155,11 +157,166 @@ public sealed class CluesPanel : SidePanel
     {
         _body.Children.Clear();
         var shared = !_t.IsKp && _t.Mine.Count > 1;
-        if (v.State.Clues.Count == 0) _body.Children.Add(Ui.Muted("还没有发现线索。"));
+        if (_t is HostTable ht)
+            _body.Children.Add(Ui.Right(Ui.Btn("发手书", () => PlayDialogs.SendHandout(ht), Look.Primary, Icon.Image24).Enabled(!_t.Busy)));
+        if (v.State.Handouts.Count > 0)
+        {
+            _body.Children.Add(Ui.Text("手书", 14, true));
+            foreach (var h in v.State.Handouts)
+            {
+                if (shared && !h.Vis.IsPublic)
+                {
+                    _body.Children.Add(Ui.Note(Ui.Col(4, Ui.Head(h.Title, 15), Ui.Muted("这是私人手书，请在对话中由本人查看。"))));
+                    continue;
+                }
+                var img = Ui.DecodeDataUrl(h.Image) is { } bmp ? new Image { Source = bmp, MaxHeight = 160, Stretch = Stretch.Uniform, Cursor = System.Windows.Input.Cursors.Hand } : null;
+                if (img is not null) img.MouseLeftButtonUp += (_, _) => _ = PlayDialogs.ViewHandout(h);
+                _body.Children.Add(Ui.Note(Ui.Col(6, Ui.Head(h.Title, 15), img, h.Caption.Length > 0 ? Ui.Text(h.Caption, 13).Story() : null,
+                    _t.IsKp && !h.Vis.IsPublic ? Ui.Muted("并非所有人可见", 12) : null)));
+            }
+        }
+        if (v.State.Clues.Count > 0 && v.State.Handouts.Count > 0) _body.Children.Add(Ui.Text("线索", 14, true));
+        if (v.State.Clues.Count == 0 && v.State.Handouts.Count == 0) _body.Children.Add(Ui.Muted("还没有发现线索或收到手书。"));
         foreach (var c in v.State.Clues)
             _body.Children.Add(Ui.Note(Ui.Col(4, Ui.Head(c.Title, 15), shared && !c.Vis.IsPublic ? Ui.Muted("这是私人线索，请在对话中由本人查看。") : Ui.Text(c.Text).Story(),
                 _t.IsKp && !c.Vis.IsPublic ? Ui.Muted("并非所有人可见", 12) : null)));
     }
+}
+
+/// <summary>人物与地点目录：自动从可见记录提取，可加私人备注与手动条目。</summary>
+public sealed class WorldPanel : SidePanel
+{
+    private readonly Table _t;
+    private readonly Action<string> _find;
+    private readonly VStack _body = new() { Spacing = 10 };
+    public override UIElement View { get; }
+
+    public WorldPanel(Table t, Action<string> find)
+    {
+        _t = t;
+        _find = find;
+        View = Pad(_body);
+    }
+
+    public override void Update(View v)
+    {
+        _body.Children.Clear();
+        var items = WorldDirectory.Build(v.State, _t.WorldNotes);
+        _body.Children.Add(Ui.Row(Ui.Muted("自动从可见记录整理", 12).Grow(100), Ui.Btn("添加记录", () => Edit(null, "npc"), icon: Icon.Add24)));
+        if (items.Count == 0)
+        {
+            _body.Children.Add(Ui.Muted("还没有登场的人物或地点。"));
+            return;
+        }
+        void Group(string label, string kind)
+        {
+            var list = items.Where(x => x.Kind == kind).ToList();
+            if (list.Count == 0) return;
+            _body.Children.Add(Ui.Text($"{label}（{list.Count}）", 14, true));
+            foreach (var it in list)
+            {
+                var meta = it.Custom ? "手动记录" : $"{it.Summary} · 出现 {it.Count} 次";
+                var btns = Ui.Row(
+                    Ui.Btn("备注", () => Edit(it.Name, kind, it.Note)),
+                    it.Custom ? null : Ui.Btn("查找", () => _find(it.Name)),
+                    it.Custom ? Ui.IconBtn(Icon.Delete24, $"删除{it.Name}", () =>
+                    {
+                        var cur = _t.WorldNotes;
+                        var next = kind == "npc"
+                            ? cur with { Npcs = cur.Npcs.Where(p => p.Key != it.Name).ToDictionary() }
+                            : cur with { Places = cur.Places.Where(p => p.Key != it.Name).ToDictionary() };
+                        _t.WorldNotes = next;
+                        Update(_t.View);
+                        return Task.CompletedTask;
+                    }) : null);
+                _body.Children.Add(Ui.Box(Ui.Col(4, Ui.Head(it.Name, 15), Ui.Muted(meta, 12), it.Note.Length > 0 ? Ui.Text(it.Note, 13).Story() : null, btns), "Panel2", null, 12, 6));
+            }
+        }
+        Group("人物", "npc");
+        Group("地点", "place");
+    }
+
+    private async Task Edit(string? initialName, string kind, string initialNote = "")
+    {
+        var name = initialName ?? "";
+        var note = initialNote;
+        var curKind = kind;
+        await Shell.Current.Dialog(initialName is null ? "添加人物或地点" : $"备注：{initialName}", Ui.Col(12,
+            initialName is null ? Ui.Field("类型", Ui.Segments([new("npc", "人物"), new("place", "地点")], curKind, k => curKind = k)) : null,
+            initialName is null ? Ui.Field("名称", Ui.Input(name, v => name = v, max: 60)) : null,
+            Ui.Field("备注", Ui.Input(note, v => note = v, "仅保存在本机", 1000, true))),
+            "保存", () =>
+            {
+                var n = name.Trim();
+                if (n.Length == 0) throw new CocException("请填写名称");
+                var cur = _t.WorldNotes;
+                if (curKind == "npc")
+                {
+                    var d = new Dictionary<string, string>(cur.Npcs);
+                    if (note.Trim().Length == 0 && initialName is not null) d.Remove(n);
+                    else d[n] = note.Trim();
+                    _t.WorldNotes = cur with { Npcs = d };
+                }
+                else
+                {
+                    var d = new Dictionary<string, string>(cur.Places);
+                    if (note.Trim().Length == 0 && initialName is not null) d.Remove(n);
+                    else d[n] = note.Trim();
+                    _t.WorldNotes = cur with { Places = d };
+                }
+                Update(_t.View);
+                return Task.CompletedTask;
+            }, 460, "取消");
+    }
+}
+
+/// <summary>每局一份的私人笔记，停顿后自动保存到本机。</summary>
+public sealed class NotesPanel : SidePanel
+{
+    private readonly Table _t;
+    private readonly UiTextBox _box;
+    private readonly TextBlock _status;
+    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(800) };
+    private string _saved;
+
+    public override UIElement View { get; }
+
+    public NotesPanel(Table t)
+    {
+        _t = t;
+        _saved = t.Notes;
+        _status = Ui.Muted(_saved.Length > 0 ? "已自动保存" : "仅自己可见，不会发给模型或其他玩家", 12);
+        _box = Ui.Input(_saved, _ =>
+        {
+            _status.Text = "正在保存…";
+            _timer.Stop();
+            _timer.Start();
+        }, "随手记下怀疑、人名、推理或待办…", 30000, true).Name("私人笔记").Story();
+        _box.MaxHeight = double.PositiveInfinity;
+        _box.VerticalAlignment = VerticalAlignment.Stretch;
+        _timer.Tick += (_, _) => Flush();
+        var g = new Grid { Margin = new(14, 4, 14, 14) };
+        g.RowDefinitions.Add(new());
+        g.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        Grid.SetRow(_box, 0);
+        Grid.SetRow(_status, 1);
+        _status.Margin = new(2, 6, 0, 0);
+        g.Children.Add(_box);
+        g.Children.Add(_status);
+        View = g;
+    }
+
+    public void Flush()
+    {
+        _timer.Stop();
+        var cur = _box.Text;
+        if (cur == _saved) return;
+        _t.Notes = cur;
+        _saved = cur;
+        _status.Text = "已自动保存";
+    }
+
+    public override void Update(View v) { }
 }
 
 public sealed class ModulePanel : SidePanel
@@ -650,36 +807,113 @@ internal static class PlayDialogs
         var s = t.View.State;
         var seats = s.Seats.Where(x => x.Character is not null && (t.Mine.Contains(x.Id) || (t is HostTable && x.Control == SeatControl.Ai)));
         var coc = t.System == RuleSystem.Coc7;
-        return Shell.Current.Dialog(coc ? "结团与幕后成长" : "结团", Ui.Col(12, [
+        var children = new List<UIElement?>
+        {
             Ui.Text(coc ? "对这一局成功用过的技能做成长检定，并把生命、理智、幸运、物品写回角色卡。" : $"把生命、资源和物品写回角色卡。{(t.System == RuleSystem.Dnd5e ? "需要升级时，请到角色卡里点“升一级”。" : "")}"),
             Ui.Muted("只合并这一局的变化，开局后在角色卡里改过的内容会保留。存档也会保留，可以继续玩；再次结算时只算新增的变化。"),
-            .. seats.Select(x =>
+        };
+        foreach (var x in seats)
+        {
+            var st = s.Status[x.Id];
+            var (stats, result) = (Ui.Muted(""), Ui.Muted(""));
+            UiButton settle = null!;
+            // 关掉再打开时也从角色卡上的记录显示，不会忘记结算过
+            void Show()
             {
-                var st = s.Status[x.Id];
-                var (stats, result) = (Ui.Muted(""), Ui.Muted(""));
-                UiButton settle = null!;
-                // 关掉再打开时也从角色卡上的记录显示，不会忘记结算过
-                void Show()
-                {
-                    var now = Sheet.Settled(x.Character!, st, Program.Services.Store.Character(x.Character!.Id), t.SettleKey);
-                    stats.Text = !coc ? $"生命 {st.Hp}　{string.Join("　", (st.Rpg?.Resources ?? []).Select(p => $"{p.Key} {p.Value}"))}"
-                        : $"生命 {st.Hp}　理智 {st.San}　幸运 {st.Luck}{(now.Pending.Count > 0 ? $"\n可成长：{string.Join('、', now.Pending)}" : "")}";
-                    var grown = now.Lines.Select(l => $"\n{l.Skill}：掷 {l.Roll}，{(l.After > l.Before ? $"{l.Before} → {l.After}" : "没有提升")}");
-                    result.Text = t.SettleKey.Length == 0 ? "这一局还没有开始。" : !now.Settled ? ""
-                        : $"已写回角色卡{(coc && now.Lines.Count == 0 && now.Pending.Count == 0 ? "，没有需要成长的技能" : "")}。{string.Concat(grown)}{(now.Changed ? "\n之后又有新的变化，可以再次结算。" : "")}";
-                    result.Visibility = result.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-                    settle.Visibility = now.Changed && t.SettleKey.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-                }
-                settle = Ui.Btn("结算", () =>
-                {
-                    var store = Program.Services.Store;
-                    store.Save(Sheet.Settle(x.Character!, st, latest: store.Character(x.Character!.Id), game: t.SettleKey).Character);
-                    Show();
-                }, Look.Primary);
+                var now = Sheet.Settled(x.Character!, st, Program.Services.Store.Character(x.Character!.Id), t.SettleKey);
+                stats.Text = !coc ? $"生命 {st.Hp}　{string.Join("　", (st.Rpg?.Resources ?? []).Select(p => $"{p.Key} {p.Value}"))}"
+                    : $"生命 {st.Hp}　理智 {st.San}　幸运 {st.Luck}{(now.Pending.Count > 0 ? $"\n可成长：{string.Join('、', now.Pending)}" : "")}";
+                var grown = now.Lines.Select(l => $"\n{l.Skill}：掷 {l.Roll}，{(l.After > l.Before ? $"{l.Before} → {l.After}" : "没有提升")}");
+                result.Text = t.SettleKey.Length == 0 ? "这一局还没有开始。" : !now.Settled ? ""
+                    : $"已写回角色卡{(coc && now.Lines.Count == 0 && now.Pending.Count == 0 ? "，没有需要成长的技能" : "")}。{string.Concat(grown)}{(now.Changed ? "\n之后又有新的变化，可以再次结算。" : "")}";
+                result.Visibility = result.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+                settle.Visibility = now.Changed && t.SettleKey.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            }
+            settle = Ui.Btn("结算", () =>
+            {
+                var store = Program.Services.Store;
+                store.Save(Sheet.Settle(x.Character!, st, latest: store.Character(x.Character!.Id), game: t.SettleKey).Character);
                 Show();
-                return Ui.Line(Ui.Col(4, Ui.Head(x.DisplayName, 15), stats, result), settle);
-            }),
-        ]));
+            }, Look.Primary);
+            Show();
+            children.Add(Ui.Line(Ui.Col(4, Ui.Head(x.DisplayName, 15), stats, result), settle));
+        }
+        if (t is HostTable host)
+        {
+            var store = Program.Services.Store;
+            var camps = store.Campaigns().Where(c => c.System == host.System).ToList();
+            var targetId = host.Game.CampaignId ?? "";
+            var curCamp = camps.Find(c => c.Id == targetId);
+            var newName = Ui.Input(curCamp is null ? $"{host.Title}战役" : "", _ => { }, "新建战役名称", 60);
+            newName.Visibility = curCamp is null ? Visibility.Visible : Visibility.Collapsed;
+            var factsBox = Ui.Input(string.Join('\n', curCamp?.Facts ?? []), _ => { }, "每行一条", 8000, true).Name("已知事实");
+            var relsBox = Ui.Input(string.Join('\n', curCamp?.Relations ?? []), _ => { }, "每行一条", 4000, true).Name("人物关系");
+            var cluesBox = Ui.Input(string.Join('\n', curCamp?.OpenClues ?? []), _ => { }, "每行一条", 4000, true).Name("遗留线索");
+            static List<string> Lines(string raw) => [.. raw.ReplaceLineEndings("\n").Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0)];
+            children.Add(Ui.Panel("战役延续（已知事实）", null,
+                Ui.Muted("把本局结果沉淀到战役里，供下一局开局带入。生成后请核对并删改再保存。", 12),
+                Ui.Field("保存到", Ui.Select(camps.Select(c => new Option(c.Id, c.Title)).Prepend(new("", "新建战役")), targetId, id =>
+                {
+                    targetId = id;
+                    curCamp = camps.Find(c => c.Id == id);
+                    newName.Visibility = curCamp is null ? Visibility.Visible : Visibility.Collapsed;
+                    if (curCamp is not null)
+                    {
+                        factsBox.Text = string.Join('\n', curCamp.Facts);
+                        relsBox.Text = string.Join('\n', curCamp.Relations);
+                        cluesBox.Text = string.Join('\n', curCamp.OpenClues);
+                    }
+                })),
+                newName,
+                Ui.Btn("AI 提取已知事实", async () =>
+                {
+                    var draft = await host.ExtractCampaignFacts(curCamp);
+                    factsBox.Text = string.Join('\n', draft.Facts);
+                    relsBox.Text = string.Join('\n', draft.Relations);
+                    cluesBox.Text = string.Join('\n', draft.OpenClues);
+                }, icon: Icon.Sparkle24, busy: "提取中…"),
+                Ui.Field("已知事实", factsBox),
+                Ui.Field("人物关系", relsBox),
+                Ui.Field("遗留线索", cluesBox),
+                Ui.Right(Ui.Btn("保存到战役", () =>
+                {
+                    var now = Store.Now;
+                    var charIds = host.View.State.Seats.Select(x => x.Character?.Id).OfType<string>();
+                    Campaign next;
+                    if (curCamp is { } ex)
+                    {
+                        next = ex with
+                        {
+                            Facts = Lines(factsBox.Text),
+                            Relations = Lines(relsBox.Text),
+                            OpenClues = Lines(cluesBox.Text),
+                            CharacterIds = [.. ex.CharacterIds.Concat(charIds).Distinct()],
+                            UpdatedAt = now,
+                        };
+                    }
+                    else
+                    {
+                        var title = newName.Text.Trim();
+                        if (title.Length == 0) throw new CocException("请填写新战役名称");
+                        next = new Campaign
+                        {
+                            Id = Guid.NewGuid().ToString(),
+                            Title = title.Length > 60 ? title[..60] : title,
+                            System = host.System,
+                            Facts = Lines(factsBox.Text),
+                            Relations = Lines(relsBox.Text),
+                            OpenClues = Lines(cluesBox.Text),
+                            CharacterIds = [.. charIds.Distinct()],
+                            CreatedAt = now,
+                            UpdatedAt = now,
+                        };
+                    }
+                    store.Save(next, now);
+                    host.UpdateGame(host.Game with { CampaignId = next.Id });
+                    Shell.Current.Toast($"已保存到战役《{next.Title}》");
+                }, Look.Primary, Icon.Save24))));
+        }
+        return Shell.Current.Dialog(coc ? "结团与幕后成长" : "结团", Ui.Col(12, children), width: 620);
     }
 
     public static async Task CorrectStatus(HostTable t, Seat seat)
@@ -770,10 +1004,12 @@ internal static class PlayDialogs
         var g = t.Game;
         var title = g.Title;
         var module = g.ModuleId ?? "";
+        var campaign = g.CampaignId ?? "";
         var house = g.House;
         var selected = new HashSet<string>(g.BookIds);
         var models = new Dictionary<string, string>(g.Models);
         var books = Program.Services.Store.Books().Where(b => b.System is null || b.System == g.System).ToList();
+        var camps = Program.Services.Store.Campaigns().Where(c => c.System == g.System).ToList();
         var profiles = Program.Services.Store.Profiles();
         var stories = books.Where(b => b.Role == BookRole.Story).ToList();
         var rules = books.Where(b => b.Role == BookRole.Rules).ToList();
@@ -792,15 +1028,87 @@ internal static class PlayDialogs
             Ui.Field("存档名称", Ui.Input(title, v => title = v, max: 60)),
             profiles.Count > 0 ? Ui.Fields(ModelField("kp", "KP 模型"), ModelField("player", "AI 队友模型"), ModelField("summary", "摘要模型"), ModelField("fallback", "备用模型")) : null,
             Ui.Field("模组", Ui.Select(books.Where(b => b.Role == BookRole.Module).Select(b => new Option(b.Id, b.Title)).Prepend(new("", "无")), module, v => module = v)),
+            Ui.Field("所属战役", Ui.Select(camps.Select(c => new Option(c.Id, c.Title)).Prepend(new("", "无")), campaign, v => campaign = v)),
             Choose("规则书", rules),
             Choose("故事书", stories),
             Ui.Field("给 AI 的额外要求", Ui.Input(house, v => house = v, max: 4000, multiline: true))),
             "保存", () =>
             {
-                t.UpdateGame(g with { Title = title, ModuleId = module.Length > 0 ? module : null, BookIds = [.. selected], Models = models, House = house });
+                t.UpdateGame(g with { Title = title, ModuleId = module.Length > 0 ? module : null, CampaignId = campaign.Length > 0 ? campaign : null, BookIds = [.. selected], Models = models, House = house });
                 Shell.Current.Toast("本局设置已保存，下一轮起生效");
                 return Task.CompletedTask;
             }, 600, "取消");
+    }
+
+    public static async Task Recap(HostTable t)
+    {
+        var text = Ui.Rich("正在整理玩家视角的回顾…", 14);
+        async Task Load(bool force)
+        {
+            text.Text = "正在整理玩家视角的回顾…";
+            var r = await t.GenerateRecap(force);
+            Ui.SetRich(text, r);
+        }
+        _ = Ui.Attempt(() => Load(false));
+        await Shell.Current.Dialog("上次讲到", Ui.Col(12,
+            Ui.Muted("仅基于玩家已亲身经历的可见记录生成，不包含 KP 摘要、模组内幕或隐藏信息。"),
+            Ui.Box(text, "Panel2", null, 14, 6),
+            Ui.Right(Ui.Btn("重新生成", () => Load(true), icon: Icon.ArrowClockwise24, busy: "生成中…"))), width: 580);
+    }
+
+    public static async Task SendHandout(HostTable t)
+    {
+        var title = "";
+        var caption = "";
+        var to = "public";
+        var image = "";
+        var preview = new Image { MaxHeight = 200, Stretch = Stretch.Uniform, Visibility = Visibility.Collapsed };
+        var hint = Ui.Muted("尚未选择图片（支持 PNG / JPG / WebP / BMP，自动缩放至长边 1600px）", 12);
+        await Shell.Current.Dialog("发放图片手书", Ui.Col(12,
+            Ui.Row(Ui.Btn("选择图片", () =>
+            {
+                var files = Ui.PickFiles("选择手书图片", [".png", ".jpg", ".jpeg", ".webp", ".bmp"]);
+                if (files.Length == 0) return;
+                image = Ui.MakeHandout(File.ReadAllBytes(files[0]));
+                preview.Source = Ui.DecodeDataUrl(image);
+                preview.Visibility = Visibility.Visible;
+                hint.Text = $"已选择：{Path.GetFileName(files[0])}";
+                if (title.Length == 0) title = Path.GetFileNameWithoutExtension(files[0]);
+            }, icon: Icon.Image24), hint.Grow(180)),
+            preview,
+            Ui.Field("手书标题", Ui.Input(title, v => title = v, "例如：旧收条、老水闸草图", 80)),
+            Ui.Field("说明文字（可选）", Ui.Input(caption, v => caption = v, "给玩家的提示", 1000, true)),
+            Ui.Field("发给谁", Ui.Select([new("public", "所有人"), new("kp", "仅自己"), .. Core.Engine.Actions.Investigators(t.Session.State).Select(x => new Option(x.Id, $"只给 {x.DisplayName}"))], to, v => to = v))),
+            "发放", async () =>
+            {
+                if (image.Length == 0) throw new CocException("请先选择一张图片");
+                var vis = to switch { "public" => Vis.Public, "kp" => Vis.Kp, _ => Vis.For(to) };
+                await t.Session.SendHandout(title, caption, image, vis);
+                Shell.Current.Toast("手书已发放");
+            }, 540, "取消");
+    }
+
+    public static Task ViewHandout(HandoutEvent h)
+    {
+        var img = Ui.DecodeDataUrl(h.Image) is { } bmp ? new Image { Source = bmp, Stretch = Stretch.Uniform, MaxHeight = 640 } : null;
+        return Shell.Current.Dialog(h.Title, Ui.Col(10, img, h.Caption.Length > 0 ? Ui.Text(h.Caption, 14).Story() : null), width: 760);
+    }
+
+    public static async Task Branch(HostTable t, GameEvent ev)
+    {
+        var name = $"{t.Title}（分支）";
+        if (name.Length > 60) name = name[..60];
+        Game? created = null;
+        await Shell.Current.Dialog("从这里分支存档", Ui.Col(12,
+            Ui.Muted($"将复制截止到第 {ev.Seq} 条记录的内容为新存档，原存档完全保留不动。"),
+            Ui.Field("新存档名称", Ui.Input(name, v => name = v, max: 60))),
+            "创建分支", () =>
+            {
+                created = t.Branch(ev.Seq, name);
+                return Task.CompletedTask;
+            }, 460, "取消");
+        if (created is { } b && await Shell.Current.Confirm($"已创建分支“{b.Title}”", "是否立即切换到新分支继续游玩？", "立即打开"))
+            Shell.Current.Replace(new PlayPage(new HostTable(Program.Services, b.Id)));
     }
 
     public static async Task Summary(HostTable t)

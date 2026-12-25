@@ -1,7 +1,9 @@
 package com.aicoc.app
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -51,7 +54,9 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -69,6 +74,7 @@ import com.aicoc.core.Control
 import com.aicoc.core.Difficulty
 import com.aicoc.core.GameEvent
 import com.aicoc.core.GameState
+import com.aicoc.core.HandoutEvent
 import com.aicoc.core.Level
 import com.aicoc.core.MessageEvent
 import com.aicoc.core.Outcome
@@ -113,8 +119,20 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
     private var pushText by mutableStateOf("")
     private var count by mutableIntStateOf(200)
     private var stick by mutableStateOf(true)
+    private var searching by mutableStateOf(false)
+    private var searchQuery by mutableStateOf("")
+    private var highlightedId by mutableStateOf<String?>(null)
+    private var jumpToId by mutableStateOf<String?>(null)
+    private var recapDays by mutableIntStateOf(0)
+    private var recapDismissed by mutableStateOf(false)
     private val composer = Composer(this) { stick = true }
     private val sheet = SheetPanel(this)
+    private val worldPanel = WorldPanel(this) { q ->
+        searchQuery = q
+        searching = true
+        tab = "talk"
+    }
+    private val notesPanel = NotesPanel(this)
     private val toolsPanel = host?.let { KpTools(this, it) }
     private val seatsPanel = host?.let { SeatsPanel(this, it) }
     private val modulePanel = host?.let { ModulePanel(this, it) }
@@ -129,6 +147,8 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
             if (isKp && toolsPanel != null) add(SideTab("tools", "主持") { toolsPanel.View() })
             add(SideTab("sheet", "角色") { sheet.View() })
             add(SideTab("clues", "线索") { CluesPanel(this@PlayScreen) })
+            add(SideTab("world", "人物地点") { worldPanel.View() })
+            add(SideTab("notes", "笔记") { notesPanel.View() })
             if (seatsPanel != null) add(SideTab("seats", "座位") { seatsPanel.View() })
             if (isKp && modulePanel != null && helperPanel != null) {
                 add(SideTab("module", "模组") { modulePanel.View() })
@@ -139,6 +159,12 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
     private var tab by mutableStateOf("talk")
 
     init {
+        host?.let { h ->
+            scope.launch {
+                val prev = io { h.touchOpened() }
+                recapDays = HostTable.daysSince(prev, System.currentTimeMillis())
+            }
+        }
         scope.launch { t.changes.collect { tick++ } }
         scope.launch { t.notices.collect { app.say(it) } }
         // 需要玩家掷骰时，自动回到对话
@@ -175,16 +201,22 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
     override fun closed() {
         app.setGenerating(false)
         composer.save()
+        notesPanel.flush()
         t.close()
     }
 
     @Composable
     override fun Actions(row: RowScope) {
+        IconBtn(Icons.Search, "搜索") {
+            searching = !searching
+            if (searching) tab = "talk"
+        }
         IconBtn(Icons.Flag, "结团") { app.open(EndScreen(app, this)) }
         MoreMenu(
             "更多",
             buildList {
                 host?.let { h ->
+                    add("上次讲到" to { app.open(RecapScreen(app, h)) })
                     add("用量统计" to { app.open(UsageScreen(app, h)) })
                     add("本局设置" to { app.open(GameSettingsScreen(app, h)) })
                     add("前情摘要" to {
@@ -251,12 +283,54 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
 
     @Composable
     private fun Banner() {
+        val h = host
+        if (h != null && !recapDismissed && recapDays >= 2 && view.log.isNotEmpty()) {
+            Note(Modifier.padding(12.dp, 4.dp)) {
+                Text("距离上次游玩已过 $recapDays 天，要看看“上次讲到”吗？")
+                Buttons {
+                    PlainBtn("查看回顾", Look.Primary) { app.open(RecapScreen(app, h)) }
+                    PlainBtn("关闭", Look.Text) { recapDismissed = true }
+                }
+            }
+        }
         val text = denied?.let { "已离开房间：$it" } ?: if (offline) "与房主断开了连接，正在重连…" else return
         Note(Modifier.padding(12.dp, 4.dp), LocalCoc.current.danger) { Text(text) }
     }
 
     @Composable
     private fun ColumnScope.Talk() {
+        if (searching) {
+            val shared = !t.isKp && t.mine.size > 1
+            val hits = if (searchQuery.isBlank()) emptyList() else com.aicoc.core.data.Transcript.search(view.state.events, view.state.seats, searchQuery, shared, opened.toSet())
+            Column(Modifier.fillMaxWidth().padding(12.dp, 6.dp), Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) {
+                        Field("搜索记录", searchQuery, placeholder = "对话、线索、场景、手书…", max = 100) { searchQuery = it }
+                    }
+                    PlainBtn("关闭", Look.Text) { searching = false }
+                }
+                if (searchQuery.isNotBlank()) {
+                    Muted("命中 ${hits.size} 条")
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 180.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        items(hits.take(30), { "hit-${it.eventId}" }) { hit ->
+                            Tile(Modifier.clickable {
+                                val idx = rows.indexOfFirst { it.event.id == hit.eventId }
+                                if (idx >= 0) {
+                                    if (idx >= count) count = idx + 50
+                                    stick = false
+                                    highlightedId = hit.eventId
+                                    jumpToId = hit.eventId
+                                }
+                            }) {
+                                Muted("${hit.kind} · #${hit.seq}")
+                                Text(hit.preview, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalDivider()
+        }
         // 打字时让出空间给对话
         val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
         if (!typing) Party(view.state)
@@ -390,6 +464,24 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
         }
         val draft = draft?.takeIf { !it.private }
         val err = if (!busy) lastError else null
+        LaunchedEffect(jumpToId, rows.size, count) {
+            val target = jumpToId ?: return@LaunchedEffect
+            val rowIdx = rows.indexOfFirst { it.event.id == target }
+            if (rowIdx >= 0) {
+                var offset = 0
+                if (busy && draft == null && gates.isEmpty()) offset++
+                if (err != null && host != null) offset++
+                offset += gates.size
+                if (draft != null) offset++
+                following = true
+                try {
+                    list.scrollToItem(offset + rowIdx)
+                } finally {
+                    following = false
+                }
+            }
+            jumpToId = null
+        }
         var elapsed by remember { mutableIntStateOf(0) }
         val prog = progress
         LaunchedEffect(busy, prog?.startedAt) {
@@ -480,8 +572,14 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
         }
         var menu by remember { mutableStateOf(false) }
         val copyText = com.aicoc.core.data.Transcript.plain(ev, s.seats)
-        Box(Modifier.fillMaxWidth().combinedClickable(onLongClickLabel = "操作", onLongClick = { menu = true }) {}) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        val isHit = highlightedId == ev.id
+        Surface(
+            Modifier.fillMaxWidth().combinedClickable(onLongClickLabel = "操作", onLongClick = { menu = true }) {},
+            color = Color.Transparent,
+            shape = MaterialTheme.shapes.medium,
+            border = if (isHit) BorderStroke(2.dp, LocalCoc.current.mark) else null,
+        ) {
+            Column(Modifier.padding(if (isHit) 4.dp else 0.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 EventBody(row, s, ::who)
                 if (ev.vis != Visibility.Public) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(if (seats == null) "仅 KP 可见" else "仅 $only 可见", color = LocalCoc.current.mark, style = MaterialTheme.typography.labelMedium)
@@ -493,6 +591,21 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
                     menu = false
                     app.copyText(copyText)
                     app.say("已复制")
+                })
+                if (host != null) DropdownMenuItem({ Text("从这里分支") }, {
+                    menu = false
+                    task {
+                        var bName = "${host.title}（分支）".take(60)
+                        if (!app.confirm("从这里分支存档", "将复制截止到第 ${ev.seq} 条记录的内容为新存档，原存档完全保留。", "创建分支") {
+                                Field("新存档名称", bName, max = 60) { bName = it }
+                            }
+                        ) return@task
+                        val created = io { host.branch(ev.seq, bName) }
+                        if (app.confirm("已创建分支“${created.title}”", "是否立即切换到新分支继续游玩？", "立即打开")) {
+                            val next = HostTable.open(services, created.id)
+                            app.replace(PlayScreen(app, next))
+                        }
+                    }
                 })
                 if (host != null) DropdownMenuItem({ Text("撤回到这里之前") }, {
                     menu = false
@@ -547,6 +660,21 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
             is ClueEvent -> Note {
                 Strong("发现线索　${e.title}")
                 Story(e.text)
+            }
+            is HandoutEvent -> Note {
+                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                    Strong("手书　${e.title}", Modifier.weight(1f))
+                    PlainBtn("查看大图", Look.Text, icon = Icons.Image) { app.open(HandoutViewScreen(app, e)) }
+                }
+                val bmp = remember(e.image) { decodeAvatar(e.image)?.asImageBitmap() }
+                if (bmp != null) {
+                    Image(
+                        bmp, e.title,
+                        Modifier.fillMaxWidth().heightIn(max = 220.dp).clickable { app.open(HandoutViewScreen(app, e)) },
+                        contentScale = ContentScale.Fit,
+                    )
+                }
+                if (e.caption.isNotEmpty()) Story(e.caption, style = MaterialTheme.typography.bodyMedium)
             }
             is SceneEvent -> Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally) {
                 HorizontalDivider()

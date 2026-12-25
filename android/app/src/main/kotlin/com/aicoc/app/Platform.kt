@@ -201,3 +201,37 @@ fun decodeAvatar(url: String): Bitmap? = try {
 } catch (_: IllegalArgumentException) {
     null
 }
+
+/** 缩放并压缩手书图片（保持长宽比，长边最多 1600px），返回 data:image/jpeg;base64,... */
+fun makeHandout(data: ByteArray): String {
+    val maxSide = 1600
+    val src = try {
+        if (Build.VERSION.SDK_INT >= 28) ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(data))) { d, info, _ ->
+            d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            val longest = maxOf(info.size.width, info.size.height)
+            if (longest > maxSide) d.setTargetSampleSize(maxOf(1, longest / maxSide))
+        } else {
+            val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(data, 0, data.size, o)
+            val longest = maxOf(o.outWidth, o.outHeight)
+            if (longest > maxSide) o.inSampleSize = maxOf(1, longest / maxSide)
+            o.inJustDecodeBounds = false
+            BitmapFactory.decodeByteArray(data, 0, data.size, o)
+        }
+    } catch (_: IOException) {
+        null
+    } ?: throw CocException("无法读取这张图片")
+    val longest = maxOf(src.width, src.height)
+    val scaled = if (longest > maxSide) {
+        val ratio = maxSide.toFloat() / longest
+        Bitmap.createScaledBitmap(src, maxOf(1, (src.width * ratio).toInt()), maxOf(1, (src.height * ratio).toInt()), true)
+    } else src
+    fun encode(q: Int): String {
+        val bytes = ByteArrayOutputStream().also { scaled.compress(Bitmap.CompressFormat.JPEG, q, it) }.toByteArray()
+        return "data:image/jpeg;base64,${Base64.encodeToString(bytes, Base64.NO_WRAP)}"
+    }
+    var url = encode(85)
+    if (url.length > 1_100_000) url = encode(72)
+    if (url.length > 1_600_000) throw CocException("图片压缩后仍然过大，请换一张分辨率更低的图片")
+    return url
+}

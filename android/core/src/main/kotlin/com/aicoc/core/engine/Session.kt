@@ -1,6 +1,7 @@
 package com.aicoc.core.engine
 
 import com.aicoc.core.*
+import com.aicoc.core.data.Campaign
 import com.aicoc.core.llm.AssistantMessage
 import com.aicoc.core.llm.ChatMessage
 import com.aicoc.core.llm.ChatRequest
@@ -50,6 +51,7 @@ class SessionOptions(
     val onDraft: (Draft?) -> Unit = {},
     val onProgress: (TurnProgress?) -> Unit = {},
     val system: RuleSystem = RuleSystem.Coc7,
+    val campaign: Campaign? = null,
 )
 
 /** 一局游戏的回合流程。所有方法都在同一线程（界面线程）调用。 */
@@ -60,6 +62,7 @@ class Session(private val o: SessionOptions) {
 
     private var library = o.library
     private var house = o.house
+    private var campaign = o.campaign
     private fun tools(): List<ToolDef> = Actions.toolsFor(o.system, library.rules.isNotEmpty())
     private fun lookupTools(): List<ToolDef> = tools().filter { it.name.startsWith("lookup_") }
 
@@ -86,10 +89,11 @@ class Session(private val o: SessionOptions) {
 
     private fun context(): ActionContext = ActionContext({ state }, { emit(it) }, o.rng, o.gates, { library.searchModule(it, 5) }, { library.searchLore(it, 5) }, o.system, { library.searchRules(it, 5) }, library.check)
 
-    /** 开局后更换模组、故事书、规则书或额外要求，下一轮起生效。 */
-    fun updateConfig(library: Library, house: String) {
+    /** 开局后更换模组、故事书、规则书、战役或额外要求，下一轮起生效。 */
+    fun updateConfig(library: Library, house: String, campaign: Campaign? = null) {
         this.library = library
         this.house = house
+        this.campaign = campaign
         o.onChanged()
     }
 
@@ -146,6 +150,19 @@ class Session(private val o: SessionOptions) {
         val cur = state.summary
         if (cur == null && trimmed.isEmpty()) return
         emit(listOf(SummaryEvent(if (trimmed.isEmpty()) 0 else cur?.upToSeq ?: 0, trimmed)))
+    }
+
+    /** 发放图片手书（地图、信件、照片），可指定只给某些玩家。 */
+    suspend fun sendHandout(title: String, caption: String, image: String, vis: Visibility = Visibility.Public) {
+        if (busy) throw CocException("请先停止正在进行的生成")
+        val t = title.trim()
+        if (t.isEmpty() || t.length > 80) throw CocException("请填写手书标题（1–80 字）")
+        val cap = caption.trim()
+        if (cap.length > 1000) throw CocException("手书说明不能超过 1000 字")
+        if (!image.startsWith("data:image/", ignoreCase = true) || image.length > 1_600_000) {
+            throw CocException("手书图片格式不正确或体积过大")
+        }
+        emit(listOf(HandoutEvent(newId(), t, cap, image, vis)))
     }
 
     // ---------- AI ----------
@@ -223,7 +240,7 @@ class Session(private val o: SessionOptions) {
     /** AI KP 推进一轮：叙述与工具调用交替，直到把行动权交回玩家。返回叙述是否被长度上限截断。 */
     suspend fun kpTurn(hint: String? = null, allowTools: Boolean = true): Boolean = turn {
         summarize()
-        val request = Prompts.kp(state, library, house, o.limits(Role.Kp), hint, o.system)
+        val request = Prompts.kp(state, library, house, o.limits(Role.Kp), hint, o.system, campaign)
         val activeTools = if (allowTools) tools() else emptyList()
         val added = mutableListOf<ChatMessage>()
         var spoke = false
@@ -257,7 +274,7 @@ class Session(private val o: SessionOptions) {
         val prefix = Regex("\\A${Regex.escape(seat.displayName)}$S*[:：]$S*")
         suspend fun save(t: String) = say(seat.id, Channel.Action, t.trim().replace(prefix, ""))
         setProgress("等待 ${seat.displayName} 行动")
-        val r = stream(Role.Player, Prompts.player(o.seats, log, seat.id, o.limits(Role.Player), o.system), seat.id) { save(it) }
+        val r = stream(Role.Player, Prompts.player(o.seats, log, seat.id, o.limits(Role.Player), o.system, campaign), seat.id) { save(it) }
         if (r.text.isBlank()) throw LlmException(LlmErrorKind.Protocol, "模型没有输出内容，可以重试")
         save(r.text)
     }
@@ -267,7 +284,7 @@ class Session(private val o: SessionOptions) {
         val q = question.trim()
         if (q.isEmpty()) return
         turn {
-            val request = Prompts.assistant(state, library, house, o.limits(Role.Kp), q, o.system)
+            val request = Prompts.assistant(state, library, house, o.limits(Role.Kp), q, o.system, campaign)
             val allTools = tools()
             val lookups = lookupTools()
             emit(listOf(AssistantEvent("user", q)))
@@ -295,7 +312,7 @@ class Session(private val o: SessionOptions) {
     /** 对话接近上限时，把较早的部分压缩成摘要。原始记录不删除。 */
     private suspend fun summarize() {
         val s = state
-        val budget = Prompts.historyBudget(s, library, house, o.limits(Role.Kp), o.system)
+        val budget = Prompts.historyBudget(s, library, house, o.limits(Role.Kp), o.system, campaign)
         val pending = Prompts.unsummarized(s)
         val sizes = pending.map { Retrieval.estimateTokens(Prompts.eventText(it, s.seats)) + 4 }
         if (sizes.sum() <= budget * 0.8) return

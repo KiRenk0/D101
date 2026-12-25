@@ -22,50 +22,116 @@ public static class Backup
         public int Version { get; init; }
         public List<CharacterRow> Characters { get; init; } = [];
         public List<Book> Books { get; init; } = [];
+        public List<Campaign> Campaigns { get; init; } = [];
         public List<Game> Games { get; init; } = [];
         /// <summary>事件本身加上 gameId 字段</summary>
         public List<JsonObject> Events { get; init; } = [];
         public List<LlmProfile> Profiles { get; init; } = [];
+        public Dictionary<string, string> Notes { get; init; } = [];
+        public Dictionary<string, WorldNotes> WorldNotes { get; init; } = [];
     }
 
-    /// <summary>导出全部，或只导出一局（含它用到的模组和故事书）。</summary>
+    private static string ExtOfMime(string mime) => mime.ToLowerInvariant() switch
+    {
+        "image/png" => "png",
+        "image/webp" => "webp",
+        "image/gif" => "gif",
+        _ => "jpg",
+    };
+
+    private static string MimeOfExt(string path) => Path.GetExtension(path).ToLowerInvariant() switch
+    {
+        ".png" => "image/png",
+        ".webp" => "image/webp",
+        ".gif" => "image/gif",
+        _ => "image/jpeg",
+    };
+
+    /// <summary>导出全部，或只导出一局（含它用到的模组、故事书、战役、笔记与手书图片）。</summary>
     public static byte[] Export(Store store, string? gameId = null)
     {
         var games = gameId is null ? store.Games() : [store.Game(gameId) ?? throw new CocException("找不到这个存档")];
         var needed = games.SelectMany(g => g.BookIds.Append(g.ModuleId ?? "")).ToHashSet();
+        var neededCamps = games.Select(g => g.CampaignId).OfType<string>().ToHashSet();
+        var assets = new Dictionary<string, byte[]>();
+        var notes = new Dictionary<string, string>();
+        var worlds = new Dictionary<string, WorldNotes>();
+        foreach (var g in games)
+        {
+            if (store.Setting<string>($"notes:{g.Id}") is { Length: > 0 } n) notes[g.Id] = n;
+            if (store.Setting<WorldNotes>($"world:{g.Id}") is { } w && (w.Npcs.Count > 0 || w.Places.Count > 0)) worlds[g.Id] = w;
+        }
         var data = new Payload
         {
-            Format = Format, Version = 1, Games = games,
+            Format = Format, Version = 2, Games = games,
             Characters = gameId is null ? [.. store.CharacterRows().Select(x => new CharacterRow(x.Value.Id, x.Value, x.Updated))] : [],
             Books = [.. store.Books().Where(b => gameId is null || needed.Contains(b.Id))],
+            Campaigns = [.. store.Campaigns().Where(c => gameId is null || neededCamps.Contains(c.Id))],
+            Notes = notes,
+            WorldNotes = worlds,
             Events = [.. games.SelectMany(g => store.Log(g.Id).Select(e =>
             {
                 var o = JsonSerializer.SerializeToNode(e, Json.Options)!.AsObject();
                 o["gameId"] = g.Id;
+                if (e is HandoutEvent h && h.Image.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase))
+                {
+                    var marker = ";base64,";
+                    var idx = h.Image.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+                    if (idx > 5)
+                    {
+                        var mime = h.Image[5..idx];
+                        var path = $"handouts/{h.HandoutId}.{ExtOfMime(mime)}";
+                        try
+                        {
+                            assets[path] = Convert.FromBase64String(h.Image[(idx + marker.Length)..]);
+                            o["image"] = $"zip:{path}";
+                        }
+                        catch (FormatException) { }
+                    }
+                }
                 return o;
             }))],
             Profiles = gameId is null ? [.. store.Profiles().Select(p => p with { HasKey = false })] : [],
         };
         using var ms = new MemoryStream();
         using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, true))
-        using (var s = zip.CreateEntry(FileName).Open())
-            JsonSerializer.Serialize(s, data, Json.Options);
+        {
+            using (var s = zip.CreateEntry(FileName).Open())
+                JsonSerializer.Serialize(s, data, Json.Options);
+            foreach (var (path, bytes) in assets)
+            {
+                using var s = zip.CreateEntry(path).Open();
+                s.Write(bytes);
+            }
+        }
         return ms.ToArray();
     }
 
-    private static Payload Read(byte[] file)
+    private static (Payload Data, Dictionary<string, byte[]> Assets) Read(byte[] file)
     {
         try
         {
             using var zip = new ZipArchive(new MemoryStream(file), ZipArchiveMode.Read);
             var entry = zip.GetEntry(FileName);
             if (entry is null || entry.Length > MaxSize) throw new InvalidDataException();
-            using var s = entry.Open();
-            var data = JsonSerializer.Deserialize<Payload>(s, Json.Options);
-            if (data is not { Format: Format, Version: 1 }) throw new InvalidDataException();
+            Payload? data;
+            using (var s = entry.Open())
+                data = JsonSerializer.Deserialize<Payload>(s, Json.Options);
+            if (data is not { Format: Format, Version: 1 or 2 }) throw new InvalidDataException();
+            var assets = new Dictionary<string, byte[]>();
+            long total = entry.Length;
+            foreach (var e in zip.Entries.Where(x => x.FullName.StartsWith("handouts/", StringComparison.Ordinal)))
+            {
+                total += e.Length;
+                if (total > MaxSize || e.Length > 8 * 1024 * 1024) throw new InvalidDataException();
+                using var s = e.Open();
+                using var ms = new MemoryStream();
+                s.CopyTo(ms);
+                assets[e.FullName] = ms.ToArray();
+            }
             foreach (var c in data.Characters) c.Character.Validated();
             foreach (var c in data.Games.SelectMany(g => g.Seats)) c.Character?.Validated();
-            return data;
+            return (data, assets);
         }
         catch (Exception e) when (e is InvalidDataException or JsonException or CocException or NullReferenceException or NotSupportedException)
         {
@@ -81,11 +147,20 @@ public static class Backup
     /// <param name="onlyMissing">只加回现在没有的，内容不同的不另存副本</param>
     public static ImportReport Import(Store store, byte[] file, bool onlyMissing = false)
     {
-        var data = Read(file);
+        var (data, assets) = Read(file);
         List<(string Game, GameEvent Event)> events;
         try
         {
-            events = [.. data.Events.Select(o => ((string)o["gameId"]!, o.Deserialize<GameEvent>(Json.Options)!))];
+            events = [.. data.Events.Select(o =>
+            {
+                if (o["type"]?.GetValue<string>() == "handout" && o["image"]?.GetValue<string>() is { } img && img.StartsWith("zip:", StringComparison.Ordinal))
+                {
+                    var path = img[4..];
+                    if (assets.TryGetValue(path, out var bytes))
+                        o["image"] = $"data:{MimeOfExt(path)};base64,{Convert.ToBase64String(bytes)}";
+                }
+                return ((string)o["gameId"]!, o.Deserialize<GameEvent>(Json.Options)!);
+            })];
         }
         catch (Exception e) when (e is JsonException or NotSupportedException or InvalidOperationException or ArgumentNullException)
         {
@@ -129,6 +204,24 @@ public static class Backup
                     copied++;
                 }
             }
+            var campId = new Dictionary<string, string>();
+            foreach (var c in data.Campaigns.AsEnumerable().Reverse())
+            {
+                var old = store.Campaign(c.Id);
+                if (old is null)
+                {
+                    store.Save(c, c.UpdatedAt);
+                    added++;
+                }
+                else if (onlyMissing || Same(old with { CreatedAt = c.CreatedAt, UpdatedAt = c.UpdatedAt }, c)) skipped++;
+                else
+                {
+                    var nid = NewId();
+                    campId[c.Id] = nid;
+                    store.Save(c with { Id = nid, Title = $"{c.Title}（导入）" }, c.UpdatedAt);
+                    copied++;
+                }
+            }
             var byGame = events.ToLookup(x => x.Game, x => x.Event);
             foreach (var g in data.Games)
             {
@@ -145,8 +238,11 @@ public static class Backup
                     Id = id, Title = exists ? $"{g.Title}（导入）" : g.Title,
                     ModuleId = g.ModuleId is { } m ? bookId.GetValueOrDefault(m, m) : null,
                     BookIds = [.. g.BookIds.Select(b => bookId.GetValueOrDefault(b, b))],
+                    CampaignId = g.CampaignId is { } cid ? campId.GetValueOrDefault(cid, cid) : null,
                 }, g.UpdatedAt);
                 store.AddRaw(id, log);
+                if (data.Notes.TryGetValue(g.Id, out var noteText) && noteText.Length > 0) store.SetSetting($"notes:{id}", noteText);
+                if (data.WorldNotes.TryGetValue(g.Id, out var world)) store.SetSetting($"world:{id}", world);
                 if (exists) copied++;
                 else added++;
             }

@@ -31,6 +31,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -885,5 +887,148 @@ class DataTest {
         has("护甲磨损为 6", res)
         val npc = tc.session.state.combat!!.order.single { it.seatId == null }
         assertEquals(Triple(20, 6, 7), Triple(npc.hp, npc.armor, npc.headArmor))
+    }
+
+    @Test
+    fun v08CampaignRecapWorldSearchBranchAndLongModule() = runBlocking {
+        val store = memoryStore()
+        store.installSamples()
+        assertEquals(1, store.books().size)
+        val set = SampleSet.load(RuleSystem.Coc7)
+        val manor = set.extraModules.single()
+        assertEquals("sample-manor", manor.id)
+        assertTrue(manor.text.length >= 5000)
+        assertNotNull(manor.index)
+        assertTrue(manor.index!!.scenes.size >= 6 && manor.index.npcs.size >= 6 && manor.index.clues.size >= 6)
+        store.installLongSample()
+        store.installLongSample()
+        assertEquals(2, store.books().size)
+        assertNotNull(store.book("sample-manor"))
+
+        val shen = store.character("sample-shen")!!
+        val gu = store.character("sample-gu")!!
+        val camp = com.aicoc.core.data.Campaign(
+            "camp1", "江南水脉",
+            facts = listOf("耳纹与水脉异象相关"),
+            relations = listOf("温砚冰愿意协助"),
+            openClues = listOf("丙寅秋南洋潮声"),
+        )
+        store.save(camp)
+        store.save(
+            Game(
+                "g08", "长团局",
+                listOf(Seat(Seat.KP, "KP", Control.Ai), Seat("p1", "我", Control.Local, shen), Seat("p2", "AI", Control.Ai, gu)),
+                moduleId = "sample-manor", campaignId = "camp1",
+            ),
+        )
+        store.save(com.aicoc.core.llm.LlmProfile("m1", "模拟", baseUrl = "http://mock/v1", model = "mock-1"))
+
+        var recapCalls = 0
+        var seenRecapPrompt = ""
+        val mock = MockLlm { r, _ ->
+            when {
+                "上次讲到" in r.body -> {
+                    recapCalls++
+                    seenRecapPrompt = r.body
+                    Reply("上次大家在青渚渡口遇到了徐老栓。")
+                }
+                "战役档案" in r.body -> Reply("## 已知事实\n- 水闸下有青石碑\n## 人物关系\n- 徐老栓赠予铜楔\n## 遗留线索\n- 异常水样去向")
+                else -> Reply("好。")
+            }
+        }
+        val s = Services(store, MemorySecrets(), okhttp3.OkHttpClient(), mock.client(MemorySecrets()))
+        val t = HostTable.open(s, "g08")
+
+        t.notes = "先去诊所问问温医师"
+        t.worldNotes = com.aicoc.core.data.WorldNotes(mapOf("神秘邮差" to "留下半张船票"), mapOf("青渚渡口" to "水在倒流"))
+        assertEquals("先去诊所问问温医师", store.setting<String>("notes:g08"))
+
+        t.session.act("set_scene", kotlinx.serialization.json.buildJsonObject {
+            put("title", kotlinx.serialization.json.JsonPrimitive("青渚渡口"))
+            put("time", kotlinx.serialization.json.JsonPrimitive("戌时"))
+            put("description", kotlinx.serialization.json.JsonPrimitive("雾气初起"))
+        })
+        t.session.npc("徐老栓", "别碰井边的湿绳。")
+        t.session.act("give_clue", kotlinx.serialization.json.buildJsonObject {
+            put("title", kotlinx.serialization.json.JsonPrimitive("旧收条"))
+            put("text", kotlinx.serialization.json.JsonPrimitive("光绪二十二年沉碑"))
+        })
+        t.session.narrate("SECRET_KP_NOTE", Visibility.Kp)
+        t.session.setSummary("SECRET_SUMMARY_TEXT")
+        val img = "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 1, 2, 3, 4))
+        t.session.sendHandout("渡口时刻表", "泛黄的旧船票", img, Visibility.Seats(listOf("p1")))
+        fails<CocException> { t.session.sendHandout("坏图", "", "http://bad", Visibility.Public) }
+
+        val kpReq = Prompts.kp(t.session.state, t.library, "", Limits(32000, 4000), system = RuleSystem.Coc7, campaign = camp)
+        val plReq = Prompts.player(t.game.seats, t.session.log, "p2", Limits(32000, 4000), RuleSystem.Coc7, camp)
+        has("耳纹与水脉异象相关", kpReq.system)
+        has("温砚冰愿意协助", plReq.system)
+        assertTrue("渡口时刻表" in kpReq.messages.joinToString { it.toString() })
+        assertFalse("渡口时刻表" in plReq.messages.joinToString { it.toString() })
+        assertFalse("base64," in kpReq.messages.joinToString { it.toString() })
+
+        assertEquals(0L, t.touchOpened())
+        val now = System.currentTimeMillis()
+        assertEquals(3, HostTable.daysSince(now - 3L * 86_400_000L - 5000L, now))
+        val localRecap = Prompts.localRecap(t.game.seats, t.session.log, "p1")
+        has("青渚渡口", localRecap)
+        has("渡口时刻表", localRecap)
+        assertFalse("SECRET_KP_NOTE" in localRecap)
+        assertFalse("SECRET_SUMMARY_TEXT" in localRecap)
+        val r1 = t.generateRecap()
+        val r2 = t.generateRecap()
+        assertEquals(r1, r2)
+        assertEquals(1, recapCalls)
+        assertFalse("SECRET_KP_NOTE" in seenRecapPrompt)
+        assertFalse("SECRET_SUMMARY_TEXT" in seenRecapPrompt)
+
+        val draft = t.extractCampaignFacts(camp)
+        assertEquals(listOf("水闸下有青石碑"), draft.facts)
+        assertEquals(listOf("徐老栓赠予铜楔"), draft.relations)
+        assertEquals(listOf("异常水样去向"), draft.openClues)
+
+        val world = com.aicoc.core.data.WorldDirectory.build(t.view.state, t.worldNotes)
+        assertTrue(world.any { it.kind == "npc" && it.name == "徐老栓" && !it.custom })
+        assertTrue(world.any { it.kind == "npc" && it.name == "神秘邮差" && it.custom })
+        assertTrue(world.any { it.kind == "place" && it.name == "青渚渡口" && it.note == "水在倒流" })
+        assertTrue(world.none { it.name == "沈砚秋" || it.name == "顾长风" })
+
+        val hits = com.aicoc.core.data.Transcript.search(t.view.state.events, t.view.state.seats, "时刻表")
+        assertEquals(1, hits.size)
+        assertEquals("手书", hits[0].kind)
+        has("data:image/jpeg;base64,", com.aicoc.core.data.Transcript.toHtml(t.title, t.system, t.view.state.seats, t.view.log, includePrivate = true))
+        val md = com.aicoc.core.data.Transcript.toMarkdown(t.title, t.system, t.view.state.seats, t.view.log, includePrivate = true)
+        has("手书：渡口时刻表", md)
+        assertFalse("base64," in md)
+
+        val origCount = t.session.log.size
+        val branch = t.branch(2, "青渚分支")
+        assertEquals(origCount, store.log("g08").size)
+        assertEquals(2, store.log(branch.id).size)
+        assertNotEquals(store.log("g08")[0].id, store.log(branch.id)[0].id)
+        assertEquals("先去诊所问问温医师", store.setting<String>("notes:${branch.id}"))
+
+        val file = Backup.export(store)
+        val entries = mutableListOf<String>()
+        var jsonText = ""
+        java.util.zip.ZipInputStream(java.io.ByteArrayInputStream(file)).use { z ->
+            while (true) {
+                val e = z.nextEntry ?: break
+                entries += e.name
+                if (e.name == "backup.json") jsonText = z.readBytes().decodeToString()
+            }
+        }
+        assertTrue(entries.any { it.startsWith("handouts/") && it.endsWith(".jpg") })
+        has("\"version\":2", jsonText)
+        assertFalse("data:image/jpeg;base64," in jsonText)
+        val target = memoryStore()
+        Backup.import(target, file)
+        assertNotNull(target.campaign("camp1"))
+        assertEquals("先去诊所问问温医师", target.setting<String>("notes:g08"))
+        assertEquals("水在倒流", target.setting<com.aicoc.core.data.WorldNotes>("world:g08")!!.places["青渚渡口"])
+        assertEquals(img, target.log("g08").filterIsInstance<HandoutEvent>().single().image)
+
+        val v1Zip = zip("backup.json" to """{"format":"aicoc-backup","version":1,"characters":[],"books":[],"games":[],"events":[],"profiles":[]}""")
+        assertEquals(ImportReport(0, 0, 0), Backup.import(target, v1Zip))
     }
 }
