@@ -5,7 +5,7 @@ import D101Core
 struct D101MainApp: App {
     @StateObject private var app = AppState()
 
-    var body: some Scene {
+    var body: some SwiftUI.Scene {
         WindowGroup {
             RootView()
                 .environmentObject(app)

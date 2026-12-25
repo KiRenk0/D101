@@ -71,6 +71,11 @@ public enum AutoBackup {
     public struct Opened {
         public let store: Store
         public let notice: String?
+
+        public init(store: Store, notice: String? = nil) {
+            self.store = store
+            self.notice = notice
+        }
     }
 
     public static func open(path: URL, dir: URL, secrets: SecretStore) throws -> Opened {
