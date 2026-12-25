@@ -1,0 +1,437 @@
+import Foundation
+import XCTest
+@testable import D101Core
+
+/// 逐条运行 shared/spec 里的全部标准用例，确保 Swift 实现与 Windows/Android 完全一致。
+final class SpecTests: XCTestCase {
+    private static let uuidRx = Rx.make("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", options: [.caseInsensitive])
+
+    private var specDir: URL {
+        if let root = ProcessInfo.processInfo.environment["AICOC_REPO_ROOT"] {
+            return URL(fileURLWithPath: root).appendingPathComponent("shared/spec")
+        }
+        // 根据测试文件相对路径向上查找仓库根 shared/spec
+        let here = URL(fileURLWithPath: #filePath)
+        return here
+            .deletingLastPathComponent() // D101CoreTests
+            .deletingLastPathComponent() // Tests
+            .deletingLastPathComponent() // D101Core
+            .deletingLastPathComponent() // ios
+            .deletingLastPathComponent() // repo root
+            .appendingPathComponent("shared/spec")
+    }
+
+    private func enc<T: Encodable>(_ v: T) throws -> JsonValue { try JsonValue.from(v) }
+    private func dec<T: Decodable>(_ v: JsonValue, as type: T.Type = T.self) throws -> T { try v.decode(type) }
+    private func at<T: Decodable>(_ x: JsonValue, _ key: String, as type: T.Type = T.self) throws -> T {
+        guard let v = x[key] else { throw CocError("缺少字段 \(key)") }
+        return try v.decode(type)
+    }
+    private func opt<T: Decodable>(_ x: JsonValue, _ key: String, as type: T.Type = T.self) throws -> T? {
+        guard let v = x[key], !v.isNull else { return nil }
+        return try v.decode(type)
+    }
+    private func intVal(_ x: JsonValue, _ key: String, fallback: Int = 0) -> Int {
+        x[key]?.intValue ?? fallback
+    }
+    private func occ(_ x: JsonValue) throws -> Occupation {
+        let name = try at(x, "occupation", as: String.self)
+        guard let o = Chargen.find(name) else { throw CocError("未知职业 \(name)") }
+        return o
+    }
+    private func shown(_ t: TestResult) throws -> JsonValue {
+        .object(["result": try enc(t), "text": .string(RpgRules.describe(t))])
+    }
+
+    private func cell(_ e: JsonValue) -> SheetCell {
+        switch e {
+        case .object: return .merged
+        case .null: return .empty
+        case .string(let s): return .text(s)
+        case .number(let n): return .number(n)
+        default: return .empty
+        }
+    }
+
+    private func runFn(_ fn: String, _ x: JsonValue, _ rng: @escaping Rng) throws -> JsonValue {
+        switch fn {
+        case "thinkingPlan": return try enc(Thinking.plan(dec(x, as: LlmProfile.self)))
+        case "newer": return .bool(Updater.newer(try at(x, "a"), try at(x, "b")))
+        case "releaseNotes": return .string(Updater.plainNotes(x.stringValue ?? ""))
+        case "parseRelease":
+            let rawText = try JsonCodec.encodeString(x)
+            return try enc(Updater.parse(rawText))
+        case "rollDice": return try enc(Dice.roll(x.stringValue ?? "", rng: rng))
+        case "diceRange": return try enc(Dice.range(x.stringValue ?? ""))
+        case "rollPercentile": return try enc(Dice.percentile(bonus: x.intValue ?? 0, rng: rng))
+        case "judge":
+            let skill = intVal(x, "skill")
+            let diff: Difficulty = try at(x, "difficulty")
+            let all = (1...100).map { Rules.judge($0, skill: skill, difficulty: diff) }
+            return .object([
+                "levels": .string(all.map { "\($0.level.ordinal)" }.joined()),
+                "success": .string(all.map { $0.success ? "1" : "0" }.joined()),
+            ])
+        case "check":
+            let c = Rules.check(skill: intVal(x, "skill"), difficulty: try at(x, "difficulty"), bonus: intVal(x, "bonus"), rng: rng)
+            var obj = try enc(c).objectValue ?? [:]
+            obj["luckCost"] = Rules.luckCost(c).map { .number(Double($0)) } ?? .null
+            return .object(obj)
+        case "opposed":
+            let a = x["a"]!, b = x["b"]!
+            return .string(Rules.opposed(skillA: intVal(a, "skill"), a: try at(a, "level"), skillB: intVal(b, "skill"), b: try at(b, "level")))
+        case "resolveMelee":
+            let mode: String = try at(x, "mode")
+            return .string(Rules.resolveMelee(attack: try at(x, "attack"), defend: try at(x, "defend"), dodge: mode == "dodge"))
+        case "damageBonus":
+            let (db, build) = Rules.damageBonus(str: intVal(x, "str"), siz: intVal(x, "siz"))
+            return .object(["db": .string(db), "build": .number(Double(build))])
+        case "derive": return try enc(Rules.derive(try at(x, "attrs"), age: intVal(x, "age")))
+        case "ageRule": return try enc(Rules.ageRule(x.intValue ?? 0))
+        case "applyAge":
+            let rawSplit: [String: Int] = try at(x, "split")
+            var split: [Attr: Int] = [:]
+            for (k, v) in rawSplit { if let a = Attr(rawValue: k) { split[a] = v } }
+            return try enc(Rules.applyAge(try at(x, "attrs"), age: intVal(x, "age"), split: split, rng: rng))
+        case "parseSanLoss": return try enc(Rules.parseSanLoss(x.stringValue ?? ""))
+        case "sanCheck":
+            return try enc(Rules.sanCheck(
+                san: intVal(x, "san"), dayStartSan: intVal(x, "dayStartSan"), lostToday: intVal(x, "lostToday"),
+                loss: try at(x, "loss"), bonus: intVal(x, "bonus"), rng: rng
+            ))
+        case "applyDamage":
+            return try enc(Rules.applyDamage(
+                hp: intVal(x, "hp"), hpMax: intVal(x, "hpMax"),
+                majorWound: try at(x, "majorWound"), damage: intVal(x, "damage"), armor: intVal(x, "armor")
+            ))
+        case "improveSkill": return try enc(Rules.improveSkill(x.intValue ?? 0, rng: rng))
+        case "enemyInjury": return .string(Rules.enemyInjury(hp: intVal(x, "hp"), hpMax: intVal(x, "hpMax")))
+        case "cocDamage":
+            return try enc(Rules.cocDamage(
+                try at(x, "expr"), db: try at(x, "db"), extreme: try at(x, "extreme"), impale: try at(x, "impale"), rng: rng
+            ))
+        case "cocFirearm":
+            return try enc(Rules.cocFirearm(
+                skill: intVal(x, "skill"), difficulty: try at(x, "difficulty"), bonus: intVal(x, "bonus"),
+                malfunction: intVal(x, "malfunction"), mode: try at(x, "mode"), shots: intVal(x, "shots"), rng: rng
+            ))
+        case "rollMadness": return try enc(Rules.rollMadness(rng: rng))
+        case "tickConditions":
+            return try enc(Rules.tickConditions(try at(x, "conditions"), rounds: try opt(x, "rounds")))
+
+        case "normalizeSkill":
+            let name = Skills.normalize(x.stringValue ?? "")
+            let a = Attrs(STR: 50, CON: 60, SIZ: 65, DEX: 55, APP: 45, INT: 70, POW: 60, EDU: 70)
+            return .object([
+                "name": .string(name),
+                "known": .bool(Skills.isKnown(name)),
+                "base": .number(Double(Skills.base(name, attrs: a))),
+            ])
+        case "cleanLabel": return .string(Skills.cleanLabel(x.stringValue ?? ""))
+
+        case "derivedOf": return try enc(dec(x, as: Character.self).derived)
+        case "initialStatus": return try enc(Status.initial(dec(x, as: Character.self)))
+        case "resolveValue": return try enc(Sheet.resolve(try at(x, "character"), raw: try at(x, "name")))
+        case "weaponDamage": return .string(Sheet.weaponDamage(try at(x, "character"), damage: try at(x, "damage")))
+        case "settle":
+            return try enc(Sheet.settle(
+                try at(x, "character"), status: try at(x, "status"), rng: rng,
+                latest: try opt(x, "latest"), game: try opt(x, "game") ?? ""
+            ))
+        case "settleState":
+            return try enc(Sheet.settled(
+                try at(x, "character"), status: try at(x, "status"),
+                latest: try opt(x, "latest"), game: try opt(x, "game") ?? ""
+            ))
+
+        case "rollAttrs": return try enc(Chargen.rollAttrs(rng: rng))
+        case "rollLuck": return .number(Double(try Chargen.rollLuck(age: x.intValue ?? 0, rng: rng)))
+        case "checkPointBuy": return try enc(Chargen.checkPointBuy(dec(x, as: Attrs.self)))
+        case "autoAgeSplit":
+            guard let sp = try Chargen.autoAgeSplit(try at(x, "attrs"), age: intVal(x, "age")) else { return .null }
+            return try enc(sp)
+        case "occupationInfo":
+            let o = try occ(x)
+            let a: Attrs = try at(x, "attrs")
+            return .object([
+                "points": .number(Double(Chargen.occupationPoints(o, attrs: a))),
+                "interest": .number(Double(Chargen.interestPoints(a))),
+                "text": .string(Chargen.describe(o)),
+            ])
+        case "checkAllocation":
+            return try enc(Chargen.check(try at(x, "attrs"), occupation: try occ(x), allocation: try at(x, "allocation")))
+        case "fitAllocation":
+            let a: Attrs = try at(x, "attrs")
+            let f = Chargen.fit(a, occupation: try occ(x), allocation: try at(x, "allocation"))
+            var obj = try enc(f).objectValue ?? [:]
+            obj["values"] = try enc(Chargen.skillValues(a, f))
+            return .object(obj)
+        case "unmatchedSkills":
+            return try enc(Chargen.unmatchedSkills(try occ(x), try at(x, "skills")))
+
+        case "splitChunks": return try enc(Retrieval.splitChunks(x.stringValue ?? ""))
+        case "estimateTokens": return .number(Double(Retrieval.estimateTokens(x.stringValue ?? "")))
+        case "tokenize": return try enc(Retrieval.tokenize(x.stringValue ?? ""))
+        case "search":
+            let bm = Bm25(Retrieval.splitChunks(try at(x, "text")))
+            let hits = bm.search(try at(x, "query"), limit: intVal(x, "limit"))
+            return .array(hits.map { .object(["id": .number(Double($0.chunk.id)), "score": .number($0.score)]) })
+
+        case "parseTextCard":
+            let d = TextCard.parse(x.stringValue ?? "")
+            return .object([
+                "draft": try enc(d),
+                "review": try enc(Drafts.review(d)),
+                "character": try enc(Drafts.toCharacter(d)),
+            ])
+        case "parseSheets":
+            let sheets = (x.arrayValue ?? []).map { s -> SheetData in
+                let name = s["name"]?.stringValue ?? ""
+                let rows = (s["rows"]?.arrayValue ?? []).map { r in (r.arrayValue ?? []).map(cell) }
+                return SheetData(name: name, rows: rows)
+            }
+            return try enc(XlsxCard.parse(sheets))
+        case "parseLorebook": return try enc(try Lorebook.parse(x))
+        case "triggerLore":
+            let entries = try Lorebook.parse(x["book"]!)
+            return try enc(Lorebook.trigger(entries, text: try at(x, "text")).map(\.content))
+        case "parseTavernCard": return try enc(try Tavern.parse(x))
+        case "joinPdfLines": return .string(Documents.joinPdfLines(x.stringValue ?? ""))
+        case "tidy": return .string(Documents.tidy(x.stringValue ?? ""))
+
+        case "rpgSuggest":
+            return try enc(try RpgChargen.suggest(
+                try at(x, "system"), job: try at(x, "class"),
+                origin: x["origin"]?.stringValue ?? "", level: intVal(x, "level")
+            ))
+        case "rpgCheck": return try enc(RpgChargen.check(dec(x, as: RpgSpec.self)))
+        case "rpgFit": return try enc(try RpgChargen.fit(dec(x, as: RpgSpec.self)))
+        case "rpgBuild":
+            let c = RpgChargen.build(dec(x, as: RpgSpec.self))
+            let weapons = try c.weapons.map { w -> JsonValue in
+                .object([
+                    "hit": try enc(try RpgRules.weaponHit(c, w)),
+                    "damage": .string(try RpgRules.weaponDamage(c, w)),
+                ])
+            }
+            return .object([
+                "card": try enc(c),
+                "summary": try enc(try RpgRules.summary(c)),
+                "sheet": .string(Prompts.characterSheet(c)),
+                "status": try enc(Status.initial(c)),
+                "weapons": .array(weapons),
+            ])
+        case "rpgLevelUp":
+            let (c, note) = try RpgChargen.levelUp(dec(x, as: Character.self))
+            return .object([
+                "hpMax": c.hpMax.map { .number(Double($0)) } ?? .null,
+                "rpg": c.rpg.map { try! enc($0) } ?? .null,
+                "note": .string(note),
+            ])
+        case "rpgPointCost":
+            guard let cost = RpgChargen.pointCost(try dec(x, as: [Int].self)) else { return .null }
+            return .number(Double(cost))
+        case "rpgRollScores": return try enc(RpgChargen.rollScores(rng: rng))
+        case "rpgCanonical": return .string(RpgRules.canonical(try at(x, "system"), try at(x, "name")))
+        case "rpgResolve":
+            return try enc(try RpgRules.resolve(try at(x, "character"), try at(x, "name"), status: try opt(x, "status")))
+        case "rpgWeapon":
+            let c: Character = try at(x, "character")
+            let w: Weapon = try at(x, "weapon")
+            return .object([
+                "hit": try enc(try RpgRules.weaponHit(c, w)),
+                "damage": .string(try RpgRules.weaponDamage(c, w)),
+            ])
+        case "rpgDoubleDice": return .string(RpgRules.doubleDice(x.stringValue ?? ""))
+        case "rpgD20":
+            return try shown(RpgRules.d20(
+                modifier: intVal(x, "modifier"), parts: "加值", target: try opt(x, "target"),
+                mode: intVal(x, "mode"), attack: try at(x, "attack"), rng: rng
+            ))
+        case "rpgD10":
+            return try shown(RpgRules.d10(modifier: intVal(x, "modifier"), parts: "加值", target: try opt(x, "target"), rng: rng))
+        case "rpgFree":
+            return try shown(try RpgRules.free(
+                dice: try at(x, "dice"), value: intVal(x, "value"), parts: "数值",
+                modifier: intVal(x, "modifier"), target: try opt(x, "target"), low: try at(x, "low"), rng: rng
+            ))
+        case "rpgHurt":
+            return try enc(try RpgRules.hurt(try at(x, "character"), try at(x, "status"), damage: intVal(x, "amount"), options: try at(x, "options")))
+        case "rpgHeal":
+            return try enc(try RpgRules.heal(try at(x, "character"), try at(x, "status"), amount: intVal(x, "amount")))
+        case "rpgDeathSave":
+            let (t, ch) = try RpgRules.deathSave(try at(x, "character"), try at(x, "status"), rng: rng)
+            return .object(["result": try shown(t), "change": try enc(ch)])
+        case "rpgRest":
+            return try enc(try RpgRules.rest(try at(x, "character"), try at(x, "status"), kind: try at(x, "kind"), hitDice: intVal(x, "hitDice"), rng: rng))
+        case "rpgInitiative":
+            return try shown(try RpgRules.initiative(try at(x, "character"), status: nil, rng: rng))
+        case "rpgText":
+            return try enc(RpgText.parse(try at(x, "system"), try at(x, "text")))
+
+        case "ruleSheet":
+            let checked = try (try at(x, "sheet", as: RuleSheet.self)).checked()
+            return .object([
+                "sheet": try enc(checked),
+                "text": .string(checked.toText()),
+                "card": try enc(checked.newCard("新人")),
+                "filled": try enc(checked.fill(try at(x, "character"))),
+            ])
+        case "ruleMap": return try enc(RuleSheet.parseMap(x.stringValue ?? ""))
+        case "ruleResources":
+            let list = RuleSheet.parseResources(x.stringValue ?? "")
+            return .object(["list": try enc(list), "text": .string(RuleSheet.resourceText(list))])
+        case "rulePack":
+            guard RulePack.matches(x) else { throw CocError("不是规则包") }
+            var b = try RulePack.read(x, fallbackTitle: "文件名")
+            b.createdAt = 0
+            return .object([
+                "book": try enc(b),
+                "written": try JsonValue.parse(try RulePack.write(b)),
+            ])
+        case "ruleExcerpt":
+            return .string(RuleLibrary.excerpt(Book(id: "b", text: try at(x, "text")), topics: try at(x, "topics"), tokens: intVal(x, "tokens")))
+        case "ruleSearch":
+            let lib = Library(module: nil, books: try at(x, "books"))
+            return .object([
+                "found": .string(lib.searchRules(try at(x, "query"), limit: 3)),
+                "lore": .string(lib.searchLore(try at(x, "query"), limit: 3)),
+                "outlines": try enc(lib.rules.map(\.outline)),
+                "dice": lib.check.map { .string($0.dice) } ?? .null,
+            ])
+
+        case "replay":
+            let seats: [Seat] = try at(x, "seats")
+            let log: [GameEvent] = try at(x, "log")
+            let viewer: String = try at(x, "viewer")
+            return try enc(GameLog.replay(base: seats, log: GameLog.visible(log, viewer: viewer)))
+        case "visibleSeqs":
+            let log: [GameEvent] = try at(x, "log")
+            let viewer: String = try at(x, "viewer")
+            return try enc(GameLog.visible(log, viewer: viewer).map(\.seq))
+        case "logFor":
+            let log: [GameEvent] = try at(x, "log")
+            let viewer: String = try at(x, "viewer")
+            return try enc(Privacy.logForDevice(log, viewer: viewer, after: intVal(x, "after")))
+
+        default:
+            throw CocError("未实现的用例函数：\(fn)")
+        }
+    }
+
+    private func missing(_ e: JsonValue?) -> Bool {
+        guard let e else { return true }
+        return e.isNull
+    }
+
+    private func diff(_ want: JsonValue?, _ got: JsonValue?, path: String) -> String? {
+        func show(_ v: JsonValue?) -> String {
+            guard let v else { return "nil" }
+            let s = (try? JsonCodec.encodeString(v)) ?? String(describing: v)
+            return String(s.prefix(200))
+        }
+        let wrong = "\(path): 应为 \(show(want))，实际 \(show(got))"
+        if missing(want) && missing(got) { return nil }
+        if missing(want) || missing(got) { return wrong }
+        guard let w = want, let g = got else { return wrong }
+        switch (w, g) {
+        case (.object(let wo), .object(let go)):
+            let keys = Array(Set(wo.keys).union(go.keys)).sorted()
+            for k in keys {
+                if let d = diff(wo[k], go[k], path: "\(path).\(k)") { return d }
+            }
+            return nil
+        case (.array(let wa), .array(let ga)):
+            if wa.count != ga.count { return wrong }
+            for i in wa.indices {
+                if let d = diff(wa[i], ga[i], path: "\(path)[\(i)]") { return d }
+            }
+            return nil
+        case (.string(let ws), .string(let gs)):
+            return ws == gs ? nil : wrong
+        case (.bool(let wb), .bool(let gb)):
+            return wb == gb ? nil : wrong
+        case (.number(let wn), .number(let gn)):
+            if wn == gn { return nil }
+            if wn.truncatingRemainder(dividingBy: 1.0) != 0.0 && abs(wn - gn) < 1e-6 { return nil }
+            return wrong
+        default:
+            return wrong
+        }
+    }
+
+    private func matches(_ file: String) throws {
+        let url = specDir.appendingPathComponent("\(file).json")
+        let data = try Data(contentsOf: url)
+        let root = try JsonCodec.decode(JsonValue.self, from: data)
+        guard let cases = root.arrayValue, !cases.isEmpty else {
+            XCTFail("\(file).json 没有用例")
+            return
+        }
+        var failures: [String] = []
+        for c in cases {
+            guard let fn = c["fn"]?.stringValue, let input = c["in"] else { continue }
+            let rolls: [[Int]] = (try? c["rolls"]?.decode([[Int]].self)) ?? []
+            var used = 0
+            var rollMismatch: String?
+            let rng: Rng = { sides in
+                if used >= rolls.count {
+                    rollMismatch = "掷骰次数比标准多（需要 D\(sides)）"
+                    return 1
+                }
+                let pair = rolls[used]
+                used += 1
+                if pair[0] != sides {
+                    rollMismatch = "第 \(used) 次应掷 D\(pair[0])，实际 D\(sides)"
+                }
+                return pair[1]
+            }
+            var errMsg: String?
+            var got: JsonValue = .null
+            do {
+                let raw = try runFn(fn, input, rng)
+                let serialized = try JsonCodec.encodeString(raw)
+                let masked = Rx.replace(Self.uuidRx, in: serialized, with: "<id>")
+                got = try JsonValue.parse(masked)
+            } catch let e as CocError {
+                errMsg = e.message
+            } catch {
+                failures.append("\(fn) -> 异常 \(error)")
+                continue
+            }
+            if let rollMismatch {
+                failures.append("\(fn) -> \(rollMismatch)")
+                continue
+            }
+            if used != rolls.count {
+                failures.append("\(fn) -> 掷了 \(used) 次，应为 \(rolls.count) 次")
+                continue
+            }
+            if let wantErr = c["error"]?.stringValue {
+                if errMsg != wantErr {
+                    failures.append("\(fn) -> 应报错“\(wantErr)”，实际“\(errMsg ?? "未报错")”")
+                }
+            } else if let errMsg {
+                failures.append("\(fn) -> 意外报错：\(errMsg)")
+            } else if let d = diff(c["out"], got, path: "$") {
+                let inStr = String(((try? JsonCodec.encodeString(input)) ?? "").prefix(140))
+                failures.append("\(fn) \(inStr)\n    \(d)")
+            }
+        }
+        if !failures.isEmpty {
+            XCTFail("\(file).json: \(failures.count)/\(cases.count) 条不一致：\n" + failures.prefix(12).joined(separator: "\n"))
+        }
+    }
+
+    func testDice() throws { try matches("dice") }
+    func testRules() throws { try matches("rules") }
+    func testSkills() throws { try matches("skills") }
+    func testCharacter() throws { try matches("character") }
+    func testChargen() throws { try matches("chargen") }
+    func testRetrieval() throws { try matches("retrieval") }
+    func testImporting() throws { try matches("import") }
+    func testEvents() throws { try matches("events") }
+    func testThinking() throws { try matches("thinking") }
+    func testRpg() throws { try matches("rpg") }
+    func testUpdate() throws { try matches("update") }
+}
