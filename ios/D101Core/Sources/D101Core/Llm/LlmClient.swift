@@ -125,7 +125,7 @@ public final class LlmClient {
         profile: LlmProfile,
         request: ChatRequest,
         onThinking: @escaping () -> Void = {},
-        onText: @escaping (String) -> Void = {}
+        onText: @escaping (String) -> Void = { _ in }
     ) async throws -> ChatResult {
         var attempt = 0
         while true {
@@ -149,7 +149,7 @@ public final class LlmClient {
         profile: LlmProfile,
         request: ChatRequest,
         onThinking: @escaping () -> Void = {},
-        onText: @escaping (String) -> Void = {}
+        onText: @escaping (String) -> Void = { _ in }
     ) async throws -> ChatResult {
         let jsonMode = profile.toolMode == .json && !request.tools.isEmpty
         let filter = jsonMode ? ToolBlockFilter(output: onText) : nil

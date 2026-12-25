@@ -455,7 +455,7 @@ public final class HostTable: ObservableObject, GameTable, Gates {
         await gate(seat: seat, kind: .luck, text: "掷出 \(result.roll.value)，差 \(cost) 点", cost: cost)
     }
 
-    public func answer(gateId: String, ok: Boolean) {
+    public func answer(gateId: String, ok: Bool) {
         if let idx = waiting.firstIndex(where: { $0.0.id == gateId }) {
             let entry = waiting.remove(at: idx)
             entry.1.resume(returning: ok)
@@ -681,7 +681,7 @@ public final class HostTable: ObservableObject, GameTable, Gates {
     public func addSeat(control: Control, name: String, character: Character?) async throws {
         let seats = session.state.seats
         if seats.filter({ $0.id != Seat.kp }).count >= 8 { throw CocError("最多只能有 8 个角色座位") }
-        if control != .remote && character == null { throw CocError("请先选择角色卡") }
+        if control != .remote && character == nil { throw CocError("请先选择角色卡") }
         if let ch = character, ch.system != game.system { throw CocError("这一局用的是\(RpgSystem.label(game.system))，请换一张对应的角色卡") }
         if let ch = character, seats.contains(where: { $0.character?.name == ch.name }) { throw CocError("已经有名叫“\(ch.name)”的角色了，请换一张卡或改名") }
         let id = nextSeatId()
