@@ -24,8 +24,6 @@ targets:
     sources:
       - path: Sources
       - path: Resources/Assets.xcassets
-    info:
-      path: Info.plist
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.aicoc.app

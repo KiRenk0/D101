@@ -63,12 +63,21 @@ jobs:
             CONFIGURATION_BUILD_DIR="$PWD/build/iphoneos" \
             build
 
-      - name: Read app version
+      - name: Read and verify app Info.plist
         id: ver
         run: |
-          V=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" ios/D101App/Info.plist)
+          PLIST="ios/D101App/build/iphoneos/D101.app/Info.plist"
+          SRC_V=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" ios/D101App/Info.plist)
+          V=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$PLIST")
+          SCHEME=$(/usr/libexec/PlistBuddy -c "Print CFBundleURLTypes:0:CFBundleURLSchemes:0" "$PLIST")
+          CAM=$(/usr/libexec/PlistBuddy -c "Print NSCameraUsageDescription" "$PLIST")
+          LAN=$(/usr/libexec/PlistBuddy -c "Print NSLocalNetworkUsageDescription" "$PLIST")
+          echo "App version: $V (source: $SRC_V), scheme: $SCHEME"
+          test "$V" = "$SRC_V"
+          test "$SCHEME" = "aicoc"
+          test -n "$CAM"
+          test -n "$LAN"
           echo "version=$V" >> "$GITHUB_OUTPUT"
-          echo "App version: $V"
 
       - name: Package unsigned IPA
         if: steps.app_check.outputs.exists == 'true'
