@@ -52,192 +52,202 @@ struct PlayScreen: View {
         return nil
     }
 
-    var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                if table.offline {
-                    HStack {
-                        Image(systemName: "wifi.slash")
-                        Text("与房主的连接已断开，正在重连…")
-                    }
-                    .font(.caption)
-                    .padding(6)
-                    .frame(maxWidth: .infinity)
-                    .background(Color.orange.opacity(0.2))
-                } else if let g = guestTable, g.guest.status != .playing {
-                    guestLobbyBar(g)
+    private var visibleEvents: [GameEvent] {
+        state.events.filter { e in
+            if case .seat = e.kind { return false }
+            if e.isSummary || e.isAssistant { return table.isKp }
+            return true
+        }
+    }
+
+    @ViewBuilder
+    private var topBannerView: some View {
+        if table.offline {
+            HStack {
+                Image(systemName: "wifi.slash")
+                Text("与房主的连接已断开，正在重连…")
+            }
+            .font(.caption)
+            .padding(6)
+            .frame(maxWidth: .infinity)
+            .background(Color.orange.opacity(0.2))
+        } else if let g = guestTable, g.guest.status != .playing {
+            guestLobbyBar(g)
+        }
+
+        if let scene = state.scene {
+            HStack {
+                Image(systemName: "mappin.and.ellipse").font(.caption)
+                Text(scene.title).font(.caption.weight(.semibold))
+                if let t = scene.time, !t.isEmpty {
+                    Text("· \(t)").font(.caption).foregroundColor(.secondary)
                 }
-
-                if let scene = state.scene {
-                    HStack {
-                        Image(systemName: "mappin.and.ellipse").font(.caption)
-                        Text(scene.title).font(.caption.weight(.semibold))
-                        if let t = scene.time, !t.isEmpty {
-                            Text("· \(t)").font(.caption).foregroundColor(.secondary)
-                        }
-                        Spacer()
-                        if let cb = state.combat, cb.order.indices.contains(cb.turn) {
-                            Text("第\(cb.round)轮 · \(cb.order[cb.turn].name)")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundColor(.red)
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(theme.cardBg)
-                    Divider()
+                Spacer()
+                if let cb = state.combat, cb.order.indices.contains(cb.turn) {
+                    Text("第\(cb.round)轮 · \(cb.order[cb.turn].name)")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundColor(.red)
                 }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(theme.cardBg)
+            Divider()
+        }
+    }
 
-                // 事件时间线
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 10) {
-                            let events = state.events.filter { e in
-                                if case .seat = e.kind { return false }
-                                if e.isSummary || e.isAssistant { return table.isKp }
-                                return true
-                            }
-                            ForEach(events) { ev in
-                                EventRowView(
-                                    ev: ev,
-                                    seats: state.seats,
-                                    isKp: table.isKp,
-                                    highlighted: highlightedSeq == ev.seq,
-                                    canRetractEdit: {
-                                        guard let host = hostTable, !host.busy else { return false }
-                                        if case .message = ev.kind { return table.mine.contains(ev.by) }
-                                        return false
-                                    }(),
-                                    onPush: { checkId in
-                                        pushTargetId = checkId
-                                        pushHow = ""
-                                    },
-                                    onCopy: {
-                                        UIPasteboard.general.string = Transcript.plain(ev, seats: state.seats)
-                                        app.toastMessage = "已复制"
-                                    },
-                                    onRetractEdit: {
-                                        guard let host = hostTable else { return }
-                                        Task {
-                                            do {
-                                                if let old = try await host.retractLastMessage(by: ev.by) {
-                                                    input = old
-                                                    selectedSeatId = ev.by
-                                                    saveUnsent()
-                                                    app.toastMessage = "已撤回，原文已放回输入框"
-                                                }
-                                            } catch { app.showError(error) }
-                                        }
-                                    },
-                                    onBranchHere: hostTable == nil ? nil : {
-                                        guard let host = hostTable else { return }
-                                        do {
-                                            let copy = try host.branch(upToSeq: ev.seq)
-                                            app.refresh()
-                                            app.toastMessage = "已创建分支：\(copy.title)"
-                                        } catch { app.showError(error) }
-                                    },
-                                    onOpenHandout: { ho in
-                                        zoomedHandout = ho
-                                    }
-                                )
-                                .id(ev.seq)
-                            }
+    @ViewBuilder
+    private func eventRow(_ ev: GameEvent) -> some View {
+        let canEdit: Bool = {
+            guard let host = hostTable, !host.busy else { return false }
+            if case .message = ev.kind { return table.mine.contains(ev.by) }
+            return false
+        }()
+        let branchFn: (() -> Void)? = hostTable.map { host in
+            {
+                do {
+                    let copy = try host.branch(upToSeq: ev.seq)
+                    app.refresh()
+                    app.toastMessage = "已创建分支：\(copy.title)"
+                } catch { app.showError(error) }
+            }
+        }
+        EventRowView(
+            ev: ev,
+            seats: state.seats,
+            isKp: table.isKp,
+            highlighted: highlightedSeq == ev.seq,
+            canRetractEdit: canEdit,
+            onPush: { checkId in
+                pushTargetId = checkId
+                pushHow = ""
+            },
+            onCopy: {
+                UIPasteboard.general.string = Transcript.plain(ev, seats: state.seats)
+                app.toastMessage = "已复制"
+            },
+            onRetractEdit: {
+                guard let host = hostTable else { return }
+                Task {
+                    do {
+                        if let old = try await host.retractLastMessage(by: ev.by) {
+                            input = old
+                            selectedSeatId = ev.by
+                            saveUnsent()
+                            app.toastMessage = "已撤回，原文已放回输入框"
+                        }
+                    } catch { app.showError(error) }
+                }
+            },
+            onBranchHere: branchFn,
+            onOpenHandout: { ho in zoomedHandout = ho }
+        )
+        .id(ev.seq)
+    }
 
-                            // 流式输出草稿
-                            if let draft = table.draft, !draft.text.isEmpty {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(draft.isPrivate ? "助理（仅 KP）" : "KP 正在输入…")
-                                        .font(.caption2)
-                                        .foregroundColor(theme.accent)
-                                    Text(draft.text)
-                                        .font(.body)
-                                }
-                                .padding(12)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(theme.cardBg, in: RoundedRectangle(cornerRadius: 10))
-                                .id("draft")
-                            }
+    private var timelineView: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    ForEach(visibleEvents) { ev in
+                        eventRow(ev)
+                    }
 
-                            // 等待进度
-                            if table.busy, let prog = table.progress {
-                                HStack(spacing: 8) {
-                                    ProgressView().scaleEffect(0.8)
-                                    let elapsed = max(0, Int(nowTick.timeIntervalSince1970) - Int(prog.startedAt / 1000))
-                                    let stepText = prog.step > 0 ? "（第 \(prog.step) 步）" : ""
-                                    Text("\(prog.phase)\(stepText) · 已等待 \(elapsed)s")
-                                        .font(.caption)
-                                        .foregroundColor(.secondary)
-                                }
-                                .padding(.vertical, 6)
-                                .id("progress")
-                            }
-
-                            // 就地错误与重试
-                            if let err = table.lastError, let host = hostTable {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text("生成失败\(err.model.map { "（\($0)）" } ?? "")")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundColor(.red)
-                                    Text(err.message).font(.footnote)
-                                    HStack {
-                                        Button("重试") {
-                                            Task {
-                                                do { try await host.retry() }
-                                                catch { app.showError(error) }
-                                            }
-                                        }
-                                        .buttonStyle(.borderedProminent)
-                                        .controlSize(.small)
-                                        Button("忽略") { host.dismissError() }
-                                            .buttonStyle(.bordered)
-                                            .controlSize(.small)
-                                    }
-                                }
-                                .padding(10)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
-                            }
+                    if let draft = table.draft, !draft.text.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(draft.isPrivate ? "助理（仅 KP）" : "KP 正在输入…")
+                                .font(.caption2)
+                                .foregroundColor(theme.accent)
+                            Text(draft.text).font(.body)
                         }
                         .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(theme.cardBg, in: RoundedRectangle(cornerRadius: 10))
+                        .id("draft")
                     }
-                    .onChange(of: state.events.count) { _ in
+
+                    if table.busy, let prog = table.progress {
+                        HStack(spacing: 8) {
+                            ProgressView().scaleEffect(0.8)
+                            let elapsed = max(0, Int(nowTick.timeIntervalSince1970) - Int(prog.startedAt / 1000))
+                            let stepText = prog.step > 0 ? "（第 \(prog.step) 步）" : ""
+                            Text("\(prog.phase)\(stepText) · 已等待 \(elapsed)s")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                        .padding(.vertical, 6)
+                        .id("progress")
+                    }
+
+                    if let err = table.lastError, let host = hostTable {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("生成失败\(err.model.map { "（\($0)）" } ?? "")")
+                                .font(.caption.weight(.semibold))
+                                .foregroundColor(.red)
+                            Text(err.message).font(.footnote)
+                            HStack {
+                                Button("重试") {
+                                    Task {
+                                        do { try await host.retry() }
+                                        catch { app.showError(error) }
+                                    }
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                                Button("忽略") { host.dismissError() }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                            }
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                    }
+                }
+                .padding(12)
+            }
+            .onChange(of: state.events.count) { _ in
+                showScrollBottom = false
+                if let last = state.events.last?.seq {
+                    withAnimation { proxy.scrollTo(last, anchor: .bottom) }
+                }
+            }
+            .onChange(of: highlightedSeq) { seq in
+                if let seq {
+                    showScrollBottom = true
+                    withAnimation { proxy.scrollTo(seq, anchor: .center) }
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if showScrollBottom || state.events.count > 20 {
+                    Button {
                         showScrollBottom = false
                         if let last = state.events.last?.seq {
                             withAnimation { proxy.scrollTo(last, anchor: .bottom) }
                         }
+                    } label: {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.title2)
+                            .symbolRenderingMode(.hierarchical)
+                            .padding(10)
                     }
-                    .onChange(of: highlightedSeq) { seq in
-                        if let seq {
-                            showScrollBottom = true
-                            withAnimation { proxy.scrollTo(seq, anchor: .center) }
-                        }
-                    }
-                    .overlay(alignment: .bottomTrailing) {
-                        if showScrollBottom || state.events.count > 20 {
-                            Button {
-                                showScrollBottom = false
-                                if let last = state.events.last?.seq {
-                                    withAnimation { proxy.scrollTo(last, anchor: .bottom) }
-                                }
-                            } label: {
-                                Image(systemName: "arrow.down.circle.fill")
-                                    .font(.title2)
-                                    .symbolRenderingMode(.hierarchical)
-                                    .padding(10)
-                            }
-                            .accessibilityLabel("回到底部")
-                        }
-                    }
+                    .accessibilityLabel("回到底部")
                 }
-                .background(theme.paperBg)
+            }
+        }
+        .background(theme.paperBg)
+    }
 
-                // 等待真人掷骰或花费幸运
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                topBannerView
+                timelineView
+
                 if let gate = table.gates.first {
                     gateBanner(gate)
                 }
 
-                // 输入区
                 if !table.isSpectator {
                     composerBar
                 } else {

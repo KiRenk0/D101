@@ -461,7 +461,7 @@ struct KpToolsView: View {
                     }
                     Button("发放手书") {
                         guard let data = handoutData else { return }
-                        let vis: Visibility = handoutTarget == "public" ? .public : (handoutTarget == "kp" ? .kp : .seats([handoutTarget]))
+                        let vis: D101Core.Visibility = handoutTarget == "public" ? .public : (handoutTarget == "kp" ? .kp : .seats([handoutTarget]))
                         Task {
                             do {
                                 try await table.sendHandout(title: handoutTitle, caption: handoutCaption, imageData: data, mime: "image/jpeg", vis: vis)
