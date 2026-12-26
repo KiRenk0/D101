@@ -4,12 +4,11 @@ on:
   push:
     branches:
       - main
-      - ios-modern
   workflow_dispatch:
 
 jobs:
   build-and-test:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 25
     steps:
       - name: Checkout repository

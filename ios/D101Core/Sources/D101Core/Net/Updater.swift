@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 
 public struct ReleaseFile: Codable, Equatable, Sendable {
     public let name: String
