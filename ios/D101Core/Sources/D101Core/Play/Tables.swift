@@ -317,11 +317,17 @@ public final class HostTable: ObservableObject, GameTable, Gates {
         return HostTable(services: services, game: game, library: Library(module: mod, books: books), log: services.store.log(gameId), campaign: camp)
     }
 
+    private func syncBeacon() {
+        guard let beacon = roomBeacon, let host = roomHost, let server = roomServer else { return }
+        beacon.update(BeaconInfo(title: game.title, system: game.system, port: server.port, seated: host.seatedCount, open: host.openSeats().count))
+    }
+
     private func bump(logChanged: Bool) {
         if logChanged {
             cachedView = nil
             roomHost?.sync()
         }
+        syncBeacon()
         version += 1
     }
 
@@ -860,13 +866,11 @@ public final class HostTable: ObservableObject, GameTable, Gates {
             }
         ))
         self.roomHost = host
-        let gameTitle = game.title
-        let sys = game.system
-        let actualPort = server.port
-        let beacon = RoomBeacon(port: discoveryPort, extraTargets: beaconTargets) { [weak host] in
-            guard let host else { return nil }
-            return BeaconInfo(title: gameTitle, system: sys, port: actualPort, seated: host.seatedCount, open: host.openSeats().count)
-        }
+        let beacon = RoomBeacon(
+            port: discoveryPort,
+            extraTargets: beaconTargets,
+            initial: BeaconInfo(title: game.title, system: game.system, port: server.port, seated: host.seatedCount, open: host.openSeats().count)
+        )
         beacon.start()
         self.roomBeacon = beacon
         roomRevision += 1

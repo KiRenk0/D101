@@ -66,6 +66,8 @@ public final class RoomBeacon: @unchecked Sendable {
     private let interval: TimeInterval
     private let extraTargets: [String]
     private let lock = NSLock()
+    private var snapshot: BeaconInfo?
+    private var useSnapshot = false
     private var running = false
     private var thread: Thread?
 
@@ -79,6 +81,31 @@ public final class RoomBeacon: @unchecked Sendable {
         self.interval = interval
         self.extraTargets = extraTargets
         self.info = info
+    }
+
+    public convenience init(
+        port: UInt16 = Discovery.defaultPort,
+        interval: TimeInterval = 1.5,
+        extraTargets: [String] = [],
+        initial: BeaconInfo?
+    ) {
+        self.init(port: port, interval: interval, extraTargets: extraTargets, info: { nil })
+        lock.withLock {
+            self.snapshot = initial
+            self.useSnapshot = true
+        }
+    }
+
+    public func update(_ info: BeaconInfo?) {
+        lock.withLock {
+            self.snapshot = info
+            self.useSnapshot = true
+        }
+    }
+
+    private func currentInfo() -> BeaconInfo? {
+        let (flag, snap) = lock.withLock { (useSnapshot, snapshot) }
+        return flag ? snap : info()
     }
 
     public func start() {
@@ -113,7 +140,7 @@ public final class RoomBeacon: @unchecked Sendable {
         setsockopt(sock, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
 
         while isRunning() {
-            if let cur = info(), (1...65535).contains(cur.port) {
+            if let cur = currentInfo(), (1...65535).contains(cur.port) {
                 let pkt = BeaconPacket(
                     app: Discovery.appTag,
                     v: roomProtocolVersion,
