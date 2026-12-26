@@ -46,7 +46,7 @@ public enum Channel: String, Codable, Equatable, Sendable {
     case narration, npc, say, action, ooc
 }
 
-public struct Seat: Codable, Equatable, Sendable {
+public struct Seat: Codable, Equatable, Identifiable, Sendable {
     public static let kp = "kp"
     public static let spectator = "spectator"
 
@@ -368,6 +368,7 @@ public struct GameEvent: Codable, Equatable, Sendable, Identifiable {
 
     public var isSummary: Bool { if case .summary = kind { return true }; return false }
     public var isAssistant: Bool { if case .assistant = kind { return true }; return false }
+    public var isSeat: Bool { if case .seat = kind { return true }; return false }
     public var isRetract: Bool { if case .retract = kind { return true }; return false }
 
     public func stamped(id: String, seq: Int, ts: Int64, by: String, vis: Visibility) -> GameEvent {

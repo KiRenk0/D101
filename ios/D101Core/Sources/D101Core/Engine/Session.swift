@@ -175,6 +175,14 @@ public final class Session {
         try await emit([.status(seatId: seat.id, set: patch, note: note)])
     }
 
+    public func emitManualPatch(seatId: String, patch: StatusPatch, note: String) async throws {
+        if busy { throw CocError("请先停止正在进行的生成") }
+        let seat = try Actions.findSeat(state, name: seatId)
+        let label = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fullNote = label.isEmpty ? "手动修正" : "手动修正：\(label)"
+        try await emit([.status(seatId: seat.id, set: patch, note: fullNote)])
+    }
+
     public func setSummary(_ text: String) async throws {
         if busy { throw CocError("请先停止正在进行的生成") }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -91,6 +91,27 @@ public struct TurnError: Equatable, Sendable {
     }
 }
 
+public struct RecapCache: Codable, Equatable, Sendable {
+    public var lastSeq: Int
+    public var text: String
+    public var createdAt: Int64
+
+    public init(lastSeq: Int, text: String, createdAt: Int64) {
+        self.lastSeq = lastSeq; self.text = text; self.createdAt = createdAt
+    }
+}
+
+public struct JoinRequest: Identifiable {
+    public let id: String
+    public let name: String
+    public let address: String
+    public let reply: (Bool) -> Void
+
+    public init(id: String, name: String, address: String, reply: @escaping (Bool) -> Void) {
+        self.id = id; self.name = name; self.address = address; self.reply = reply
+    }
+}
+
 public struct TableView {
     public let log: [GameEvent]
     public let state: GameState
@@ -213,6 +234,8 @@ public final class HostTable: ObservableObject, GameTable, Gates {
     @Published public private(set) var progress: TurnProgress?
     @Published public private(set) var lastError: TurnError?
     @Published public var noticeText: String?
+    @Published public private(set) var joins: [JoinRequest] = []
+    @Published public private(set) var roomRevision: Int = 0
 
     public private(set) var game: Game
     public private(set) var library: Library
@@ -228,6 +251,12 @@ public final class HostTable: ObservableObject, GameTable, Gates {
     private var lastModel: String?
     private var pendingUsage: [(String, LlmProfile, TokenUsage)] = []
     private var readySet: [String] = []
+    private var roomServer: RoomServer?
+    private var roomHost: RoomHost?
+    private var roomBeacon: RoomBeacon?
+    private var roomSave: RoomSave?
+    public var onRemoteGate: ((GateInfo) -> Void)?
+    public var onTurnFinished: ((String) -> Void)?
 
     public init(services: Services, game: Game, library: Library, log: [GameEvent], campaign: Campaign? = nil, rng: @escaping Rng = Dice.crypto) {
         self.services = services
@@ -265,6 +294,7 @@ public final class HostTable: ObservableObject, GameTable, Gates {
             onChanged: { [weak self] in self?.bump(logChanged: true) },
             onDraft: { [weak self] d in
                 self?.draft = d
+                self?.roomHost?.draftChanged(d)
                 self?.bump(logChanged: false)
             },
             onProgress: { [weak self] p in
@@ -288,7 +318,10 @@ public final class HostTable: ObservableObject, GameTable, Gates {
     }
 
     private func bump(logChanged: Bool) {
-        if logChanged { cachedView = nil }
+        if logChanged {
+            cachedView = nil
+            roomHost?.sync()
+        }
         version += 1
     }
 
@@ -428,6 +461,7 @@ public final class HostTable: ObservableObject, GameTable, Gates {
         } else {
             readySet.removeAll { $0 == seatId }
         }
+        roomHost?.readyChanged(readySet)
         bump(logChanged: false)
         if aiKp && !busy {
             let targets = readyTargets
@@ -439,8 +473,13 @@ public final class HostTable: ObservableObject, GameTable, Gates {
 
     // MARK: - Gates
     private func gate(seat: Seat, kind: GateKind, text: String, cost: Int? = nil) async -> Bool {
+        if seat.control == .remote {
+            let info = GateInfo(id: CocChars.newId(), seatId: seat.id, kind: kind, text: text, cost: cost)
+            return await roomHost?.ask(info) ?? (kind == .roll)
+        }
         if seat.control != .local || !services.prefs.manualRoll { return kind == .roll }
         let info = GateInfo(id: CocChars.newId(), seatId: seat.id, kind: kind, text: text, cost: cost)
+        onRemoteGate?(info)
         return await withCheckedContinuation { cont in
             waiting.append((info, cont))
             bump(logChanged: false)
@@ -487,16 +526,20 @@ public final class HostTable: ObservableObject, GameTable, Gates {
     private func work(_ body: @escaping () async throws -> Void) async throws {
         if busy { throw CocError("上一轮还在进行中") }
         readySet.removeAll()
+        roomHost?.readyChanged([])
         working = true
         lastError = nil
         retryAction = nil
         lastModel = nil
+        roomHost?.busyChanged(true)
         bump(logChanged: false)
         defer {
             flushUsage()
             progress = nil
             working = false
+            roomHost?.busyChanged(false)
             bump(logChanged: false)
+            onTurnFinished?(game.title)
         }
         do {
             for r in [TurnRole.kp, .player, .summary] {
@@ -690,10 +733,249 @@ public final class HostTable: ObservableObject, GameTable, Gates {
         try await session.setSeat(Seat(id: id, name: label, control: control, character: character))
     }
 
+    public func updateSeat(seatId: String, control: Control, name: String, character: Character?) async throws {
+        if seatId == Seat.kp { throw CocError("请用 KP 切换功能修改主持方式") }
+        let seats = session.state.seats
+        guard let old = seats.first(where: { $0.id == seatId }) else { throw CocError("找不到这个座位") }
+        if control != .remote && character == nil { throw CocError("请先选择角色卡") }
+        if let ch = character, ch.system != game.system { throw CocError("这一局用的是\(RpgSystem.label(game.system))，请换一张对应的角色卡") }
+        if let ch = character, seats.contains(where: { $0.id != seatId && $0.character?.name == ch.name }) { throw CocError("已经有名叫“\(ch.name)”的角色了，请换一张卡或改名") }
+        if old.control == .remote && control != .remote { roomHost?.release(seatId: seatId) }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let label = trimmed.isEmpty ? (control == .ai ? "AI" : old.name) : trimmed
+        try await session.setSeat(Seat(id: old.id, name: label, control: control, character: character))
+    }
+
+    public func addRemoteSeat() async throws {
+        try await addSeat(control: .remote, name: "", character: nil)
+    }
+
     public func removeSeat(_ seatId: String) async throws {
         if seatId == Seat.kp { throw CocError("不能移除 KP 座位") }
         guard let old = session.state.seats.first(where: { $0.id == seatId }) else { throw CocError("找不到这个座位") }
+        roomHost?.release(seatId: seatId)
         try await session.setSeat(old, removed: true)
+    }
+
+    // MARK: - 局域网房主
+    public var roomOpen: Bool { roomServer != nil }
+    public var roomPort: Int { roomServer?.port ?? 38917 }
+    public var roomCode: String { roomSave?.code ?? "" }
+    public var seatedCount: Int { roomHost?.seatedCount ?? 0 }
+    public var spectatorCount: Int { roomHost?.spectatorCount ?? 0 }
+
+    public func roomOnline(_ seatId: String) -> Bool { roomHost?.online(seatId) ?? false }
+    public func roomTaken(_ seatId: String) -> Bool { roomHost?.taken(seatId) ?? false }
+    public func releaseRoomSeat(_ seatId: String) {
+        roomHost?.release(seatId: seatId)
+        roomRevision += 1
+    }
+
+    public func openRoom(port: Int = 38917, discoveryPort: UInt16 = Discovery.defaultPort, beaconTargets: [String] = []) throws {
+        if roomServer != nil { return }
+        let key = "room:\(game.id)"
+        let randomCode = String(format: "%06d", Int.random(in: 0..<1_000_000))
+        let save = services.store.setting(key, as: RoomSave.self) ?? RoomSave(code: randomCode)
+        let server = try RoomServer(
+            port: port,
+            onConnect: { [weak self] id, addr in
+                Task { @MainActor in self?.roomHost?.connect(id: id, address: addr) }
+            },
+            onMessage: { [weak self] id, data in
+                Task { @MainActor in await self?.roomHost?.message(id: id, raw: data) }
+            },
+            onDisconnect: { [weak self] id in
+                Task { @MainActor in self?.roomHost?.disconnect(id: id) }
+            }
+        )
+        services.store.setSetting(key, save)
+        self.roomServer = server
+        self.roomSave = save
+        let host = RoomHost(options: RoomHostOptions(
+            save: save,
+            saveChanged: { [weak self] updated in
+                self?.roomSave = updated
+                self?.services.store.setSetting(key, updated)
+            },
+            send: { [weak server] id, data in server?.send(clientId: id, data: data) },
+            kick: { [weak server] id in server?.kick(clientId: id) },
+            title: { [weak self] in self?.game.title ?? "" },
+            system: game.system,
+            check: { [weak self] in self?.defaultCheck },
+            baseSeats: { [weak self] in self?.game.seats ?? [] },
+            seats: { [weak self] in self?.session.state.seats ?? [] },
+            log: { [weak self] in self?.session.log ?? [] },
+            busy: { [weak self] in self?.busy ?? false },
+            ready: { [weak self] in self?.readySeats ?? [] },
+            onReady: { [weak self] seatId, ready in try await self?.setReady(seatId: seatId, ready: ready) },
+            approve: { [weak self] id, name, address in
+                guard let self else { return false }
+                return await withCheckedContinuation { cont in
+                    var done = false
+                    let req = JoinRequest(id: id, name: name, address: address) { [weak self] ok in
+                        guard !done else { return }
+                        done = true
+                        self?.joins.removeAll { $0.id == id }
+                        self?.roomRevision += 1
+                        self?.bump(logChanged: false)
+                        cont.resume(returning: ok)
+                    }
+                    self.joins.append(req)
+                    self.roomRevision += 1
+                    self.bump(logChanged: false)
+                }
+            },
+            assign: { [weak self] seatId, name, character in
+                guard let self else { return }
+                let seats = self.session.state.seats
+                if let ch = character, ch.system != self.game.system {
+                    throw CocError("这一局用的是\(RpgSystem.label(self.game.system))，请换一张对应的角色卡")
+                }
+                if let ch = character, seats.contains(where: { $0.id != seatId && $0.character?.name == ch.name }) {
+                    throw CocError("已经有名叫“\(ch.name)”的角色了，请换一张卡或改名")
+                }
+                guard let seat = seats.first(where: { $0.id == seatId }) else {
+                    throw CocError("找不到这个座位")
+                }
+                var updated = seat
+                updated.name = name
+                if let character { updated.character = character }
+                try await self.session.setSeat(updated)
+            },
+            act: { [weak self] seatId, msg in
+                try await self?.guestAct(seatId: seatId, msg: msg)
+            },
+            changed: { [weak self] in
+                guard let self else { return }
+                let stale = self.joins.filter { self.roomHost?.isConnected($0.id) != true }
+                for r in stale { r.reply(false) }
+                let validIds = Set(self.readyTargets)
+                let pruned = self.readySet.filter { validIds.contains($0) }
+                if pruned.count != self.readySet.count {
+                    self.readySet = pruned
+                    self.roomHost?.readyChanged(pruned)
+                }
+                self.roomRevision += 1
+                self.bump(logChanged: false)
+            }
+        ))
+        self.roomHost = host
+        let gameTitle = game.title
+        let sys = game.system
+        let actualPort = server.port
+        let beacon = RoomBeacon(port: discoveryPort, extraTargets: beaconTargets) { [weak host] in
+            guard let host else { return nil }
+            return BeaconInfo(title: gameTitle, system: sys, port: actualPort, seated: host.seatedCount, open: host.openSeats().count)
+        }
+        beacon.start()
+        self.roomBeacon = beacon
+        roomRevision += 1
+        bump(logChanged: false)
+    }
+
+    private func guestAct(seatId: String, msg: GuestMsg) async throws {
+        switch msg {
+        case .say(let ch, let text, let secret):
+            try await say(seatId: seatId, channel: ch, text: text, secret: secret)
+        case .check(let skill, let extra):
+            try await check(seatId: seatId, skill: skill, extra: extra)
+        case .roll(let expr):
+            try await roll(expr: expr)
+        case .advance:
+            if aiKp { try await advance() }
+            else { throw CocError("由 KP 决定何时推进") }
+        case .push(let checkId, let how):
+            let ok = session.state.events.contains { e in
+                if case .check(let c) = e.kind {
+                    if case .kp = e.vis { return false }
+                    return c.checkId == checkId && c.seatId == seatId
+                }
+                return false
+            }
+            if !ok { throw CocError("只能对自己的检定孤注一掷") }
+            try await push(checkId: checkId, how: how)
+        default:
+            break
+        }
+    }
+
+    public func closeRoom() {
+        roomBeacon?.stop()
+        roomBeacon = nil
+        let srv = roomServer
+        roomServer = nil
+        roomHost = nil
+        roomSave = nil
+        let pendingJoins = joins
+        joins.removeAll()
+        for j in pendingJoins { j.reply(false) }
+        srv?.close()
+        roomRevision += 1
+        bump(logChanged: false)
+    }
+
+    // MARK: - 手动修正 / 撤回编辑 / 回顾 / 战役 / 手书
+    public func manualPatch(seatId: String, patch: StatusPatch, note: String) async throws {
+        try await session.emitManualPatch(seatId: seatId, patch: patch, note: note)
+    }
+
+    public func retractLastMessage(by seatId: String) async throws -> String? {
+        if busy { throw CocError("上一轮还在进行中") }
+        guard let target = session.state.events.reversed().first(where: { e in
+            if case .message = e.kind { return e.by == seatId }
+            return false
+        }), case .message(let m) = target.kind else { return nil }
+        try await session.retractFrom(seq: target.seq)
+        return m.text
+    }
+
+    public func generateRecap(forceRefresh: Bool = false) async throws -> String {
+        let viewer = isKp ? Seat.kp : (mine.first ?? "viewer")
+        let key = "recap:\(game.id):\(viewer)"
+        let lastSeq = view.state.lastSeq
+        if !forceRefresh, let cached = services.store.setting(key, as: RecapCache.self),
+           cached.lastSeq == lastSeq, !cached.text.isEmpty {
+            return cached.text
+        }
+        if services.store.profiles().isEmpty {
+            return Prompts.localRecap(seats: session.state.seats, log: session.log, viewer: viewer)
+        }
+        let p = try services.profileFor(.summary, game: game)
+        let req = Prompts.recap(seats: session.state.seats, log: session.log, viewer: viewer, limits: Limits(context: p.contextTokens, output: min(p.maxTokens, p.contextTokens / 3)), system: game.system)
+        let res = try await services.chat(.summary, request: req, game: game)
+        let text = res.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty { return Prompts.localRecap(seats: session.state.seats, log: session.log, viewer: viewer) }
+        services.store.setSetting(key, RecapCache(lastSeq: lastSeq, text: text, createdAt: Store.nowMs()))
+        return text
+    }
+
+    public func extractCampaignFacts(existing: Campaign?) async throws -> CampaignDraft {
+        let vis = view.state
+        if services.store.profiles().isEmpty {
+            let clues = vis.clueList.map { "\($0.title)：\($0.text)" }
+            let places = WorldDirectory.build(visibleState: vis).filter { $0.kind == "place" }.map(\.name)
+            let facts = places.isEmpty ? [] : ["曾到访：\(places.joined(separator: "、"))"]
+            func dedup(_ xs: [String]) -> [String] {
+                var seen = Set<String>(); return xs.filter { seen.insert($0).inserted }
+            }
+            return CampaignDraft(
+                facts: dedup((existing?.facts ?? []) + facts),
+                relations: existing?.relations ?? [],
+                openClues: dedup((existing?.openClues ?? []) + clues)
+            )
+        }
+        let res = try await services.chat(.summary, request: Prompts.campaignFacts(visibleState: vis, existing: existing, system: game.system), game: game)
+        return Campaign.parseDraft(res.text)
+    }
+
+    public func sendHandout(title: String, caption: String, imageData: Data, mime: String, vis: Visibility = .public) async throws {
+        guard !imageData.isEmpty else { throw CocError("图片为空") }
+        let safeMime = mime.lowercased().hasPrefix("image/") ? mime.lowercased() : "image/jpeg"
+        let dataUrl = "data:\(safeMime);base64,\(imageData.base64EncodedString())"
+        if dataUrl.count > 1_600_000 {
+            throw CocError("图片太大，请压缩或换一张更小的图片（建议 1 MB 以内）")
+        }
+        try await session.sendHandout(title: title, caption: caption, image: dataUrl, vis: vis)
     }
 
     public func branch(upToSeq: Int, title: String? = nil) throws -> Game {
@@ -739,6 +1021,7 @@ public final class HostTable: ObservableObject, GameTable, Gates {
 
     public func close() {
         stop()
+        closeRoom()
     }
 }
 

@@ -31,6 +31,13 @@ struct PlayScreen: View {
     @State private var showSearch = false
     @State private var showSettle = false
     @State private var showKpTools = false
+    @State private var showRoomHost = false
+    @State private var showRecap = false
+    @State private var recapText = ""
+    @State private var recapLoading = false
+    @State private var showScrollBottom = false
+    @State private var zoomedHandout: HandoutBody?
+    @State private var pickSeatForLobby: OpenSeat?
     @State private var searchQuery = ""
     @State private var highlightedSeq: Int?
     @State private var pushTargetId: String?
@@ -91,13 +98,49 @@ struct PlayScreen: View {
                                 return true
                             }
                             ForEach(events) { ev in
-                                EventRowView(ev: ev, seats: state.seats, isKp: table.isKp, highlighted: highlightedSeq == ev.seq) { checkId in
-                                    pushTargetId = checkId
-                                    pushHow = ""
-                                } onCopy: {
-                                    UIPasteboard.general.string = Transcript.plain(ev, seats: state.seats)
-                                    app.toastMessage = "已复制"
-                                }
+                                EventRowView(
+                                    ev: ev,
+                                    seats: state.seats,
+                                    isKp: table.isKp,
+                                    highlighted: highlightedSeq == ev.seq,
+                                    canRetractEdit: {
+                                        guard let host = hostTable, !host.busy else { return false }
+                                        if case .message = ev.kind { return table.mine.contains(ev.by) }
+                                        return false
+                                    }(),
+                                    onPush: { checkId in
+                                        pushTargetId = checkId
+                                        pushHow = ""
+                                    },
+                                    onCopy: {
+                                        UIPasteboard.general.string = Transcript.plain(ev, seats: state.seats)
+                                        app.toastMessage = "已复制"
+                                    },
+                                    onRetractEdit: {
+                                        guard let host = hostTable else { return }
+                                        Task {
+                                            do {
+                                                if let old = try await host.retractLastMessage(by: ev.by) {
+                                                    input = old
+                                                    selectedSeatId = ev.by
+                                                    saveUnsent()
+                                                    app.toastMessage = "已撤回，原文已放回输入框"
+                                                }
+                                            } catch { app.showError(error) }
+                                        }
+                                    },
+                                    onBranchHere: hostTable == nil ? nil : {
+                                        guard let host = hostTable else { return }
+                                        do {
+                                            let copy = try host.branch(upToSeq: ev.seq)
+                                            app.refresh()
+                                            app.toastMessage = "已创建分支：\(copy.title)"
+                                        } catch { app.showError(error) }
+                                    },
+                                    onOpenHandout: { ho in
+                                        zoomedHandout = ho
+                                    }
+                                )
                                 .id(ev.seq)
                             }
 
@@ -159,13 +202,31 @@ struct PlayScreen: View {
                         .padding(12)
                     }
                     .onChange(of: state.events.count) { _ in
+                        showScrollBottom = false
                         if let last = state.events.last?.seq {
                             withAnimation { proxy.scrollTo(last, anchor: .bottom) }
                         }
                     }
                     .onChange(of: highlightedSeq) { seq in
                         if let seq {
+                            showScrollBottom = true
                             withAnimation { proxy.scrollTo(seq, anchor: .center) }
+                        }
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        if showScrollBottom || state.events.count > 20 {
+                            Button {
+                                showScrollBottom = false
+                                if let last = state.events.last?.seq {
+                                    withAnimation { proxy.scrollTo(last, anchor: .bottom) }
+                                }
+                            } label: {
+                                Image(systemName: "arrow.down.circle.fill")
+                                    .font(.title2)
+                                    .symbolRenderingMode(.hierarchical)
+                                    .padding(10)
+                            }
+                            .accessibilityLabel("回到底部")
                         }
                     }
                 }
@@ -200,6 +261,21 @@ struct PlayScreen: View {
                     }
                 }
                 ToolbarItemGroup(placement: .navigationBarTrailing) {
+                    if let host = hostTable {
+                        Button {
+                            showRoomHost = true
+                        } label: {
+                            Image(systemName: host.roomOpen ? "antenna.radiowaves.left.and.right.circle.fill" : "antenna.radiowaves.left.and.right")
+                                .foregroundColor(!host.joins.isEmpty ? .red : (host.roomOpen ? .green : nil))
+                        }
+                        .accessibilityLabel("局域网开房")
+                        Button {
+                            openRecap(host, refresh: false)
+                        } label: {
+                            Image(systemName: "clock.arrow.circlepath")
+                        }
+                        .accessibilityLabel("上次讲到")
+                    }
                     Button { showSearch = true } label: { Image(systemName: "magnifyingglass") }
                     if table.isKp && hostTable != nil {
                         Button { showKpTools = true } label: { Image(systemName: "wand.and.stars") }
@@ -217,7 +293,13 @@ struct PlayScreen: View {
                 } else {
                     selectedSeatId = table.mine.first ?? ""
                 }
+                updateIdleTimer()
             }
+            .onDisappear {
+                UIApplication.shared.isIdleTimerDisabled = false
+            }
+            .onChange(of: table.busy) { _ in updateIdleTimer() }
+            .onChange(of: hostTable?.roomRevision ?? 0) { _ in updateIdleTimer() }
             .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { t in
                 if table.busy { nowTick = t }
             }
@@ -238,8 +320,104 @@ struct PlayScreen: View {
                 }
             }
             .sheet(isPresented: $showSettle) {
-                SettleView(table: table)
+                SettleView(table: table, hostTable: hostTable)
                     .environmentObject(app)
+            }
+            .sheet(isPresented: $showRoomHost) {
+                if let host = hostTable {
+                    RoomHostSheet(table: host)
+                        .environmentObject(app)
+                }
+            }
+            .sheet(isPresented: $showRecap) {
+                NavigationStack {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            if recapLoading {
+                                HStack { ProgressView(); Text("正在整理上次讲到…").foregroundColor(.secondary) }
+                            } else {
+                                Text(recapText.isEmpty ? "暂无可回顾内容。" : recapText)
+                                    .font(.body)
+                                    .textSelection(.enabled)
+                            }
+                        }
+                        .padding()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .navigationTitle("上次讲到")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("关闭") { showRecap = false } }
+                        if let host = hostTable {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("刷新") { openRecap(host, refresh: true) }
+                                    .disabled(recapLoading)
+                            }
+                        }
+                    }
+                }
+            }
+            .sheet(item: Binding(
+                get: { zoomedHandout.map { IdentifiableHandout(body: $0) } },
+                set: { zoomedHandout = $0?.body }
+            )) { item in
+                NavigationStack {
+                    ScrollView([.horizontal, .vertical]) {
+                        VStack(spacing: 12) {
+                            if let img = decodeDataUrlImage(item.body.image) {
+                                Image(uiImage: img)
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(maxWidth: .infinity)
+                            }
+                            if !item.body.caption.isEmpty {
+                                Text(item.body.caption)
+                                    .font(.subheadline)
+                                    .foregroundColor(.secondary)
+                                    .padding(.horizontal)
+                            }
+                        }
+                        .padding()
+                    }
+                    .navigationTitle(item.body.title)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("关闭") { zoomedHandout = nil } }
+                    }
+                }
+            }
+            .sheet(item: $pickSeatForLobby) { seat in
+                if let g = guestTable {
+                    NavigationStack {
+                        List {
+                            let cards = app.store.characters().filter { $0.system == g.system }
+                            if cards.isEmpty {
+                                Text("本机没有 \(RpgSystem.shortLabel(g.system)) 角色卡，请先去“角色卡”页创建。")
+                                    .font(.subheadline)
+                                    .foregroundColor(.secondary)
+                            } else {
+                                ForEach(cards, id: \.id) { card in
+                                    Button {
+                                        g.guest.sit(seatId: seat.id, character: card)
+                                        pickSeatForLobby = nil
+                                    } label: {
+                                        VStack(alignment: .leading) {
+                                            Text(card.name).foregroundColor(.primary)
+                                            if !card.occupation.isEmpty {
+                                                Text(card.occupation).font(.caption).foregroundColor(.secondary)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        .navigationTitle("选择带入的角色卡")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) { Button("取消") { pickSeatForLobby = nil } }
+                        }
+                    }
+                }
             }
             .sheet(isPresented: $showSearch) {
                 SearchLogSheet(log: state.events, seats: state.seats) { seq in
@@ -285,8 +463,11 @@ struct PlayScreen: View {
                     HStack {
                         ForEach(g.guest.openSeats) { os in
                             Button(os.character.map { "\(os.name)（\($0.name)）" } ?? os.name) {
-                                let card = app.store.characters().first(where: { $0.system == g.system })
-                                g.guest.sit(seatId: os.id, character: os.character == nil ? card : nil)
+                                if os.character != nil {
+                                    g.guest.sit(seatId: os.id, character: nil)
+                                } else {
+                                    pickSeatForLobby = os
+                                }
                             }
                             .buttonStyle(.borderedProminent)
                             .controlSize(.small)
@@ -450,6 +631,23 @@ struct PlayScreen: View {
         .background(theme.cardBg)
     }
 
+    private func updateIdleTimer() {
+        UIApplication.shared.isIdleTimerDisabled = table.busy || (hostTable?.roomOpen == true)
+    }
+
+    private func openRecap(_ host: HostTable, refresh: Bool) {
+        showRecap = true
+        recapLoading = true
+        Task {
+            defer { recapLoading = false }
+            do {
+                recapText = try await host.generateRecap(forceRefresh: refresh)
+            } catch {
+                recapText = Prompts.localRecap(seats: state.seats, log: state.events, viewer: table.isKp ? Seat.kp : (table.mine.first ?? "viewer"))
+            }
+        }
+    }
+
     private func saveUnsent() {
         let t = input
         if t.isEmpty {
@@ -474,13 +672,30 @@ struct PlayScreen: View {
     }
 }
 
+struct IdentifiableHandout: Identifiable {
+    let body: HandoutBody
+    var id: String { body.handoutId }
+}
+
+func decodeDataUrlImage(_ dataUrl: String) -> UIImage? {
+    guard dataUrl.lowercased().hasPrefix("data:image/"),
+          let idx = dataUrl.range(of: ";base64,", options: .caseInsensitive) else { return nil }
+    let b64 = String(dataUrl[idx.upperBound...])
+    guard let raw = Data(base64Encoded: b64) else { return nil }
+    return UIImage(data: raw)
+}
+
 struct EventRowView: View {
     let ev: GameEvent
     let seats: [Seat]
     let isKp: Bool
     let highlighted: Bool
+    let canRetractEdit: Bool
     let onPush: (String) -> Void
     let onCopy: () -> Void
+    let onRetractEdit: () -> Void
+    let onBranchHere: (() -> Void)?
+    let onOpenHandout: (HandoutBody) -> Void
 
     var body: some View {
         Group {
@@ -523,19 +738,26 @@ struct EventRowView: View {
                 .background(Color.yellow.opacity(0.16), in: RoundedRectangle(cornerRadius: 8))
 
             case .handout(let ho):
-                VStack(alignment: .leading, spacing: 6) {
-                    Label("手书 · \(ho.title)", systemImage: "photo")
-                        .font(.subheadline.weight(.semibold))
-                    if let uiImg = decodeDataUrlImage(ho.image) {
-                        Image(uiImage: uiImg)
-                            .resizable()
-                            .scaledToFit()
-                            .cornerRadius(6)
-                    }
-                    if !ho.caption.isEmpty {
-                        Text(ho.caption).font(.footnote).foregroundColor(.secondary)
+                Button {
+                    onOpenHandout(ho)
+                } label: {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label("手书 · \(ho.title)（点击放大）", systemImage: "photo")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(.primary)
+                        if let uiImg = decodeDataUrlImage(ho.image) {
+                            Image(uiImage: uiImg)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(maxHeight: 240)
+                                .cornerRadius(6)
+                        }
+                        if !ho.caption.isEmpty {
+                            Text(ho.caption).font(.footnote).foregroundColor(.secondary)
+                        }
                     }
                 }
+                .buttonStyle(.plain)
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color.brown.opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
@@ -579,15 +801,17 @@ struct EventRowView: View {
             Button(action: onCopy) {
                 Label("复制文字", systemImage: "doc.on.doc")
             }
+            if canRetractEdit {
+                Button(action: onRetractEdit) {
+                    Label("撤回并修改", systemImage: "arrow.uturn.backward")
+                }
+            }
+            if let onBranchHere {
+                Button(action: onBranchHere) {
+                    Label("从此处创建分支", systemImage: "arrow.triangle.branch")
+                }
+            }
         }
-    }
-
-    private func decodeDataUrlImage(_ dataUrl: String) -> UIImage? {
-        guard dataUrl.lowercased().hasPrefix("data:image/"),
-              let idx = dataUrl.range(of: ";base64,", options: .caseInsensitive) else { return nil }
-        let b64 = String(dataUrl[idx.upperBound...])
-        guard let raw = Data(base64Encoded: b64) else { return nil }
-        return UIImage(data: raw)
     }
 }
 

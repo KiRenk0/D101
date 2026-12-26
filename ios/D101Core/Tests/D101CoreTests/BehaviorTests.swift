@@ -228,4 +228,185 @@ final class BehaviorTests: XCTestCase {
         }
         XCTAssertEqual(texts.last, "寒风卷过石阶，钟楼就在眼前。")
     }
+
+    private func waitUntil(_ timeoutMs: Int = 5000, _ condition: @MainActor () -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000.0)
+        while Date() < deadline {
+            if condition() { return true }
+            try? await Task.sleep(nanoseconds: 25_000_000)
+        }
+        return condition()
+    }
+
+    @MainActor
+    func testRoomServerHostGuestEndToEnd() async throws {
+        let (store, dir) = try makeStore()
+        defer { store.close(); try? FileManager.default.removeItem(at: dir) }
+
+        let secrets = MemorySecretStore()
+        let services = Services(store: store, secrets: secrets, llm: LlmClient(secrets: secrets))
+        let ch = Character.create(name: "沈岚", attrs: Attrs(STR: 50, CON: 60, SIZ: 55, DEX: 60, APP: 55, INT: 70, POW: 65, EDU: 65), age: 26, skills: ["侦查": 60])
+        try store.save(ch)
+        let game = Game(id: "g-room", title: "联机测试团", seats: [
+            Seat(id: Seat.kp, name: "KP", control: .local),
+            Seat(id: "p1", name: "空位1", control: .remote, character: nil),
+        ])
+        try store.save(game)
+
+        let table = try HostTable.open(services: services, gameId: "g-room")
+        let discPort = UInt16.random(in: 41000...49000)
+        try table.openRoom(port: 0, discoveryPort: discPort, beaconTargets: ["127.0.0.1"])
+        defer { table.closeRoom() }
+        let port = table.roomPort
+        let code = table.roomCode
+        XCTAssertGreaterThan(port, 0)
+        XCTAssertEqual(code.count, 6)
+
+        // 1. 错误房间码被拒绝
+        let badGuest = RoomGuest(info: JoinInfo(host: "127.0.0.1", port: port, code: "000000", name: "错码客"), retryMs: 5000)
+        defer { badGuest.close() }
+        let denied = await waitUntil { badGuest.status == .denied }
+        XCTAssertTrue(denied, "错误房间码应被拒绝，实际状态：\(badGuest.status)")
+
+        // 2. 正确房间码申请 -> 同意 -> 入座
+        let guest = RoomGuest(info: JoinInfo(host: "127.0.0.1", port: port, code: code, name: "小王"), retryMs: 500)
+        defer { guest.close() }
+        let gotReq = await waitUntil { table.joins.count == 1 }
+        XCTAssertTrue(gotReq, "房主应收到入房申请")
+        table.joins.first?.reply(true)
+        let inLobby = await waitUntil { guest.status == .lobby }
+        XCTAssertTrue(inLobby, "同意后客端应进入大厅")
+        XCTAssertEqual(guest.openSeats.count, 1)
+
+        try guest.sit(seatId: "p1", character: ch)
+        let playing = await waitUntil { guest.status == .playing }
+        XCTAssertTrue(playing, "入座后客端应进入 playing")
+        XCTAssertEqual(table.seatedCount, 1)
+
+        // 3. 房主发送公开事件与 KP 私密事件，验证可见范围隔离
+        try await table.session.narrate("走廊里传来低沉的钟声。", vis: .public)
+        try await table.session.narrate("（KP 暗记：门后藏着潜伏者）", vis: .kp)
+        let gotPublic = await waitUntil {
+            guest.log.contains {
+                if case .message(let m) = $0.kind { return m.text.contains("钟声") }
+                return false
+            }
+        }
+        XCTAssertTrue(gotPublic, "客端应收到公开叙述")
+        let leakedKp = guest.log.contains {
+            if case .message(let m) = $0.kind { return m.text.contains("潜伏者") }
+            return false
+        }
+        XCTAssertFalse(leakedKp, "客端绝不应收到 KP 私密内容")
+
+        // 4. 旁观者模式
+        let spec = RoomGuest(info: JoinInfo(host: "127.0.0.1", port: port, code: code, name: "旁观者"), retryMs: 500)
+        defer { spec.close() }
+        let specReq = await waitUntil { table.joins.count == 1 }
+        XCTAssertTrue(specReq)
+        table.joins.first?.reply(true)
+        let specLobby = await waitUntil { spec.status == .lobby }
+        XCTAssertTrue(specLobby)
+        try spec.spectate()
+        let specPlaying = await waitUntil { spec.status == .playing && spec.seatId == Seat.spectator }
+        XCTAssertTrue(specPlaying)
+        XCTAssertEqual(table.spectatorCount, 1)
+        var specErr: String?
+        spec.onFailed = { specErr = $0 }
+        try spec.act(.say(channel: .say, text: "偷偷插话", secret: false))
+        let gotSpecErr = await waitUntil { specErr != nil }
+        XCTAssertTrue(gotSpecErr, "旁观者发言应被房主拒绝")
+
+        // 5. 我说完了 ready 同步
+        try guest.setReady(true)
+        let syncedReady = await waitUntil { table.readySeats.contains("p1") && guest.ready.contains("p1") }
+        XCTAssertTrue(syncedReady, "ready 状态应双向同步")
+
+        // 6. 远程 Gate 确认往返
+        let gateTask = Task { () -> Bool in
+            try await table.offerLuck(seat: table.view.state.seat("p1")!, result: Rules.check(skill: 50, difficulty: .regular, bonus: 0, rng: { _ in 5 }), cost: 3)
+        }
+        let gotGate = await waitUntil { guest.gates.count == 1 }
+        XCTAssertTrue(gotGate, "远程玩家应收到幸运确认请求")
+        try guest.answer(id: guest.gates[0].id, ok: true)
+        let accepted = await gateTask.value
+        XCTAssertTrue(accepted)
+    }
+
+    @MainActor
+    func testRoomBeaconAndScannerLoopback() async throws {
+        let udpPort = UInt16.random(in: 42000...49000)
+        var found: [DiscoveredRoom] = []
+        let scanner = RoomScanner(port: udpPort, timeoutMs: 4000) { list in
+            found = list
+        }
+        scanner.start()
+        defer { scanner.stop() }
+
+        let beacon = RoomBeacon(port: udpPort, interval: 0.2, extraTargets: ["127.0.0.1"]) {
+            BeaconInfo(title: "雾港夜航", system: .coc7, port: 38917, seated: 2, open: 1)
+        }
+        beacon.start()
+        defer { beacon.stop() }
+
+        let discovered = await waitUntil(4000) { found.contains(where: { $0.title == "雾港夜航" && $0.port == 38917 }) }
+        XCTAssertTrue(discovered, "应通过 UDP 信标发现局域网房间")
+    }
+
+    @MainActor
+    func testSeatManagementManualPatchAndCampaignDraft() async throws {
+        let (store, dir) = try makeStore()
+        defer { store.close(); try? FileManager.default.removeItem(at: dir) }
+
+        let secrets = MemorySecretStore()
+        let services = Services(store: store, secrets: secrets, llm: LlmClient(secrets: secrets))
+        let ch1 = Character.create(name: "陈一", attrs: Attrs(STR: 50, CON: 60, SIZ: 60, DEX: 50, APP: 50, INT: 70, POW: 60, EDU: 65), age: 28, skills: ["侦查": 55])
+        let ch2 = Character.create(name: "林二", attrs: Attrs(STR: 55, CON: 55, SIZ: 55, DEX: 60, APP: 50, INT: 65, POW: 60, EDU: 65), age: 24, skills: ["聆听": 60])
+        try store.save(ch1)
+        try store.save(ch2)
+
+        let game = Game(id: "g-mgmt", title: "管理测试", seats: [
+            Seat(id: Seat.kp, name: "KP", control: .local),
+            Seat(id: "p1", name: "陈一", control: .local, character: ch1),
+        ])
+        try store.save(game)
+        let table = try HostTable.open(services: services, gameId: "g-mgmt")
+
+        // 添加/更新/移除座位
+        try await table.addSeat(control: .ai, name: "林二", character: ch2)
+        XCTAssertEqual(table.view.state.investigators.count, 2)
+        try await table.updateSeat(seatId: "p2", control: .local, name: "林二本人", character: ch2)
+        XCTAssertEqual(table.view.state.seat("p2")?.control, .local)
+        XCTAssertEqual(table.view.state.seat("p2")?.name, "林二本人")
+        try await table.removeSeat("p2")
+        XCTAssertEqual(table.view.state.investigators.count, 1)
+
+        // 手动修正数值
+        let beforeHp = table.view.state.status["p1"]!.hp
+        try await table.manualPatch(seatId: "p1", patch: StatusPatch(hp: beforeHp - 3), note: "摔下楼梯")
+        XCTAssertEqual(table.view.state.status["p1"]?.hp, beforeHp - 3)
+
+        // 撤回本人发言并取回原文
+        try await table.say(seatId: "p1", channel: .action, text: "仔细检查门锁", secret: false)
+        let retracted = try await table.retractLastMessage(by: "p1")
+        XCTAssertEqual(retracted, "仔细检查门锁")
+
+        // 离线回顾与战役草稿解析
+        try await table.session.narrate("暴雨拍打着灯塔的玻璃。", vis: .public)
+        let recap = try await table.generateRecap()
+        XCTAssertTrue(recap.contains("灯塔"))
+
+        let draft = Campaign.parseDraft("""
+        ## 已知事实
+        - 灯塔看守已失踪三天
+        - 灯塔看守已失踪三天
+        ## 人物关系
+        - 港务长怀疑外来者
+        ## 遗留线索
+        - 锈蚀的黄铜钥匙
+        """)
+        XCTAssertEqual(draft.facts, ["灯塔看守已失踪三天"])
+        XCTAssertEqual(draft.relations, ["港务长怀疑外来者"])
+        XCTAssertEqual(draft.openClues, ["锈蚀的黄铜钥匙"])
+    }
 }

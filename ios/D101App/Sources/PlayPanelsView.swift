@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 import D101Core
 
 struct PlayPanelsView: View {
@@ -14,6 +15,12 @@ struct PlayPanelsView: View {
     @State private var shareFile: ShareFile?
     @State private var diceExpr = "1D100"
     @State private var newSeatName = ""
+    @State private var patchTarget: Seat?
+    @State private var editingWorldItem: WorldItem?
+    @State private var showAddWorld = false
+    @State private var editingSeat: Seat?
+    @State private var showAddSeat = false
+    @State private var showGameSettings = false
 
     private var state: GameState { table.view.state }
 
@@ -48,6 +55,36 @@ struct PlayPanelsView: View {
                 summaryText = state.summary?.text ?? ""
             }
             .sheet(item: $shareFile) { f in ShareSheet(items: [f.url]) }
+            .sheet(item: $patchTarget) { seat in
+                if let host = hostTable, let st = state.status[seat.id], let ch = seat.character {
+                    ManualPatchSheet(host: host, seat: seat, character: ch, current: st)
+                        .environmentObject(app)
+                }
+            }
+            .sheet(item: $editingWorldItem) { item in
+                WorldNoteEditorSheet(table: table, initial: item)
+            }
+            .sheet(isPresented: $showAddWorld) {
+                WorldNoteEditorSheet(table: table, initial: nil)
+            }
+            .sheet(item: $editingSeat) { seat in
+                if let host = hostTable {
+                    SeatEditorSheet(host: host, initial: seat)
+                        .environmentObject(app)
+                }
+            }
+            .sheet(isPresented: $showAddSeat) {
+                if let host = hostTable {
+                    SeatEditorSheet(host: host, initial: nil)
+                        .environmentObject(app)
+                }
+            }
+            .sheet(isPresented: $showGameSettings) {
+                if let host = hostTable {
+                    GameSettingsSheet(host: host)
+                        .environmentObject(app)
+                }
+            }
         }
     }
 
@@ -72,6 +109,14 @@ struct PlayPanelsView: View {
                     }
                     if !st.items.isEmpty {
                         Text("携带：\(st.items.joined(separator: "、"))").font(.caption).foregroundColor(.secondary)
+                    }
+                    if hostTable != nil && table.isKp {
+                        Button {
+                            patchTarget = seat
+                        } label: {
+                            Label("修正数值", systemImage: "slider.horizontal.3")
+                                .font(.caption)
+                        }
                     }
                     if table.mine.contains(seat.id) {
                         let skills: [(String, Int)] = ch.system == .coc7
@@ -149,20 +194,33 @@ struct PlayPanelsView: View {
             }
         }
         let world = WorldDirectory.build(visibleState: state, notes: table.worldNotes)
-        if !world.isEmpty {
-            Section("人物与地点") {
+        Section {
+            if world.isEmpty {
+                Text("暂无记录。").font(.subheadline).foregroundColor(.secondary)
+            } else {
                 ForEach(world) { item in
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack {
-                            Text(item.name).font(.subheadline.weight(.semibold))
-                            Spacer()
-                            Text(item.kind == "npc" ? "人物" : "地点").font(.caption2).foregroundColor(.secondary)
+                    Button {
+                        editingWorldItem = item
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack {
+                                Text(item.name).font(.subheadline.weight(.semibold)).foregroundColor(.primary)
+                                Spacer()
+                                Text(item.kind == "npc" ? "人物" : "地点").font(.caption2).foregroundColor(.secondary)
+                            }
+                            if !item.summary.isEmpty { Text(item.summary).font(.caption).foregroundColor(.secondary) }
+                            if !item.note.isEmpty { Text("备注：\(item.note)").font(.caption).foregroundColor(.accentColor) }
                         }
-                        if !item.summary.isEmpty { Text(item.summary).font(.caption).foregroundColor(.secondary) }
-                        if !item.note.isEmpty { Text("备注：\(item.note)").font(.caption) }
                     }
                 }
             }
+            Button {
+                showAddWorld = true
+            } label: {
+                Label("新增人物或地点备注", systemImage: "plus")
+            }
+        } header: {
+            Text("人物与地点")
         }
     }
 
@@ -213,14 +271,60 @@ struct PlayPanelsView: View {
                 }
             }
 
-            Section("座位与重来") {
-                ForEach(state.seats, id: \.id) { s in
-                    HStack {
-                        Text(s.id == Seat.kp ? "KP（主持人）" : s.displayName)
-                        Spacer()
-                        Text(s.control == .ai ? "AI" : (s.control == .local ? "真人" : "联机"))
-                            .font(.caption).foregroundColor(.secondary)
+            Section("本局设置与主持") {
+                Button {
+                    showGameSettings = true
+                } label: {
+                    Label("修改本局设置（模组/资料/模型/要求）", systemImage: "gearshape")
+                }
+                if let kp = state.seat(Seat.kp) {
+                    Picker("主持人 (KP)", selection: Binding(
+                        get: { kp.control },
+                        set: { ctrl in
+                            Task {
+                                do { try await host.setKpControl(ctrl) }
+                                catch { app.showError(error) }
+                            }
+                        }
+                    )) {
+                        Text("AI 主持").tag(Control.ai)
+                        Text("真人主持").tag(Control.local)
                     }
+                }
+            }
+
+            Section("座位管理") {
+                ForEach(state.investigators, id: \.id) { s in
+                    Button {
+                        editingSeat = s
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(s.displayName).foregroundColor(.primary)
+                                if let ch = s.character {
+                                    Text(ch.name).font(.caption).foregroundColor(.secondary)
+                                }
+                            }
+                            Spacer()
+                            Text(s.control == .ai ? "AI" : (s.control == .local ? "真人" : "联机"))
+                                .font(.caption).foregroundColor(.secondary)
+                        }
+                    }
+                    .swipeActions {
+                        Button(role: .destructive) {
+                            Task {
+                                do { try await host.removeSeat(s.id) }
+                                catch { app.showError(error) }
+                            }
+                        } label: {
+                            Label("移除", systemImage: "trash")
+                        }
+                    }
+                }
+                Button {
+                    showAddSeat = true
+                } label: {
+                    Label("添加角色或远程空位", systemImage: "person.badge.plus")
                 }
                 Button("整轮重来（连骰子重掷）", role: .destructive) {
                     Task {
@@ -277,6 +381,11 @@ struct KpToolsView: View {
     @State private var clueText = ""
     @State private var sceneTitle = ""
     @State private var sceneDesc = ""
+    @State private var handoutTitle = ""
+    @State private var handoutCaption = ""
+    @State private var handoutItem: PhotosPickerItem?
+    @State private var handoutData: Data?
+    @State private var handoutTarget = "public"
 
     var body: some View {
         NavigationStack {
@@ -321,6 +430,48 @@ struct KpToolsView: View {
                     }
                     .disabled(clueTitle.trimmingCharacters(in: .whitespaces).isEmpty || clueText.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
+
+                Section("发放图片手书") {
+                    TextField("手书标题", text: $handoutTitle)
+                    TextField("说明（可选）", text: $handoutCaption)
+                    PhotosPicker(selection: $handoutItem, matching: .images) {
+                        Label(handoutData == nil ? "从相册选择图片" : "已选图片（点击更换）", systemImage: "photo")
+                    }
+                    .onChange(of: handoutItem) { item in
+                        guard let item else { return }
+                        Task {
+                            if let raw = try? await item.loadTransferable(type: Data.self) {
+                                handoutData = compressHandoutImage(raw)
+                            }
+                        }
+                    }
+                    if let d = handoutData, let img = UIImage(data: d) {
+                        Image(uiImage: img)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxHeight: 160)
+                            .cornerRadius(8)
+                    }
+                    Picker("可见对象", selection: $handoutTarget) {
+                        Text("全体可见").tag("public")
+                        Text("仅 KP").tag("kp")
+                        ForEach(table.view.state.investigators, id: \.id) { s in
+                            Text("仅 \(s.displayName)").tag(s.id)
+                        }
+                    }
+                    Button("发放手书") {
+                        guard let data = handoutData else { return }
+                        let vis: Visibility = handoutTarget == "public" ? .public : (handoutTarget == "kp" ? .kp : .seats([handoutTarget]))
+                        Task {
+                            do {
+                                try await table.sendHandout(title: handoutTitle, caption: handoutCaption, imageData: data, mime: "image/jpeg", vis: vis)
+                                app.toastMessage = "已发放手书"
+                                dismiss()
+                            } catch { app.showError(error) }
+                        }
+                    }
+                    .disabled(handoutTitle.trimmingCharacters(in: .whitespaces).isEmpty || handoutData == nil)
+                }
             }
             .navigationTitle("主持工具")
             .navigationBarTitleDisplayMode(.inline)
@@ -329,12 +480,36 @@ struct KpToolsView: View {
             }
         }
     }
+
+    private func compressHandoutImage(_ data: Data) -> Data? {
+        guard let img = UIImage(data: data) else { return data }
+        let maxSide: CGFloat = 1280
+        let size = img.size
+        let scale = min(1.0, maxSide / max(size.width, size.height, 1))
+        let target = CGSize(width: max(1, size.width * scale), height: max(1, size.height * scale))
+        let renderer = UIGraphicsImageRenderer(size: target)
+        let resized = renderer.image { _ in img.draw(in: CGRect(origin: .zero, size: target)) }
+        for q in stride(from: 0.78, through: 0.3, by: -0.15) {
+            if let jpeg = resized.jpegData(compressionQuality: q), jpeg.count <= 950_000 {
+                return jpeg
+            }
+        }
+        return resized.jpegData(compressionQuality: 0.25)
+    }
 }
 
 struct SettleView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.dismiss) private var dismiss
     let table: GameTable
+    let hostTable: HostTable?
+
+    @State private var campLoading = false
+    @State private var campDraft: CampaignDraft?
+    @State private var campTitle = ""
+    @State private var campFacts = ""
+    @State private var campRels = ""
+    @State private var campClues = ""
 
     var body: some View {
         NavigationStack {
@@ -369,11 +544,377 @@ struct SettleView: View {
                         }
                     }
                 }
+
+                if let host = hostTable {
+                    Section("战役延续") {
+                        if campDraft == nil {
+                            Button {
+                                extractCampaign(host)
+                            } label: {
+                                HStack {
+                                    if campLoading { ProgressView().padding(.trailing, 4) }
+                                    Text(campLoading ? "正在提取已知事实…" : "提取本局战役档案（已知事实/关系/线索）")
+                                }
+                            }
+                            .disabled(campLoading)
+                        } else {
+                            TextField("战役名称", text: $campTitle)
+                            Text("已知事实（每行一条）").font(.caption).foregroundColor(.secondary)
+                            TextEditor(text: $campFacts).frame(minHeight: 70)
+                            Text("人物关系（每行一条）").font(.caption).foregroundColor(.secondary)
+                            TextEditor(text: $campRels).frame(minHeight: 60)
+                            Text("遗留线索（每行一条）").font(.caption).foregroundColor(.secondary)
+                            TextEditor(text: $campClues).frame(minHeight: 60)
+                            Button("保存至战役并关联本局") {
+                                saveCampaign(host)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(campTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+                    }
+                }
             }
             .navigationTitle("结团结算")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } }
+            }
+        }
+    }
+
+    private func extractCampaign(_ host: HostTable) {
+        campLoading = true
+        let existing = host.game.campaignId.flatMap { app.store.campaign($0) }
+        Task {
+            defer { campLoading = false }
+            do {
+                let d = try await host.extractCampaignFacts(existing: existing)
+                campTitle = existing?.title ?? "\(host.title) 战役"
+                campFacts = d.facts.joined(separator: "\n")
+                campRels = d.relations.joined(separator: "\n")
+                campClues = d.openClues.joined(separator: "\n")
+                campDraft = d
+            } catch {
+                app.showError(error)
+            }
+        }
+    }
+
+    private func saveCampaign(_ host: HostTable) {
+        func splitLines(_ s: String) -> [String] {
+            s.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        }
+        let existing = host.game.campaignId.flatMap { app.store.campaign($0) }
+        let now = Store.nowMs()
+        let camp = Campaign(
+            id: existing?.id ?? CocChars.newId(),
+            title: String(campTitle.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60)),
+            facts: splitLines(campFacts),
+            relations: splitLines(campRels),
+            openClues: splitLines(campClues),
+            characterIds: existing?.characterIds ?? host.view.state.investigators.compactMap { $0.character?.id },
+            createdAt: existing?.createdAt ?? now,
+            updatedAt: now,
+            system: host.system
+        )
+        do {
+            try app.store.save(camp)
+            var nextGame = host.game
+            nextGame.campaignId = camp.id
+            try host.updateGame(nextGame)
+            app.refresh()
+            app.toastMessage = "已保存战役：\(camp.title)"
+            campDraft = nil
+        } catch {
+            app.showError(error)
+        }
+    }
+}
+
+struct ManualPatchSheet: View {
+    @EnvironmentObject private var app: AppState
+    @Environment(\.dismiss) private var dismiss
+    let host: HostTable
+    let seat: Seat
+    let character: D101Core.Character
+    let current: Status
+
+    @State private var hp = 0
+    @State private var san = 0
+    @State private var mp = 0
+    @State private var luck = 0
+    @State private var condText = ""
+    @State private var itemsText = ""
+    @State private var note = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("核心数值") {
+                    Stepper("生命 (HP)：\(hp)", value: $hp, in: 0...max(999, character.derived.hpMax))
+                    if character.system == .coc7 {
+                        Stepper("理智 (SAN)：\(san)", value: $san, in: 0...99)
+                        Stepper("魔法 (MP)：\(mp)", value: $mp, in: 0...99)
+                        Stepper("幸运：\(luck)", value: $luck, in: 0...99)
+                    }
+                }
+                Section("状态（逗号分隔）") {
+                    TextField("例如：中毒，倒地", text: $condText)
+                }
+                Section("物品（逗号分隔）") {
+                    TextField("例如：煤油灯，旧钥匙", text: $itemsText)
+                }
+                Section("修正说明") {
+                    TextField("例如：补发掉落物品 / 纠正扣血", text: $note)
+                }
+            }
+            .navigationTitle("修正 · \(seat.displayName)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("应用") {
+                        let seps = CharacterSet(charactersIn: ",，、;\n")
+                        let conds = condText.components(separatedBy: seps).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                        let items = itemsText.components(separatedBy: seps).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                        let patch = StatusPatch(
+                            hp: hp != current.hp ? hp : nil,
+                            mp: (character.system == .coc7 && mp != current.mp) ? mp : nil,
+                            san: (character.system == .coc7 && san != current.san) ? san : nil,
+                            luck: (character.system == .coc7 && luck != current.luck) ? luck : nil,
+                            conditions: conds != current.conditions ? conds : nil,
+                            items: items != current.items ? items : nil
+                        )
+                        Task {
+                            do {
+                                try await host.manualPatch(seatId: seat.id, patch: patch, note: note)
+                                app.toastMessage = "已修正 \(seat.displayName) 的数值"
+                                dismiss()
+                            } catch { app.showError(error) }
+                        }
+                    }
+                }
+            }
+            .onAppear {
+                hp = current.hp; san = current.san; mp = current.mp; luck = current.luck
+                condText = current.conditions.joined(separator: "，")
+                itemsText = current.items.joined(separator: "，")
+            }
+        }
+    }
+}
+
+struct WorldNoteEditorSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let table: GameTable
+    let initial: WorldItem?
+
+    @State private var name = ""
+    @State private var kind = "npc"
+    @State private var note = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if initial == nil {
+                    Picker("类型", selection: $kind) {
+                        Text("人物").tag("npc")
+                        Text("地点").tag("place")
+                    }
+                    .pickerStyle(.segmented)
+                    TextField("名称", text: $name)
+                } else {
+                    LabeledContent("名称", value: initial!.name)
+                    LabeledContent("类型", value: initial!.kind == "npc" ? "人物" : "地点")
+                }
+                Section("我的备注") {
+                    TextEditor(text: $note).frame(minHeight: 120)
+                }
+            }
+            .navigationTitle(initial == nil ? "新增备注" : "编辑备注")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        let key = (initial?.name ?? name).trimmingCharacters(in: .whitespacesAndNewlines)
+                        let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !key.isEmpty else { return }
+                        var wn = table.worldNotes
+                        if (initial?.kind ?? kind) == "npc" {
+                            if trimmed.isEmpty { wn.npcs.removeValue(forKey: key) } else { wn.npcs[key] = trimmed }
+                        } else {
+                            if trimmed.isEmpty { wn.places.removeValue(forKey: key) } else { wn.places[key] = trimmed }
+                        }
+                        table.worldNotes = wn
+                        dismiss()
+                    }
+                    .disabled(initial == nil && name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .onAppear {
+                if let i = initial {
+                    name = i.name; kind = i.kind; note = i.note
+                }
+            }
+        }
+    }
+}
+
+struct SeatEditorSheet: View {
+    @EnvironmentObject private var app: AppState
+    @Environment(\.dismiss) private var dismiss
+    let host: HostTable
+    let initial: Seat?
+
+    @State private var control: Control = .local
+    @State private var name = ""
+    @State private var characterId: String?
+
+    private var cards: [D101Core.Character] {
+        app.store.characters().filter { $0.system == host.system }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Picker("操作方", selection: $control) {
+                    Text("真人（本机）").tag(Control.local)
+                    Text("AI 队友").tag(Control.ai)
+                    Text("局域网玩家").tag(Control.remote)
+                }
+                TextField("座位显示名（可留空）", text: $name)
+                Picker("角色卡", selection: $characterId) {
+                    if control == .remote {
+                        Text("由加入的玩家自选").tag(String?.none)
+                    }
+                    ForEach(cards, id: \.id) { c in
+                        Text(c.name).tag(Optional(c.id))
+                    }
+                }
+            }
+            .navigationTitle(initial == nil ? "添加座位" : "编辑座位")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        let card = characterId.flatMap { id in cards.first(where: { $0.id == id }) } ?? (initial?.character?.id == characterId ? initial?.character : nil)
+                        Task {
+                            do {
+                                if let old = initial {
+                                    try await host.updateSeat(seatId: old.id, control: control, name: name, character: card)
+                                } else {
+                                    try await host.addSeat(control: control, name: name, character: card)
+                                }
+                                dismiss()
+                            } catch { app.showError(error) }
+                        }
+                    }
+                    .disabled(control != .remote && characterId == nil && initial?.character == nil)
+                }
+            }
+            .onAppear {
+                if let s = initial {
+                    control = s.control; name = s.name; characterId = s.character?.id
+                } else {
+                    characterId = cards.first?.id
+                }
+            }
+        }
+    }
+}
+
+struct GameSettingsSheet: View {
+    @EnvironmentObject private var app: AppState
+    @Environment(\.dismiss) private var dismiss
+    let host: HostTable
+
+    @State private var title = ""
+    @State private var moduleId: String?
+    @State private var bookIds = Set<String>()
+    @State private var campaignId: String?
+    @State private var kpModel = ""
+    @State private var fallbackModel = ""
+    @State private var house = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("基本") {
+                    TextField("存档名称", text: $title)
+                    let camps = app.store.campaigns().filter { $0.system == host.system }
+                    if !camps.isEmpty {
+                        Picker("归属战役", selection: $campaignId) {
+                            Text("无").tag(String?.none)
+                            ForEach(camps) { c in Text(c.title).tag(Optional(c.id)) }
+                        }
+                    }
+                }
+                Section("模组与资料") {
+                    let mods = app.store.books().filter { $0.role == .module && ($0.system == nil || $0.system == host.system) }
+                    Picker("模组", selection: $moduleId) {
+                        Text("即兴创作").tag(String?.none)
+                        ForEach(mods) { m in Text(m.title).tag(Optional(m.id)) }
+                    }
+                    let others = app.store.books().filter { $0.role != .module && ($0.system == nil || $0.system == host.system) }
+                    ForEach(others) { b in
+                        Toggle(b.title, isOn: Binding(
+                            get: { bookIds.contains(b.id) },
+                            set: { if $0 { bookIds.insert(b.id) } else { bookIds.remove(b.id) } }
+                        ))
+                    }
+                }
+                Section("本局模型（留空跟随全局设置）") {
+                    let profiles = app.store.profiles()
+                    Picker("KP 模型", selection: $kpModel) {
+                        Text("跟随默认").tag("")
+                        ForEach(profiles) { p in Text(p.name).tag(p.id) }
+                    }
+                    Picker("备用模型", selection: $fallbackModel) {
+                        Text("跟随默认").tag("")
+                        ForEach(profiles) { p in Text(p.name).tag(p.id) }
+                    }
+                }
+                Section("给 AI 的额外要求") {
+                    TextEditor(text: $house).frame(minHeight: 80)
+                }
+            }
+            .navigationTitle("本局设置")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        var next = host.game
+                        next.title = title
+                        next.moduleId = moduleId
+                        next.bookIds = Array(bookIds)
+                        next.campaignId = campaignId
+                        next.house = house
+                        var models = next.models
+                        if kpModel.isEmpty { models.removeValue(forKey: TurnRole.kp.rawValue) } else { models[TurnRole.kp.rawValue] = kpModel }
+                        if fallbackModel.isEmpty { models.removeValue(forKey: "fallback") } else { models["fallback"] = fallbackModel }
+                        next.models = models
+                        do {
+                            try host.updateGame(next)
+                            app.refresh()
+                            app.toastMessage = "已保存本局设置（下一轮生效）"
+                            dismiss()
+                        } catch { app.showError(error) }
+                    }
+                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .onAppear {
+                let g = host.game
+                title = g.title
+                moduleId = g.moduleId
+                bookIds = Set(g.bookIds)
+                campaignId = g.campaignId
+                kpModel = g.models[TurnRole.kp.rawValue] ?? ""
+                fallbackModel = g.models["fallback"] ?? ""
+                house = g.house
             }
         }
     }

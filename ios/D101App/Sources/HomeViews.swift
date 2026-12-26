@@ -6,11 +6,14 @@ struct HomeGamesView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.colorScheme) private var scheme
     @State private var showNewGame = false
+    @State private var showNewCampaign = false
+    @State private var editingCampaign: Campaign?
     @State private var exportItem: ShareFile?
     @State private var showFileImporter = false
 
     private var theme: D101Theme { D101Theme.palette(for: app.prefs.theme, scheme: scheme) }
     private var games: [Game] { _ = app.storeVersion; return app.store.games() }
+    private var campaigns: [Campaign] { _ = app.storeVersion; return app.store.campaigns() }
 
     var body: some View {
         NavigationStack {
@@ -83,6 +86,48 @@ struct HomeGamesView: View {
                     }
                 }
 
+                Section("战役（跨模组延续）") {
+                    if campaigns.isEmpty {
+                        Button {
+                            showNewCampaign = true
+                        } label: {
+                            Label("新建战役档案", systemImage: "books.vertical")
+                        }
+                    } else {
+                        ForEach(campaigns) { camp in
+                            Button {
+                                editingCampaign = camp
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack {
+                                        Text(camp.title).font(.headline).foregroundColor(.primary)
+                                        Spacer()
+                                        Text(RpgSystem.shortLabel(camp.system))
+                                            .font(.caption2)
+                                            .foregroundColor(.secondary)
+                                    }
+                                    Text("事实 \(camp.facts.count) · 关系 \(camp.relations.count) · 线索 \(camp.openClues.count)")
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                }
+                            }
+                            .swipeActions {
+                                Button(role: .destructive) {
+                                    try? app.store.deleteCampaign(camp.id)
+                                    app.refresh()
+                                } label: {
+                                    Label("删除", systemImage: "trash")
+                                }
+                            }
+                        }
+                        Button {
+                            showNewCampaign = true
+                        } label: {
+                            Label("新建战役", systemImage: "plus")
+                        }
+                    }
+                }
+
                 Section("快捷操作") {
                     Button {
                         app.showJoinSheet = true
@@ -115,6 +160,14 @@ struct HomeGamesView: View {
             }
             .sheet(isPresented: $showNewGame) {
                 NewGameView()
+                    .environmentObject(app)
+            }
+            .sheet(isPresented: $showNewCampaign) {
+                CampaignEditorView(initial: nil)
+                    .environmentObject(app)
+            }
+            .sheet(item: $editingCampaign) { camp in
+                CampaignEditorView(initial: camp)
                     .environmentObject(app)
             }
             .sheet(item: $exportItem) { item in
@@ -166,8 +219,10 @@ struct NewGameView: View {
     @State private var system: RuleSystem = .coc7
     @State private var kpIsAi = true
     @State private var selectedChars: [String: Control] = [:]
+    @State private var remoteSlots = 0
     @State private var moduleId: String?
     @State private var bookIds = Set<String>()
+    @State private var campaignId: String?
     @State private var house = ""
 
     private var matchingChars: [D101Core.Character] {
@@ -178,6 +233,9 @@ struct NewGameView: View {
     }
     private var otherBooks: [Book] {
         app.store.books().filter { $0.role != .module && ($0.system == nil || $0.system == system) }
+    }
+    private var campaigns: [Campaign] {
+        app.store.campaigns().filter { $0.system == system }
     }
 
     var body: some View {
@@ -194,8 +252,10 @@ struct NewGameView: View {
                         selectedChars.removeAll()
                         moduleId = nil
                         bookIds.removeAll()
+                        campaignId = nil
                     }
                     Toggle("由 AI 担任主持人（KP）", isOn: $kpIsAi)
+                    Stepper("预留局域网空位：\(remoteSlots)", value: $remoteSlots, in: 0...6)
                 }
 
                 Section("参战角色（点选加入）") {
@@ -241,6 +301,14 @@ struct NewGameView: View {
                 }
 
                 Section("模组与资料（可选）") {
+                    if !campaigns.isEmpty {
+                        Picker("归属战役", selection: $campaignId) {
+                            Text("独立单团").tag(String?.none)
+                            ForEach(campaigns) { c in
+                                Text(c.title).tag(Optional(c.id))
+                            }
+                        }
+                    }
                     Picker("模组", selection: $moduleId) {
                         Text("即兴创作（不使用模组）").tag(String?.none)
                         ForEach(modules) { m in
@@ -275,7 +343,7 @@ struct NewGameView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("开局") { createGame() }
-                        .disabled(selectedChars.isEmpty)
+                        .disabled(selectedChars.isEmpty && remoteSlots == 0)
                 }
             }
         }
@@ -287,6 +355,10 @@ struct NewGameView: View {
         for (cid, ctrl) in selectedChars.sorted(by: { $0.key < $1.key }) {
             guard let ch = app.store.character(cid) else { continue }
             seats.append(Seat(id: "p\(idx)", name: ctrl == .ai ? "AI" : ch.name, control: ctrl, character: ch))
+            idx += 1
+        }
+        for i in 0..<remoteSlots {
+            seats.append(Seat(id: "p\(idx)", name: "空位 \(i + 1)", control: .remote, character: nil))
             idx += 1
         }
         let modTitle = moduleId.flatMap { app.store.book($0)?.title }
@@ -302,7 +374,8 @@ struct NewGameView: View {
             house: house.trimmingCharacters(in: .whitespacesAndNewlines),
             createdAt: Store.nowMs(),
             updatedAt: Store.nowMs(),
-            system: system
+            system: system,
+            campaignId: campaignId
         )
         do {
             try app.store.save(game)
@@ -428,5 +501,82 @@ struct JoinRoomView: View {
         let p = Int(port.trimmingCharacters(in: .whitespaces)) ?? 38917
         let info = JoinInfo(host: cleanHost, port: max(1, min(65535, p)), code: code.trimmingCharacters(in: .whitespaces), name: name.trimmingCharacters(in: .whitespaces).isEmpty ? "玩家" : name.trimmingCharacters(in: .whitespaces))
         app.joinRoom(info)
+    }
+}
+
+struct CampaignEditorView: View {
+    @EnvironmentObject private var app: AppState
+    @Environment(\.dismiss) private var dismiss
+    let initial: Campaign?
+
+    @State private var title = ""
+    @State private var system: RuleSystem = .coc7
+    @State private var factsText = ""
+    @State private var relsText = ""
+    @State private var cluesText = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("基本") {
+                    TextField("战役名称", text: $title)
+                    if initial == nil {
+                        Picker("规则", selection: $system) {
+                            ForEach(RuleSystem.allCases, id: \.self) { sys in
+                                Text(RpgSystem.shortLabel(sys)).tag(sys)
+                            }
+                        }
+                    }
+                }
+                Section("已知事实（每行一条）") {
+                    TextEditor(text: $factsText).frame(minHeight: 80)
+                }
+                Section("人物关系（每行一条）") {
+                    TextEditor(text: $relsText).frame(minHeight: 70)
+                }
+                Section("遗留线索（每行一条）") {
+                    TextEditor(text: $cluesText).frame(minHeight: 70)
+                }
+            }
+            .navigationTitle(initial == nil ? "新建战役" : "编辑战役")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        func lines(_ s: String) -> [String] {
+                            s.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                        }
+                        let now = Store.nowMs()
+                        let c = Campaign(
+                            id: initial?.id ?? CocChars.newId(),
+                            title: String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60)),
+                            facts: lines(factsText),
+                            relations: lines(relsText),
+                            openClues: lines(cluesText),
+                            characterIds: initial?.characterIds ?? [],
+                            createdAt: initial?.createdAt ?? now,
+                            updatedAt: now,
+                            system: initial?.system ?? system
+                        )
+                        do {
+                            try app.store.save(c)
+                            app.refresh()
+                            dismiss()
+                        } catch { app.showError(error) }
+                    }
+                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .onAppear {
+                if let c = initial {
+                    title = c.title
+                    system = c.system
+                    factsText = c.facts.joined(separator: "\n")
+                    relsText = c.relations.joined(separator: "\n")
+                    cluesText = c.openClues.joined(separator: "\n")
+                }
+            }
+        }
     }
 }

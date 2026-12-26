@@ -70,7 +70,7 @@ struct CharactersView: View {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Menu {
                         Button { showCreate = true } label: { Label("手动创建", systemImage: "square.and.pencil") }
-                        Button { showAiCreate = true } label: { Label("AI 车卡 (COC7)", systemImage: "sparkles") }
+                        Button { showAiCreate = true } label: { Label("AI 车卡（全规则）", systemImage: "sparkles") }
                         Button { showImporter = true } label: { Label("导入文件", systemImage: "square.and.arrow.down") }
                     } label: {
                         Image(systemName: "plus")
@@ -258,6 +258,7 @@ struct CharacterDetailView: View {
 }
 
 struct CharacterEditorView: View {
+    @EnvironmentObject private var app: AppState
     @Environment(\.dismiss) private var dismiss
     let initial: D101Core.Character?
     let onSave: (D101Core.Character) -> Void
@@ -270,6 +271,10 @@ struct CharacterEditorView: View {
     @State private var luck = 50
     @State private var backstory = ""
     @State private var skillsText = ""
+    @State private var rpgJob = ""
+    @State private var rpgOrigin = ""
+    @State private var rpgLevel = 1
+    @State private var ruleBookId: String?
 
     var body: some View {
         NavigationStack {
@@ -281,9 +286,19 @@ struct CharacterEditorView: View {
                                 Text(RpgSystem.shortLabel(sys)).tag(sys)
                             }
                         }
+                        .onChange(of: system) { sys in
+                            if sys == .dnd5e || sys == .cpred {
+                                let def = RpgSystem.of(sys)
+                                rpgJob = def.classes.first?.name ?? ""
+                                rpgOrigin = def.origins.first?.name ?? ""
+                                rpgLevel = sys == .cpred ? 4 : 1
+                            }
+                        }
                     }
                     TextField("姓名", text: $name)
-                    TextField("职业", text: $occupation)
+                    if system == .coc7 || system == .custom {
+                        TextField("职业 / 定位", text: $occupation)
+                    }
                     Stepper("年龄：\(age)", value: $age, in: 15...89)
                 }
 
@@ -305,6 +320,27 @@ struct CharacterEditorView: View {
                     }
                     Section("技能（如：侦查 65，图书馆使用 70）") {
                         TextEditor(text: $skillsText).frame(minHeight: 70)
+                    }
+                } else if (system == .dnd5e || system == .cpred) && initial == nil {
+                    let def = RpgSystem.of(system)
+                    Section("快速建卡（保存时按规则自动计算属性、武器、护甲与资源）") {
+                        Picker(def.className, selection: $rpgJob) {
+                            ForEach(def.classes, id: \.name) { c in Text(c.name).tag(c.name) }
+                        }
+                        Picker(def.originName, selection: $rpgOrigin) {
+                            ForEach(def.origins, id: \.name) { o in Text(o.name).tag(o.name) }
+                        }
+                        Stepper("\(def.levelName)：\(rpgLevel)", value: $rpgLevel, in: 1...(system == .dnd5e ? 20 : 10))
+                    }
+                } else if system == .custom && initial == nil {
+                    let ruleBooks = app.store.books().filter { $0.role == .rules && $0.sheet != nil }
+                    if !ruleBooks.isEmpty {
+                        Section("按规则书模板创建（可选）") {
+                            Picker("规则书", selection: $ruleBookId) {
+                                Text("空白模板").tag(String?.none)
+                                ForEach(ruleBooks) { b in Text(b.title).tag(Optional(b.id)) }
+                            }
+                        }
                     }
                 }
 
@@ -336,11 +372,27 @@ struct CharacterEditorView: View {
 
     private func save() {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if system != .coc7 && initial == nil {
-            var ch = RpgChargen.blank(system, name: trimmed)
-            ch.occupation = occupation
-            ch.age = age
-            ch.backstory = backstory
+        if (system == .dnd5e || system == .cpred) && initial == nil {
+            do {
+                var spec = try RpgChargen.suggest(system, job: rpgJob, origin: rpgOrigin, level: rpgLevel)
+                spec.name = trimmed
+                var ch = RpgChargen.build(spec)
+                ch.age = age
+                ch.backstory = backstory
+                onSave(ch)
+                dismiss()
+            } catch {
+                var ch = RpgChargen.blank(system, name: trimmed)
+                ch.occupation = rpgJob; ch.age = age; ch.backstory = backstory
+                onSave(ch)
+                dismiss()
+            }
+            return
+        }
+        if system == .custom && initial == nil {
+            let sheet = ruleBookId.flatMap { app.store.book($0)?.sheet }
+            var ch = sheet?.newCard(trimmed) ?? RpgChargen.blank(.custom, name: trimmed)
+            ch.occupation = occupation; ch.age = age; ch.backstory = backstory
             onSave(ch)
             dismiss()
             return
@@ -370,23 +422,47 @@ struct CharacterEditorView: View {
 struct AiChargenView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.dismiss) private var dismiss
+    @State private var system: RuleSystem = .coc7
     @State private var concept = ""
     @State private var occName = GameData.rules.occupations.first?.name ?? ""
     @State private var age = 25
+    @State private var level = 1
+    @State private var ruleBookId: String?
+    @State private var stepText = ""
     @State private var loading = false
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("角色描述") {
-                    TextField("例如：1920s 上海报社记者，善于查资料", text: $concept, axis: .vertical)
-                        .lineLimit(3...6)
-                    Picker("职业", selection: $occName) {
-                        ForEach(GameData.rules.occupations, id: \.name) { o in
-                            Text(o.name).tag(o.name)
+                Section("规则与描述") {
+                    Picker("规则", selection: $system) {
+                        ForEach(RuleSystem.allCases, id: \.self) { sys in
+                            Text(RpgSystem.shortLabel(sys)).tag(sys)
                         }
                     }
-                    Stepper("年龄：\(age)", value: $age, in: 15...89)
+                    .onChange(of: system) { sys in
+                        level = sys == .cpred ? 4 : 1
+                    }
+                    TextField("例如：1920s 上海报社记者 / 精明半精灵游侠", text: $concept, axis: .vertical)
+                        .lineLimit(3...6)
+                    if system == .coc7 {
+                        Picker("职业", selection: $occName) {
+                            ForEach(GameData.rules.occupations, id: \.name) { o in
+                                Text(o.name).tag(o.name)
+                            }
+                        }
+                        Stepper("年龄：\(age)", value: $age, in: 15...89)
+                    } else if system == .dnd5e || system == .cpred {
+                        Stepper("等级：\(level)", value: $level, in: 1...(system == .dnd5e ? 20 : 10))
+                    } else {
+                        let ruleBooks = app.store.books().filter { $0.role == .rules }
+                        if !ruleBooks.isEmpty {
+                            Picker("参考规则书", selection: $ruleBookId) {
+                                Text("无").tag(String?.none)
+                                ForEach(ruleBooks) { b in Text(b.title).tag(Optional(b.id)) }
+                            }
+                        }
+                    }
                 }
                 Section {
                     Button {
@@ -395,7 +471,7 @@ struct AiChargenView: View {
                         HStack {
                             Spacer()
                             if loading { ProgressView().padding(.trailing, 6) }
-                            Text(loading ? "正在生成…" : "开始生成角色卡")
+                            Text(loading ? (stepText.isEmpty ? "正在生成…" : "\(stepText)…") : "开始生成角色卡")
                             Spacer()
                         }
                     }
@@ -412,17 +488,30 @@ struct AiChargenView: View {
 
     private func generate() {
         loading = true
+        stepText = "构思中"
         Task {
-            defer { loading = false }
+            defer { loading = false; stepText = "" }
             do {
                 let profile = try app.services.profileFor(.kp)
-                let card = try await AiLibrary.generateCocCard({ sys, user in
+                let ask: AiLibrary.Ask = { sys, user in
                     let r = try await app.services.llm.chat(profile: profile, request: ChatRequest(system: sys, messages: [.user(user)]))
                     return r.text
-                }, concept: concept, occupationName: occName, age: age)
-                try app.store.save(card)
-                app.refresh()
-                app.toastMessage = "已生成角色卡：\(card.name)"
+                }
+                if system == .coc7 {
+                    let card = try await AiLibrary.generateCocCard(ask, concept: concept, occupationName: occName, age: age)
+                    try app.store.save(card)
+                    app.refresh()
+                    app.toastMessage = "已生成角色卡：\(card.name)"
+                } else {
+                    let book = ruleBookId.flatMap { app.store.book($0) }
+                    let opts = AiCardOptions(system: system, concept: concept, level: level, rules: book) { step in
+                        Task { @MainActor in stepText = step }
+                    }
+                    let res = try await RpgLibrary.create(ask: ask, options: opts)
+                    try app.store.save(res.character)
+                    app.refresh()
+                    app.toastMessage = "已生成角色卡：\(res.character.name)"
+                }
                 dismiss()
             } catch {
                 app.showError(error)

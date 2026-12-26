@@ -55,6 +55,35 @@ public struct Campaign: Codable, Equatable, Sendable, Identifiable {
         if !openClues.isEmpty { parts.append("## 遗留线索\n" + openClues.map { "- \($0)" }.joined(separator: "\n")) }
         return parts.joined(separator: "\n\n")
     }
+
+    public static func parseDraft(_ raw: String) -> CampaignDraft {
+        var facts: [String] = []
+        var relations: [String] = []
+        var clues: [String] = []
+        var section = 0
+        for rawLine in raw.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.isEmpty { continue }
+            if line.hasPrefix("#") {
+                if line.contains("事实") { section = 1 }
+                else if line.contains("关系") { section = 2 }
+                else if line.contains("线索") { section = 3 }
+                continue
+            }
+            var item = line
+            if item.hasPrefix("- ") || item.hasPrefix("* ") || item.hasPrefix("• ") {
+                item = String(item.dropFirst(2)).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            guard !item.isEmpty, section > 0 else { continue }
+            switch section {
+            case 1: if !facts.contains(item) { facts.append(item) }
+            case 2: if !relations.contains(item) { relations.append(item) }
+            case 3: if !clues.contains(item) { clues.append(item) }
+            default: break
+            }
+        }
+        return CampaignDraft(facts: facts, relations: relations, openClues: clues)
+    }
 }
 
 public struct Game: Codable, Equatable, Sendable, Identifiable {

@@ -79,7 +79,15 @@ final class AppState: ObservableObject {
         do {
             activeGuestTable?.close()
             activeGuestTable = nil
-            activeHostTable = try HostTable.open(services: services, gameId: gameId)
+            let host = try HostTable.open(services: services, gameId: gameId)
+            host.onTurnFinished = { title in
+                LocalNotifier.notifyIfBackground(title: title.isEmpty ? "D101" : title, body: "这一轮叙述已生成，轮到你行动。")
+            }
+            host.onRemoteGate = { gate in
+                let label = gate.kind == .roll ? "需要你掷骰" : "是否花费幸运"
+                LocalNotifier.notifyIfBackground(title: "D101 · \(label)", body: gate.text)
+            }
+            activeHostTable = host
         } catch {
             showError(error)
         }

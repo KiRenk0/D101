@@ -467,4 +467,89 @@ public enum Prompts {
         let user = blocks(s.summary.map { block("已有摘要", $0.text) }, block("新增记录", added), "请输出合并后的完整摘要。")
         return ChatRequest(system: sys, messages: [.user(user)])
     }
+
+    // MARK: - 玩家视角回顾与战役事实
+
+    private static func safeEvents(_ log: [GameEvent], viewer: String) -> [GameEvent] {
+        GameLog.visible(log, viewer: viewer)
+            .filter { !$0.isSummary && !$0.isAssistant && !$0.isSeat }
+            .map { e in
+                guard case .combat(var cb) = e.kind, let c = cb.combat else { return e }
+                var copy = e
+                cb.combat = c.publicFor(viewer)
+                copy.kind = .combat(cb)
+                return copy
+            }
+    }
+
+    /// 玩家视角的“上次讲到”：绝不使用模组、故事书或 KP 前情摘要。
+    public static func recap(seats: [Seat], log: [GameEvent], viewer: String, limits: Limits, system: RuleSystem = .coc7) -> ChatRequest {
+        let safe = safeEvents(GameLog.live(log), viewer: viewer)
+        let s = GameLog.replay(base: seats, log: safe)
+        let budget = max(1500, min(12000, limits.context - limits.output - 1200))
+        let past = recent(s.events, seats: s.seats, budget: budget).map(\.1).joined(separator: "\n")
+        let handouts = s.handoutList
+        let sceneLine = s.scene.map { sc -> String in
+            let time = (sc.time?.isEmpty == false) ? "（\(sc.time!)）" : ""
+            return "当前场景：\(sc.title)\(time)"
+        }
+        let clueLine = s.clueList.isEmpty ? nil : "已发现线索：\(s.clueList.map(\.title).joined(separator: "、"))"
+        let handoutLine = handouts.isEmpty ? nil : "已知手书：\(handouts.map(\.body.title).joined(separator: "、"))"
+        let status = lines(sceneLine, clueLine, handoutLine)
+        let user = blocks(
+            block("玩家已知记录", past.isEmpty ? "（故事刚开始）" : past),
+            status.isEmpty ? nil : block("当前已知状况", status),
+            "请以温和简洁的叙事口吻，帮\(RpgSystem.pc(system))回忆上次讲到哪了。"
+        )
+        return ChatRequest(
+            system: "你负责为刚回到桌边的玩家写一段“上次讲到”的简短回顾（200–400 字）。只根据下面玩家已经亲身经历的记录来写，说明当前所在地与处境、已知的关键线索、以及眼前未解决的问题。严禁推测未发生的事，不要添加任何记录里没提到的真相或剧透。",
+            messages: [.user(user)]
+        )
+    }
+
+    /// 无可用模型时的离线回顾，严格只读取玩家可见内容。
+    public static func localRecap(seats: [Seat], log: [GameEvent], viewer: String) -> String {
+        let safe = safeEvents(GameLog.live(log), viewer: viewer)
+        let s = GameLog.replay(base: seats, log: safe)
+        var parts: [String] = []
+        if let sc = s.scene {
+            let time = (sc.time?.isEmpty == false) ? "（\(sc.time!)）" : ""
+            parts.append("当前场景：\(sc.title)\(time)")
+        }
+        if !s.clueList.isEmpty {
+            parts.append("已知线索：\(s.clueList.map(\.title).joined(separator: "、"))")
+        }
+        if !s.handoutList.isEmpty {
+            parts.append("已知手书：\(s.handoutList.map(\.body.title).joined(separator: "、"))")
+        }
+        let tail = safe.compactMap { e -> MessageBody? in
+            if case .message(let m) = e.kind, m.channel != .ooc { return m }
+            return nil
+        }.suffix(6).map { m -> String in
+            let clean = m.text.replacingOccurrences(of: "\n", with: " ")
+            return m.channel == .narration ? String(clean.prefix(100)) : "\(m.speaker)：\(String(clean.prefix(80)))"
+        }
+        if !tail.isEmpty {
+            parts.append("最近经过：\n" + tail.map { "- \($0)" }.joined(separator: "\n"))
+        }
+        return parts.isEmpty ? "这一局还没有可回顾的记录。" : parts.joined(separator: "\n\n")
+    }
+
+    /// 从可见记录提取战役草稿（已知事实 / 人物关系 / 遗留线索），供用户审阅后再写入战役。
+    public static func campaignFacts(visibleState: GameState, existing: Campaign?, system: RuleSystem = .coc7) -> ChatRequest {
+        let events = visibleState.events.filter { !$0.isSummary && !$0.isAssistant && !$0.isSeat }
+        let recentText = recent(events, seats: visibleState.seats, budget: 9000).map(\.1).joined(separator: "\n")
+        let old = existing?.toContext() ?? ""
+        let clues = visibleState.clueList.isEmpty ? nil : block("本局已知线索", visibleState.clueList.map { "- \($0.title)：\($0.text)" }.joined(separator: "\n"))
+        let user = blocks(
+            old.isEmpty ? nil : block("已有战役内容", old),
+            clues,
+            block("本局记录", recentText.isEmpty ? "（暂无记录）" : recentText),
+            "请合并去重后输出更新后的三组清单。"
+        )
+        return ChatRequest(
+            system: "你负责把本局\(RpgSystem.label(system))跑团整理成可供下一局继承的“战役档案”。严格使用以下三个 Markdown 二级标题分组输出，每组用 `- ` 列出简短条目（每条不超过 40 字，只写已发生的内容，不要编造未出现的内幕）：\n## 已知事实\n## 人物关系\n## 遗留线索",
+            messages: [.user(user)]
+        )
+    }
 }
