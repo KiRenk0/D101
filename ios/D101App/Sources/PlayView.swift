@@ -548,6 +548,8 @@ struct PlayScreen: View {
                 }
             }
 
+            ideasBar
+
             HStack(spacing: 8) {
                 if table.mine.count > 1 {
                     Menu {
@@ -579,6 +581,17 @@ struct PlayScreen: View {
                     .controlSize(.mini)
 
                 Spacer()
+
+                if let host = hostTable, let seat = currentSeat, canPonder(host, seat) {
+                    Button {
+                        ponder(host, seat.id)
+                    } label: {
+                        Image(systemName: "lightbulb")
+                    }
+                    .accessibilityLabel("行动灵感")
+                    .controlSize(.mini)
+                    .buttonStyle(.bordered)
+                }
 
                 if let host = hostTable, host.canRewrite {
                     Button("换个说法") {
@@ -639,6 +652,71 @@ struct PlayScreen: View {
         }
         .padding(.top, 6)
         .background(theme.cardBg)
+    }
+
+    /// AI 按角色知道的事给的几个方向。点一下放进输入框，不直接发送。
+    @ViewBuilder
+    private var ideasBar: some View {
+        if let host = hostTable, let seat = currentSeat, seat.id != Seat.kp {
+            let ideas = host.ideasFor(seat.id)
+            if host.pondering {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("正在想几个方向，你可以照常输入…").font(.caption).foregroundColor(.secondary)
+                    Spacer()
+                    Button("不用想了") { host.stopPondering() }
+                        .controlSize(.mini)
+                        .buttonStyle(.bordered)
+                }
+                .padding(.horizontal, 10)
+            } else if !ideas.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(ideas, id: \.self) { idea in
+                            Button {
+                                takeIdea(idea)
+                            } label: {
+                                Text(idea)
+                                    .font(.footnote)
+                                    .multilineTextAlignment(.leading)
+                                    .frame(width: 180, alignment: .leading)
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                        if !host.busy {
+                            Button("换一批") { ponder(host, seat.id) }
+                                .controlSize(.small)
+                        }
+                        Button("收起") { host.clearIdeas() }
+                            .controlSize(.small)
+                    }
+                    .padding(.horizontal, 10)
+                }
+            }
+        }
+    }
+
+    private func canPonder(_ host: HostTable, _ seat: Seat) -> Bool {
+        guard seat.id != Seat.kp, seat.character != nil, !host.busy, !host.pondering else { return false }
+        guard host.ideasFor(seat.id).isEmpty else { return false }
+        return state.events.contains { e in
+            if case .message = e.kind { return true }
+            return false
+        }
+    }
+
+    private func ponder(_ host: HostTable, _ seatId: String) {
+        Task {
+            do { try await host.ponder(seatId: seatId) }
+            catch { app.showError(error) }
+        }
+    }
+
+    /// 已经写了内容时接在后面，不丢掉。
+    private func takeIdea(_ idea: String) {
+        channel = .action
+        let rest = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        input = rest.isEmpty ? idea : "\(rest)\n\(idea)"
     }
 
     private func updateIdleTimer() {

@@ -810,14 +810,16 @@ class DataTest {
         has("剩余 25/50", dmgMsg)
         has("重伤", dmgMsg)
 
-        t.session.act("attack", kotlinx.serialization.json.buildJsonObject {
+        val shotMsg = t.session.act("attack", kotlinx.serialization.json.buildJsonObject {
             put("investigator", kotlinx.serialization.json.JsonPrimitive("p1"))
             put("weapon", kotlinx.serialization.json.JsonPrimitive(".38 左轮"))
             put("target", kotlinx.serialization.json.JsonPrimitive("食尸鬼"))
             put("shots", kotlinx.serialization.json.JsonPrimitive(2))
             put("mode", kotlinx.serialization.json.JsonPrimitive("multi"))
         })
-        assertEquals(4, t.session.state.status.getValue("p1").ammo?.get(".38 左轮"))
+        // 骰子是真的：掷到故障值时会提前卡壳，少打一发
+        val left = t.session.state.status.getValue("p1").ammo?.get(".38 左轮")
+        assertTrue("剩余 $left", if ("卡壳" in shotMsg) left == 4 || left == 5 else left == 4)
         val reloadMsg = t.session.act("attack", kotlinx.serialization.json.buildJsonObject {
             put("investigator", kotlinx.serialization.json.JsonPrimitive("p1"))
             put("weapon", kotlinx.serialization.json.JsonPrimitive(".38 左轮"))
@@ -1193,5 +1195,99 @@ class DataTest {
             host.closeRoom()
             netScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
         }
+    }
+
+    /** 行动灵感：只看得到该座位知道的事，不进记录，局面一变就作废，可以取消。 */
+    @Test
+    fun v10Ideas() = runBlocking {
+        val store = memoryStore()
+        store.installSamples()
+        store.save(com.aicoc.core.llm.LlmProfile("m1", "模拟", baseUrl = "http://mock/v1", model = "mock-1"))
+        val module = store.books()[0]
+        fun make(id: String, second: Control) = Game(
+            id, "灵感",
+            listOf(
+                Seat(Seat.KP, "KP", Control.Ai),
+                Seat("p1", "我", Control.Local, store.character("sample-shen")!!),
+                Seat("p2", "乙", second, store.character("sample-gu")!!),
+            ),
+            moduleId = module.id, house = "SECRET_HOUSE",
+        )
+        store.save(make("g10", Control.Ai))
+        store.save(make("g10s", Control.Local))
+        var delayMs = 0L
+        var reply = "好的：\n1. 翻看柜台后的账本\n2. 向掌柜打听昨夜的客人\n3. 躲在楼梯下等一等\n4. 推开后院的门"
+        val mock = MockLlm { _, _ -> Reply(reply, delayMs = delayMs) }
+        fun prompt() = mock.requests.last().body
+        val s = Services(store, MemorySecrets(), okhttp3.OkHttpClient(), mock.client(MemorySecrets()))
+
+        suspend fun fill(t: HostTable) {
+            t.session.act("set_scene", args("""{"title":"客栈大堂"}"""))
+            t.session.narrate("掌柜低头拨着算盘。")
+            t.session.narrate("SECRET_KP_NOTE", Visibility.Kp)
+            t.session.narrate("ONLY_P1", Visibility.Seats(listOf("p1")))
+            t.session.narrate("ONLY_P2", Visibility.Seats(listOf("p2")))
+            t.session.setSummary("SECRET_SUMMARY")
+        }
+
+        suspend fun fails(t: HostTable, seat: String) = assertTrue(runCatching { t.ponder(seat) }.exceptionOrNull() is CocException)
+
+        val t = HostTable.open(s, "g10")
+        fill(t)
+        val before = t.session.log.size
+        t.ponder("p1")
+        assertEquals(listOf("翻看柜台后的账本", "向掌柜打听昨夜的客人", "躲在楼梯下等一等", "推开后院的门"), t.ideasFor("p1"))
+        assertTrue(t.ideasFor("p2").isEmpty())
+        assertEquals(before, t.session.log.size)
+        has("掌柜低头拨着算盘", prompt())
+        has("客栈大堂", prompt())
+        has("ONLY_P1", prompt())
+        for (bad in listOf("SECRET_", "ONLY_P2", module.text.take(12), "不要重复")) assertFalse(bad, bad in prompt())
+
+        t.ponder("p1")
+        has("推开后院的门", prompt())
+        t.clearIdeas()
+        assertTrue(t.ideasFor("p1").isEmpty())
+        t.ponder("p1")
+        assertEquals(4, t.ideasFor("p1").size)
+        t.session.narrate("门外传来马蹄声。")
+        assertTrue(t.ideasFor("p1").isEmpty())
+
+        // 想的期间有人发言，迟到的建议不显示
+        delayMs = 20
+        val late = launch { t.ponder("p1") }
+        while (!t.pondering) kotlinx.coroutines.yield()
+        assertFalse(t.busy)
+        fails(t, "p1")
+        t.session.narrate("掌柜抬起头。")
+        late.join()
+        assertFalse(t.pondering)
+        assertTrue(t.ideasFor("p1").isEmpty())
+
+        // 取消不算出错
+        val stopped = kotlinx.coroutines.CompletableDeferred<Throwable?>()
+        launch { stopped.complete(runCatching { t.ponder("p1") }.exceptionOrNull()) }
+        while (!t.pondering) kotlinx.coroutines.yield()
+        t.stopPondering()
+        assertNull(stopped.await())
+        assertFalse(t.pondering)
+        delayMs = 0
+
+        fails(t, Seat.KP)
+        fails(t, "p2")
+        reply = "## 建议"
+        fails(t, "p1")
+        assertFalse(t.pondering)
+        reply = "- 看看窗外"
+        t.close()
+
+        // 两名玩家共用屏幕：连自己的私密内容也不用
+        val shared = HostTable.open(s, "g10s")
+        fill(shared)
+        shared.ponder("p1")
+        assertEquals(listOf("看看窗外"), shared.ideasFor("p1"))
+        has("掌柜低头拨着算盘", prompt())
+        for (bad in listOf("SECRET_", "ONLY_")) assertFalse(bad, bad in prompt())
+        shared.close()
     }
 }

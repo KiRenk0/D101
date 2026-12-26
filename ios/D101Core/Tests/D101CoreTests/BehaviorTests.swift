@@ -211,6 +211,8 @@ final class BehaviorTests: XCTestCase {
             "data: {\"choices\":[{\"delta\":{\"content\":\"你站在古老的钟楼前。\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":20}}\n\ndata: [DONE]\n\n",
             // 换个说法
             "data: {\"choices\":[{\"delta\":{\"content\":\"寒风卷过石阶，钟楼就在眼前。\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+            // 行动灵感
+            "data: {\"choices\":[{\"delta\":{\"content\":\"- 推开钟楼的门\\n- 绕到后墙看看\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":50,\"completion_tokens\":10}}\n\ndata: [DONE]\n\n",
         ])
         let services = Services(store: store, secrets: secrets, llm: LlmClient(transport: transport, secrets: secrets, retries: 0))
         let table = try HostTable.open(services: services, gameId: "g-mock")
@@ -227,6 +229,31 @@ final class BehaviorTests: XCTestCase {
             return nil
         }
         XCTAssertEqual(texts.last, "寒风卷过石阶，钟楼就在眼前。")
+
+        // 行动灵感：不进记录，计入用量，局面变化后作废
+        let count = table.session.log.count
+        try await table.ponder(seatId: "p1")
+        XCTAssertEqual(table.ideasFor("p1"), ["推开钟楼的门", "绕到后墙看看"])
+        XCTAssertEqual(table.session.log.count, count)
+        XCTAssertEqual(table.usage.totalTokens.input, 150)
+        XCTAssertFalse(table.pondering)
+        do {
+            try await table.ponder(seatId: Seat.kp)
+            XCTFail("不能替 KP 想点子")
+        } catch {}
+        try await table.session.narrate("SECRET_KP_NOTE", vis: .kp)
+        XCTAssertTrue(table.ideasFor("p1").isEmpty)
+
+        // 只用该座位可见的内容；共用屏幕时只用公开内容
+        try await table.session.narrate("ONLY_P1", vis: .seats(["p1"]))
+        func prompt(shared: Bool) -> String {
+            let r = Prompts.ideas(seats: table.game.seats, log: table.session.log, seatId: "p1", limits: Limits(context: 32000, output: 4000), shared: shared, avoid: ["推开钟楼的门"])
+            return r.system + "\(r.messages)"
+        }
+        XCTAssertTrue(prompt(shared: false).contains("ONLY_P1"))
+        XCTAssertTrue(prompt(shared: false).contains("推开钟楼的门"))
+        XCTAssertFalse(prompt(shared: false).contains("SECRET_KP_NOTE"))
+        XCTAssertFalse(prompt(shared: true).contains("ONLY_P1"))
     }
 
     private func waitUntil(_ timeoutMs: Int = 5000, _ condition: @MainActor () -> Bool) async -> Bool {

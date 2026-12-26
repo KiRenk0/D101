@@ -697,8 +697,11 @@ public class PlayTests : IDisposable
         Assert.Contains("重伤", dmgMsg);
 
         // 4. COC7 attack：射击消耗弹药、装填弹药
-        await t.Session.Act("attack", new() { ["investigator"] = "p1", ["weapon"] = ".38 左轮", ["target"] = "食尸鬼", ["shots"] = 2, ["mode"] = "multi" });
-        Assert.Equal(4, t.Session.State.Status["p1"].Ammo![".38 左轮"]);
+        var shotMsg = await t.Session.Act("attack", new() { ["investigator"] = "p1", ["weapon"] = ".38 左轮", ["target"] = "食尸鬼", ["shots"] = 2, ["mode"] = "multi" });
+        // 骰子是真的：掷到故障值时会提前卡壳，少打一发
+        var left = t.Session.State.Status["p1"].Ammo![".38 左轮"];
+        if (shotMsg.Contains("卡壳")) Assert.InRange(left, 4, 5);
+        else Assert.Equal(4, left);
         var reloadMsg = await t.Session.Act("attack", new() { ["investigator"] = "p1", ["weapon"] = ".38 左轮", ["target"] = "食尸鬼", ["reload"] = true });
         Assert.Contains("6/6", reloadMsg);
         Assert.Equal(6, t.Session.State.Status["p1"].Ammo![".38 左轮"]);
@@ -1074,6 +1077,113 @@ public class PlayTests : IDisposable
             otherZip = ms.ToArray();
         }
         Assert.False(Backup.IsBackup(otherZip));
+    });
+
+    /// <summary>行动灵感：只看得到该座位知道的事，不进记录，局面一变就作废，可以取消。</summary>
+    [Fact]
+    public Task V10Ideas() => Pump.Run(async () =>
+    {
+        var store = NewStore();
+        store.InstallSamples();
+        store.Save(new LlmProfile { Id = "m1", Name = "模拟", BaseUrl = "http://mock/v1", Model = "mock-1" });
+        Game Make(string id, Control second) => new()
+        {
+            Id = id, Title = "灵感", House = "SECRET_HOUSE", ModuleId = store.Books()[0].Id,
+            Seats =
+            [
+                new() { Id = Seat.KpId, Name = "KP", Control = Control.Ai },
+                new() { Id = "p1", Name = "我", Control = Control.Local, Character = store.Character("sample-shen") },
+                new() { Id = "p2", Name = "乙", Control = second, Character = store.Character("sample-gu") },
+            ],
+        };
+        store.Save(Make("g10", Control.Ai));
+        store.Save(Make("g10s", Control.Local));
+        var delay = 0;
+        var reply = "好的：\n1. 翻看柜台后的账本\n2. 向掌柜打听昨夜的客人\n3. 躲在楼梯下等一等\n4. 推开后院的门";
+        var prompts = new List<string>();
+        var mock = new MockLlm((r, _) =>
+        {
+            prompts.Add(string.Join('\n', r.Json["messages"]!.AsArray().Select(m => m!["content"]?.ToString() ?? "")));
+            return new(reply, DelayMs: delay);
+        });
+        var s = new Services(store, new MemorySecrets(), new(mock, new MemorySecrets()));
+
+        async Task Fill(HostTable t)
+        {
+            await t.Session.Act("set_scene", new() { ["title"] = "客栈大堂" });
+            await t.Session.Narrate("掌柜低头拨着算盘。");
+            await t.Session.Narrate("SECRET_KP_NOTE", Visibility.Kp);
+            await t.Session.Narrate("ONLY_P1", Visibility.For("p1"));
+            await t.Session.Narrate("ONLY_P2", Visibility.For("p2"));
+            await t.Session.SetSummary("SECRET_SUMMARY");
+        }
+
+        using (var t = new HostTable(s, "g10"))
+        {
+            await Fill(t);
+            var before = t.Session.Log.Count;
+            await t.Ponder("p1");
+            Assert.Equal(["翻看柜台后的账本", "向掌柜打听昨夜的客人", "躲在楼梯下等一等", "推开后院的门"], t.IdeasFor("p1"));
+            Assert.Empty(t.IdeasFor("p2"));
+            Assert.Equal(before, t.Session.Log.Count);
+            Assert.Contains("掌柜低头拨着算盘", prompts[^1]);
+            Assert.Contains("客栈大堂", prompts[^1]);
+            Assert.Contains("ONLY_P1", prompts[^1]);
+            Assert.DoesNotContain("SECRET_", prompts[^1]);
+            Assert.DoesNotContain("ONLY_P2", prompts[^1]);
+            Assert.DoesNotContain(store.Books()[0].Text[..40], prompts[^1]);
+
+            // 换一批时告诉模型不要重复
+            Assert.DoesNotContain("不要重复", prompts[^1]);
+            await t.Ponder("p1");
+            Assert.Contains("推开后院的门", prompts[^1]);
+
+            // 收起；局面变化后作废
+            t.ClearIdeas();
+            Assert.Empty(t.IdeasFor("p1"));
+            await t.Ponder("p1");
+            Assert.Equal(4, t.IdeasFor("p1").Count);
+            await t.Session.Narrate("门外传来马蹄声。");
+            Assert.Empty(t.IdeasFor("p1"));
+
+            // 想的期间有人发言，迟到的建议不显示
+            delay = 30;
+            var late = t.Ponder("p1");
+            Assert.True(t.Pondering);
+            Assert.False(t.Busy);
+            await Assert.ThrowsAsync<CocException>(() => t.Ponder("p1"));
+            await t.Session.Narrate("掌柜抬起头。");
+            await late;
+            Assert.False(t.Pondering);
+            Assert.Empty(t.IdeasFor("p1"));
+
+            // 取消不算出错
+            var cancelled = t.Ponder("p1");
+            t.StopPondering();
+            await cancelled;
+            Assert.False(t.Pondering);
+            Assert.Empty(t.IdeasFor("p1"));
+            delay = 0;
+
+            // 不能替 KP 或 AI 队友想；没有可用内容时说明原因
+            await Assert.ThrowsAsync<CocException>(() => t.Ponder(Seat.KpId));
+            await Assert.ThrowsAsync<CocException>(() => t.Ponder("p2"));
+            reply = "## 建议";
+            await Assert.ThrowsAsync<CocException>(() => t.Ponder("p1"));
+            Assert.False(t.Pondering);
+            reply = "- 看看窗外";
+        }
+
+        // 两名玩家共用屏幕：连自己的私密内容也不用，免得写进建议被旁人看到
+        using (var t = new HostTable(s, "g10s"))
+        {
+            await Fill(t);
+            await t.Ponder("p1");
+            Assert.Equal(["看看窗外"], t.IdeasFor("p1"));
+            Assert.Contains("掌柜低头拨着算盘", prompts[^1]);
+            Assert.DoesNotContain("ONLY_", prompts[^1]);
+            Assert.DoesNotContain("SECRET_", prompts[^1]);
+        }
     });
 }
 

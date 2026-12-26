@@ -58,6 +58,7 @@ class SpecTest {
     private fun run(fn: String, x: JsonElement, r: Rng): JsonElement = when (fn) {
         "thinkingPlan" -> out(Thinking.plan(x.to()))
         "newer" -> JsonPrimitive(Updater.newer(x.at("a"), x.at("b")))
+        "parseIdeas" -> out(com.aicoc.core.engine.Prompts.parseIdeas(x.s))
         "releaseNotes" -> JsonPrimitive(Updater.plainNotes(x.s))
         "parseRelease" -> out(Updater.parse(x.toString()))
         "rollDice" -> out(Dice.roll(x.s, r))
@@ -244,4 +245,5 @@ class SpecTest {
     @Test fun thinking() = matches("thinking")
     @Test fun rpg() = matches("rpg")
     @Test fun update() = matches("update")
+    @Test fun ideas() = matches("ideas")
 }

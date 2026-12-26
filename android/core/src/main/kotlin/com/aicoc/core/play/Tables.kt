@@ -46,6 +46,9 @@ import com.aicoc.core.net.SayMsg
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import java.security.SecureRandom
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -262,6 +265,8 @@ class HostTable private constructor(private val s: Services, game: Game, library
     private var lastErrorNow: TurnError? = null
     private var retryAction: (suspend () -> Unit)? = null
     private var lastModel: String? = null
+    private var ponderJob: Job? = null
+    private var ideasNow: Triple<String, Int, List<String>>? = null
     private val pendingUsage = mutableListOf<Triple<String, LlmProfile, TokenUsage>>()
 
     override val progress: TurnProgress? get() = progressNow
@@ -460,6 +465,59 @@ class HostTable private constructor(private val s: Services, game: Game, library
         if (text.isEmpty()) return Prompts.localRecap(session.state.seats, log, viewer)
         withContext(Dispatchers.IO) { s.store.setSetting(key, RecapCache(lastSeq, text, System.currentTimeMillis())) }
         return text
+    }
+
+    /** 正在想“行动灵感”，不占用整桌，期间可以照常发言。 */
+    val pondering: Boolean get() = ponderJob != null
+
+    /** 该座位当前可用的行动灵感。局面有新变化后自动作废。 */
+    fun ideasFor(seatId: String): List<String> =
+        ideasNow?.takeIf { it.first == seatId && it.second == session.state.lastSeq }?.third.orEmpty()
+
+    fun clearIdeas() {
+        ideasNow = null
+        bump(logChanged = false)
+    }
+
+    /** 给真人玩家想几条可选的行动。只存在内存里，不写进记录，也不发给别人。 */
+    suspend fun ponder(seatId: String) {
+        if (busy || pondering) throw CocException("请等这一轮结束再试")
+        val state = session.state
+        if (seatId == Seat.KP || seatId !in mine || state.seat(seatId)?.character == null) throw CocException("只能为本机操作的角色想点子")
+        val seq = state.lastSeq
+        val log = session.log
+        val shared = mine.size > 1
+        val avoid = ideasFor(seatId)
+        val job = Job(currentCoroutineContext()[Job])
+        ponderJob = job
+        bump(logChanged = false)
+        try {
+            val text = withContext(job) {
+                val p = s.profileFor(Role.Player, game)
+                val req = Prompts.ideas(state.seats, log, seatId, Limits(p.contextTokens, minOf(p.maxTokens, p.contextTokens / 3)), game.system, shared, avoid)
+                s.chatTracked(Role.Player, req, game, {}, {}, { _, _, _ -> }, { profile, tokens ->
+                    if (tokens != null && !tokens.empty) synchronized(pendingUsage) { pendingUsage += Triple(Role.Player.key, profile, tokens) }
+                }).text
+            }
+            flushUsage()
+            // 想的时候局面已经变了，这一批就不再适用
+            if (session.state.lastSeq != seq) return
+            val items = Prompts.parseIdeas(text)
+            if (items.isEmpty()) throw CocException("模型没有给出可用的建议，可以再试一次")
+            ideasNow = Triple(seatId, seq, items)
+        } catch (e: Exception) {
+            // 用户点了取消；如果是整个页面关闭，仍要把取消传出去
+            currentCoroutineContext().ensureActive()
+            if (!job.isCancelled) throw e
+        } finally {
+            job.cancel()
+            ponderJob = null
+            bump(logChanged = false)
+        }
+    }
+
+    fun stopPondering() {
+        ponderJob?.cancel()
     }
 
     /** 从当前可见记录提取战役草稿（供用户审阅后保存）。 */
@@ -864,6 +922,7 @@ class HostTable private constructor(private val s: Services, game: Game, library
 
     override fun close() {
         stop()
+        stopPondering()
         closeRoom()
     }
 }

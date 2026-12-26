@@ -652,6 +652,7 @@ internal sealed class Composer
     private readonly Action _onSend;
     private readonly Flow _tools = new() { Spacing = 6 };
     private readonly Flow _pins = new() { Spacing = 6 };
+    private readonly Flow _ideas = new() { Spacing = 6 };
     private readonly UiTextBox _text, _npc;
     private readonly UiButton _send;
     private readonly Flow _dice;
@@ -689,7 +690,8 @@ internal sealed class Composer
         _dice = Ui.Row([.. new[] { "1D100", "1D20", "1D10", "1D8", "1D6", "1D4", "1D3" }.Select(x => Ui.Btn(x, () => _t.Roll(x))), expr, Ui.Btn("掷", () => _t.Roll(expr.Text))]);
         _dice.Visibility = Visibility.Collapsed;
         _pins.Visibility = Visibility.Collapsed;
-        View = new Border { Child = Ui.Col(8, _pins, _tools, _dice, Ui.Row(_text.Grow(160), _send)), Padding = new(16, 10, 16, 12) };
+        _ideas.Visibility = Visibility.Collapsed;
+        View = new Border { Child = Ui.Col(8, _pins, _ideas, _tools, _dice, Ui.Row(_text.Grow(160), _send)), Padding = new(16, 10, 16, 12) };
         _save.Tick += (_, _) => Save();
         _saved = t.Unsent;
         if (_saved is not null) Put(_saved);
@@ -759,7 +761,8 @@ internal sealed class Composer
         var mates = _host?.Mates.Count ?? 0;
         var combatAi = _host?.CurrentCombatAiMate(s);
         var pinList = me?.Character is { } mc ? _t.PinnedSkills(mc.Id) : [];
-        var sig = $"{me?.Id}|{_t.IsSpectator}|{string.Join(',', _t.ReadySeats)}|{string.Join(',', _t.ReadyTargets)}|{_mode}|{string.Join(',', s.Seats.Select(x => x.Id + x.DisplayName + x.Control))}|{_t.Busy}|{last is null}|{last?.By}|{mates}|{combatAi?.Id}|{s.Combat is not null}|{_host?.CanRewrite}|{_host?.TurnHasMechanics}|{string.Join(',', pinList)}";
+        var ideas = me is null ? [] : _host?.IdeasFor(me.Id) ?? [];
+        var sig = $"{me?.Id}|{_t.IsSpectator}|{string.Join(',', _t.ReadySeats)}|{string.Join(',', _t.ReadyTargets)}|{_mode}|{string.Join(',', s.Seats.Select(x => x.Id + x.DisplayName + x.Control))}|{_t.Busy}|{last is null}|{last?.By}|{mates}|{combatAi?.Id}|{s.Combat is not null}|{_host?.CanRewrite}|{_host?.TurnHasMechanics}|{string.Join(',', pinList)}|{_host?.Pondering}|{string.Join('\n', ideas)}";
         if (sig == _sig) return;
         _sig = sig;
         _pins.Children.Clear();
@@ -785,6 +788,7 @@ internal sealed class Composer
             _pins.Visibility = Visibility.Visible;
         }
         else _pins.Visibility = Visibility.Collapsed;
+        ShowIdeas(ideas);
         _tools.Children.Clear();
         _text.IsEnabled = me is not null;
         if (me is null)
@@ -829,6 +833,12 @@ internal sealed class Composer
             if (_host is not null) Add(Ui.Btn("停止", _host.Stop, Look.Danger, Icon.Stop24));
             return;
         }
+        if (_host is not null && !kp && me.Character is not null && last is not null && !_host.Pondering && ideas.Count == 0)
+        {
+            var ponder = Ui.Btn("行动灵感", () => _host.Ponder(me.Id), icon: Icon.Lightbulb24);
+            ponder.ToolTip = "不知道做什么？让 AI 按你的角色知道的事给几个方向，选中后还可以修改";
+            Add(ponder);
+        }
         if (_host is not null && aiKp && _host.CanRewrite)
         {
             var rewrite = Ui.Btn("换个说法", _host.Rewrite, icon: Icon.Edit24);
@@ -871,6 +881,41 @@ internal sealed class Composer
             }
             else Add(Ui.Btn("AI 全体行动", _host.Advance));
         }
+    }
+
+    private void ShowIdeas(IReadOnlyList<string> ideas)
+    {
+        _ideas.Children.Clear();
+        _ideas.Visibility = _host is not null && (_host.Pondering || ideas.Count > 0) ? Visibility.Visible : Visibility.Collapsed;
+        if (_host is null || _ideas.Visibility != Visibility.Visible) return;
+        if (_host.Pondering)
+        {
+            _ideas.Children.Add(Ui.Muted("正在想几个方向，你可以照常输入…", 12));
+            _ideas.Children.Add(Ui.Btn("不用想了", _host.StopPondering));
+            return;
+        }
+        _ideas.Children.Add(Ui.Muted("可以试试：", 12));
+        foreach (var x in ideas)
+        {
+            var b = Ui.Btn(x, () => Take(x));
+            b.Content = new TextBlock { Text = x, TextWrapping = TextWrapping.Wrap, MaxWidth = 420 };
+            _ideas.Children.Add(b);
+        }
+        if (_t.Busy) return;
+        _ideas.Children.Add(Ui.Btn("换一批", () => Me(_t.View.State) is { } me ? _host.Ponder(me.Id) : Task.CompletedTask, icon: Icon.ArrowClockwise24));
+        _ideas.Children.Add(Ui.Btn("收起", _host.ClearIdeas));
+    }
+
+    /// <summary>把建议放进输入框，不直接发送。已经写了内容时接在后面。</summary>
+    private void Take(string idea)
+    {
+        var rest = _text.Text.TrimEnd();
+        _mode = "Action";
+        _text.Text = rest.Length > 0 ? $"{rest}\n{idea}" : idea;
+        _text.CaretIndex = _text.Text.Length;
+        Later();
+        Update(_t.View);
+        _text.Focus();
     }
 
     private async Task Send()

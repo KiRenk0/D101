@@ -79,6 +79,7 @@ internal static class Tests
         if (system.Contains("连接测试")) return new(Calls: [("roll_dice", """{"expr":"1D6"}""")]);
         if (system.Contains("的助理")) return tool ? new("陈阿四躲在**储油室**。") : new(Calls: [("lookup_module", """{"query":"陈阿四"}""")]);
         if (system.Contains(Mate)) return new("顾长风按住腰间的枪套，侧身挡在门边。");
+        if (system.Contains("你帮跑团玩家想")) return new("- 向徐老栓打听井绳的来历\n- 举灯照一照渡口的水面\n- 把旧收条和石碑上的字对一对\n- 先退到屋檐下，看看有没有人跟来");
         if (system.Contains("上次讲到")) return new("上次大家在青渚渡口遇到了徐老栓，得到了三枚镇水铜楔。");
         if (system.Contains("战役档案")) return new("## 已知事实\n- 水闸下有青石碑\n## 人物关系\n- 徐老栓赠予铜楔\n## 遗留线索\n- 异常水样去向");
         if (system.Contains("设计一名调查员")) return new("""{"name":"周岚","age":28,"gender":"女","occupation":"记者","residence":"上海","birthplace":"苏州","backstory":"追查失踪案。","items":["相机"]}""");
@@ -456,6 +457,18 @@ internal static class Tests
         await Fill("搜索记录", "船票");
         await UntilText("1 条");
         await Click("关闭搜索");
+
+        // 行动灵感：点一条放进输入框，不直接发送；写了内容时接在后面
+        var logged = s.Store.Log(gid).Count;
+        await Click("行动灵感");
+        await UntilText("举灯照一照渡口的水面");
+        await Shot("v10-ideas");
+        await Click("举灯照一照渡口的水面");
+        await Click("向徐老栓打听井绳的来历");
+        Check("灵感放进输入框且没有发送", Driver.All<TextBox>().Any(b => b.Text == "举灯照一照渡口的水面\n向徐老栓打听井绳的来历") && s.Store.Log(gid).Count == logged);
+        await Click("收起");
+        await UntilText("行动灵感");
+        await Fill("输入内容", "");
 
         // 存档分支（核心入口与数量校验）
         var origCount = s.Store.Log(gid).Count;

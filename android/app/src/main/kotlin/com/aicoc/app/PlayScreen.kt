@@ -109,10 +109,15 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
     val progress by derivedStateOf { tick.let { t.progress } }
     val lastError by derivedStateOf { tick.let { t.lastError } }
     val gates by derivedStateOf { tick.let { t.gates.filter { g -> g.seatId in t.mine } } }
+    val pondering by derivedStateOf { tick.let { host?.pondering == true } }
     val readySeats by derivedStateOf { tick.let { t.readySeats } }
     val readyTargets by derivedStateOf { tick.let { t.readyTargets } }
     val isSpectator by derivedStateOf { tick.let { t.isSpectator } }
     private var wasBusy = false
+
+    /** 行动灵感只对当前局面有效，每次变化都要重新取 */
+    fun ideas(seatId: String): List<String> = tick.let { host?.ideasFor(seatId).orEmpty() }
+
     private var lastGateIds = emptySet<String>()
     private val offline by derivedStateOf { tick.let { t.offline } }
     private val denied by derivedStateOf { tick.let { (t as? GuestTable)?.guest?.takeIf { it.status == GuestStatus.Denied }?.reason } }

@@ -195,6 +195,8 @@ public sealed class HostTable : Table, IGates
     private TurnError? _lastError;
     private Func<Task>? _retry;
     private string? _lastModel;
+    private CancellationTokenSource? _ponder;
+    private (string SeatId, int LastSeq, List<string> Items)? _ideas;
     private readonly List<(string Role, LlmProfile Profile, TokenUsage Tokens)> _pendingUsage = [];
 
     public Game Game { get; private set; }
@@ -435,6 +437,58 @@ public sealed class HostTable : Table, IGates
         _s.Store.SetSetting(key, new RecapCache(lastSeq, text, Store.Now));
         return text;
     }
+
+    /// <summary>正在想“行动灵感”，不占用整桌，期间可以照常发言。</summary>
+    public bool Pondering => _ponder is not null;
+
+    /// <summary>该座位当前可用的行动灵感。局面有新变化后自动作废。</summary>
+    public IReadOnlyList<string> IdeasFor(string seatId) =>
+        _ideas is { } x && x.SeatId == seatId && x.LastSeq == Session.State.LastSeq ? x.Items : [];
+
+    public void ClearIdeas()
+    {
+        _ideas = null;
+        Bump();
+    }
+
+    /// <summary>给真人玩家想几条可选的行动。只存在内存里，不写进记录，也不发给别人。</summary>
+    public async Task Ponder(string seatId)
+    {
+        if (Busy || Pondering) throw new CocException("请等这一轮结束再试");
+        var state = Session.State;
+        if (seatId == Seat.KpId || !Mine.Contains(seatId) || state.Seats.Find(x => x.Id == seatId)?.Character is null)
+            throw new CocException("只能为本机操作的角色想点子");
+        var p = _s.ProfileFor(Role.Player, Game);
+        var seq = state.LastSeq;
+        var req = Prompts.Ideas(state.Seats, Session.Log.ToArray(), seatId, new(p.ContextTokens, Math.Min(p.MaxTokens, p.ContextTokens / 3)), Game.System, Mine.Count > 1, IdeasFor(seatId));
+        using var cts = new CancellationTokenSource();
+        _ponder = cts;
+        Bump();
+        try
+        {
+            var res = await _s.ChatTracked(Role.Player, req, null, null, null, (profile, usage) =>
+            {
+                if (usage is null || usage.Empty) return;
+                lock (_pendingUsage) _pendingUsage.Add(("player", profile, usage));
+            }, cts.Token, Game);
+            // 想的时候局面已经变了，这一批就不再适用
+            if (cts.IsCancellationRequested || Session.State.LastSeq != seq) return;
+            var items = Prompts.ParseIdeas(res.Text);
+            if (items.Count == 0) throw new CocException("模型没有给出可用的建议，可以再试一次");
+            _ideas = (seatId, seq, items);
+        }
+        catch (Exception e) when (cts.IsCancellationRequested && e is OperationCanceledException or LlmException { Kind: LlmErrorKind.Aborted })
+        {
+            // 用户取消或离开了这一局
+        }
+        finally
+        {
+            _ponder = null;
+            FlushUsage();
+            Bump();
+        }
+    }
+    public void StopPondering() => _ponder?.Cancel();
 
     /// <summary>从当前可见记录提取战役草稿（供用户审阅后保存）。</summary>
     public async Task<CampaignDraft> ExtractCampaignFacts(Campaign? existing, CancellationToken ct = default)
@@ -808,6 +862,7 @@ public sealed class HostTable : Table, IGates
     public override void Dispose()
     {
         Stop();
+        StopPondering();
         _beacon?.Dispose();
         _beacon = null;
         if (_server is not null) _ = CloseRoom();

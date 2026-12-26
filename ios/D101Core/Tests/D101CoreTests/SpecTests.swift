@@ -57,6 +57,7 @@ final class SpecTests: XCTestCase {
         switch fn {
         case "thinkingPlan": return try enc(Thinking.plan(dec(x, as: LlmProfile.self)))
         case "newer": return .bool(Updater.newer(try at(x, "a"), try at(x, "b")))
+        case "parseIdeas": return try enc(Prompts.parseIdeas(x.stringValue ?? ""))
         case "releaseNotes": return .string(Updater.plainNotes(x.stringValue ?? ""))
         case "parseRelease":
             let rawText = try JsonCodec.encodeString(x)
@@ -453,4 +454,5 @@ final class SpecTests: XCTestCase {
     func testThinking() throws { try matches("thinking") }
     func testRpg() throws { try matches("rpg") }
     func testUpdate() throws { try matches("update") }
+    func testIdeas() throws { try matches("ideas") }
 }

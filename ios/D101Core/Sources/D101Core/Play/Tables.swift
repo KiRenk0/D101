@@ -249,6 +249,8 @@ public final class HostTable: ObservableObject, GameTable, Gates {
     private var working = false
     private var retryAction: (() async throws -> Void)?
     private var lastModel: String?
+    private var ponderTask: Task<String, Error>?
+    private var ideasNow: (seatId: String, lastSeq: Int, items: [String])?
     private var pendingUsage: [(String, LlmProfile, TokenUsage)] = []
     private var readySet: [String] = []
     private var roomServer: RoomServer?
@@ -953,6 +955,67 @@ public final class HostTable: ObservableObject, GameTable, Gates {
         return text
     }
 
+    /// 正在想“行动灵感”，不占用整桌，期间可以照常发言。
+    public var pondering: Bool { ponderTask != nil }
+
+    /// 该座位当前可用的行动灵感。局面有新变化后自动作废。
+    public func ideasFor(_ seatId: String) -> [String] {
+        guard let x = ideasNow, x.seatId == seatId, x.lastSeq == session.state.lastSeq else { return [] }
+        return x.items
+    }
+
+    public func clearIdeas() {
+        ideasNow = nil
+        bump(logChanged: false)
+    }
+
+    /// 给真人玩家想几条可选的行动。只存在内存里，不写进记录，也不发给别人。
+    public func ponder(seatId: String) async throws {
+        if busy || pondering { throw CocError("请等这一轮结束再试") }
+        let state = session.state
+        guard seatId != Seat.kp, mine.contains(seatId), state.seat(seatId)?.character != nil else {
+            throw CocError("只能为本机操作的角色想点子")
+        }
+        let p = try services.profileFor(.player, game: game)
+        let seq = state.lastSeq
+        let limits = Limits(context: p.contextTokens, output: min(p.maxTokens, p.contextTokens / 3))
+        let req = Prompts.ideas(seats: state.seats, log: session.log, seatId: seatId, limits: limits, system: game.system, shared: mine.count > 1, avoid: ideasFor(seatId))
+        let task = Task { @MainActor () throws -> String in
+            var used: [(LlmProfile, TokenUsage)] = []
+            let res = try await self.services.chatTracked(
+                .player, request: req, game: self.game, onText: { _ in }, onThinking: {},
+                onFallback: { _, _, _ in },
+                onUsed: { profile, tokens in
+                    if let tokens, !tokens.isEmpty { used.append((profile, tokens)) }
+                }
+            )
+            for (profile, tokens) in used { self.pendingUsage.append((TurnRole.player.rawValue, profile, tokens)) }
+            return res.text
+        }
+        ponderTask = task
+        bump(logChanged: false)
+        defer {
+            ponderTask = nil
+            flushUsage()
+            bump(logChanged: false)
+        }
+        let text: String
+        do {
+            text = try await task.value
+        } catch {
+            // 用户点了取消或离开了这一局
+            if task.isCancelled { return }
+            throw error
+        }
+        // 想的时候局面已经变了，这一批就不再适用
+        if task.isCancelled || session.state.lastSeq != seq { return }
+        let items = Prompts.parseIdeas(text)
+        if items.isEmpty { throw CocError("模型没有给出可用的建议，可以再试一次") }
+        ideasNow = (seatId, seq, items)
+    }
+
+    public func stopPondering() { ponderTask?.cancel() }
+
     public func extractCampaignFacts(existing: Campaign?) async throws -> CampaignDraft {
         let vis = view.state
         if services.store.profiles().isEmpty {
@@ -1025,6 +1088,7 @@ public final class HostTable: ObservableObject, GameTable, Gates {
 
     public func close() {
         stop()
+        stopPondering()
         closeRoom()
     }
 }

@@ -22,6 +22,7 @@ public partial class SpecTests
     {
         ["thinkingPlan"] = (x, _) => AiCoc.Core.Llm.Thinking.Plan(Get<AiCoc.Core.Llm.LlmProfile>(x)),
         ["newer"] = (x, _) => AiCoc.Core.Net.Updater.Newer(Get<string>(x, "a"), Get<string>(x, "b")),
+        ["parseIdeas"] = (x, _) => Prompts.ParseIdeas(x.GetString()!),
         ["releaseNotes"] = (x, _) => AiCoc.Core.Net.Updater.PlainNotes(x.GetString()!),
         ["parseRelease"] = (x, _) => AiCoc.Core.Net.Updater.Parse(x.GetRawText()),
         ["rollDice"] = (x, r) => Dice.Roll(x.GetString()!, r),
@@ -181,6 +182,7 @@ public partial class SpecTests
     [InlineData("events")]
     [InlineData("thinking")]
     [InlineData("update")]
+    [InlineData("ideas")]
     [InlineData("rpg")]
     public void Matches(string file)
     {

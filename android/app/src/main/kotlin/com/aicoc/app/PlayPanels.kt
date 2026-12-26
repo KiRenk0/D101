@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -25,6 +26,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -166,6 +168,7 @@ class Composer(private val page: PlayScreen, private val onSend: () -> Unit) {
                 FilterChip(dice, { dice = !dice }, { Text("骰子") }, leadingIcon = { Icon(Icons.Dice, null, Modifier.size(18.dp)) })
             }
             if (dice) Dice()
+            if (!kp) Ideas(me)
             if (kp && now == Channel.Npc) Field("NPC 名字", npc, Modifier.padding(horizontal = 12.dp), max = 40) { npc = it }
             Row(Modifier.padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp), Alignment.Bottom) {
                 OutlinedTextField(
@@ -201,6 +204,8 @@ class Composer(private val page: PlayScreen, private val onSend: () -> Unit) {
                 t.advance()
             }
         }
+        if (host != null && !kp && me.character != null && lastBy != null && !page.pondering && page.ideas(me.id).isEmpty())
+            Btn("行动灵感", Look.Text, Icons.Sparkle) { host.ponder(me.id) }
         if (host != null && aiKp && host.canRewrite) Btn("换个说法", Look.Text, Icons.Edit) {
             onSend()
             host.rewrite()
@@ -223,6 +228,33 @@ class Composer(private val page: PlayScreen, private val onSend: () -> Unit) {
                 host.advance()
             }
         }
+    }
+
+    /** AI 按角色知道的事给的几个方向。点一下放进输入框，不直接发送。 */
+    @Composable
+    private fun Ideas(me: Seat) {
+        if (host == null) return
+        val ideas = page.ideas(me.id)
+        if (!page.pondering && ideas.isEmpty()) return
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            if (page.pondering) {
+                Muted("正在想几个方向，你可以照常输入…")
+                PlainBtn("不用想了", Look.Text) { host.stopPondering() }
+                return@Row
+            }
+            for (x in ideas) Surface({ take(x) }, Modifier.width(210.dp), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.secondaryContainer) {
+                Text(x, Modifier.padding(12.dp, 10.dp), style = MaterialTheme.typography.bodyMedium)
+            }
+            if (!page.busy) Btn("换一批", Look.Text, Icons.Refresh) { host.ponder(me.id) }
+            PlainBtn("收起", Look.Text) { host.clearIdeas() }
+        }
+    }
+
+    /** 已经写了内容时接在后面，不丢掉。 */
+    private fun take(idea: String) {
+        val rest = text.trimEnd()
+        mode = Channel.Action
+        text = if (rest.isEmpty()) idea else "$rest\n$idea"
     }
 
     @Composable

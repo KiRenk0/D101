@@ -93,6 +93,7 @@ private fun script(r: Seen, n: Int): Reply {
         return Reply(status = 400, raw = """{"error":{"message":"模拟故障"}}""")
     }
     val system = r.json.getValue("messages").jsonArray[0].jsonObject.getValue("content").jsonPrimitive.content
+    if ("你帮跑团玩家想" in system) return Reply("- 向徐老栓打听井绳的来历\n- 举灯照一照渡口的水面\n- 把旧收条和石碑上的字对一对\n- 先退到屋檐下，看看有没有人跟来")
     if ("上次讲到" in system) return Reply("上次大家在青渚渡口遇到了徐老栓。")
     if ("战役档案" in system) return Reply("## 已知事实\n- 水闸下有青石碑\n## 人物关系\n- 徐老栓赠予铜楔\n## 遗留线索\n- 异常水样去向")
     val tool = r.lastRole == "tool"
@@ -1002,6 +1003,18 @@ class FlowTest {
         type("搜索记录", "船票")
         see("命中 1 条")
         tap("关闭")
+
+        // 行动灵感：点一条放进输入框，不直接发送；写了内容时接在后面
+        tap("对话")
+        tap("行动灵感")
+        see("举灯照一照渡口的水面")
+        shot("v10-ideas")
+        tap("举灯照一照渡口的水面")
+        tap("向徐老栓打听井绳的来历")
+        see("举灯照一照渡口的水面\n向徐老栓打听井绳的来历")
+        assertEquals(5, store.log(gid).size)
+        tap("收起")
+        see("行动灵感")
 
         val branch = store.branchGame(gid, 2, "青潮分支")
         assertEquals(5, store.log(gid).size)
