@@ -730,8 +730,23 @@ internal static class Tests
         await Shot("update-portable");
         await Click("以后再说");
         await Until(() => !Has("以后再说"), "更新对话框关闭");
+
+        // 自动检查更新弹窗：命中 24 小时缓存，不额外请求 GitHub
+        var askedBefore = Asked();
+        _ = UpdatePanel.CheckQuietly();
+        await UntilText("发现新版本 D101 9.9.9");
+        Check("自动弹窗命中缓存未重复请求", Asked() == askedBefore);
+        await Shot("update-popup");
+        await Click("以后再说");
+        await Until(() => !Has("以后再说"), "自动弹窗关闭");
+        _ = UpdatePanel.CheckQuietly();
+        await UntilText("发现新版本 D101 9.9.9");
         await Click("忽略这个版本");
+        await Until(() => !Has("以后再说"), "忽略后弹窗关闭");
         Check("忽略后首页不再提醒", !Texts().Contains("可以更新了") && Program.Updater.Newest is not null);
+        await UpdatePanel.CheckQuietly();
+        Check("忽略后再次检查不再弹窗", !Has("发现新版本 D101 9.9.9"));
+
         await Click("设置");
         s.SetPrefs(s.Prefs with { AutoUpdate = false });
         Check("设置能保存", s.Store.Setting<Prefs>("prefs") is { AutoUpdate: false });

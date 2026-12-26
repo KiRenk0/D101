@@ -7,7 +7,8 @@ public struct ReleaseFile: Codable, Equatable, Sendable {
     public let url: String
 }
 
-public struct Release: Codable, Equatable, Sendable {
+public struct Release: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { version }
     public let version: String
     public let notes: String
     public let files: [ReleaseFile]
@@ -149,6 +150,77 @@ public enum Updater {
         default:
             throw CocError("GitHub 拒绝了请求（\(http.statusCode)），请稍后再试")
         }
+    }
+}
+
+/// 管理自动检查更新状态、24 小时节流与忽略版本的跨平台状态机。
+@MainActor
+public final class UpdateChecker: ObservableObject {
+    public let version: String
+    private let store: Store
+    private let fetch: @Sendable () async throws -> Release
+    private let now: () -> Int64
+    private static let dayMs: Int64 = 86_400_000
+
+    @Published public private(set) var state: UpdateState
+
+    public init(
+        store: Store,
+        version: String,
+        fetch: @escaping @Sendable () async throws -> Release = { try await Updater.checkLatest() },
+        now: @escaping () -> Int64 = { Store.nowMs() }
+    ) {
+        self.store = store
+        self.version = version
+        self.fetch = fetch
+        self.now = now
+        self.state = store.setting("update", as: UpdateState.self) ?? UpdateState()
+    }
+
+    public var newest: Release? {
+        guard let found = state.found, Updater.newer(found.version, version) else { return nil }
+        return found
+    }
+
+    public var notice: Release? {
+        guard let r = newest, r.version != state.skipped else { return nil }
+        return r
+    }
+
+    public var isDue: Bool {
+        let diff = now() - state.checkedAt
+        return diff < 0 || diff >= Self.dayMs
+    }
+
+    private func save(_ next: UpdateState) {
+        state = next
+        store.setSetting("update", next)
+    }
+
+    public func skip(_ release: Release) {
+        var next = state
+        next.skipped = release.version
+        save(next)
+    }
+
+    @discardableResult
+    public func check() async throws -> Release? {
+        let rel = try await fetch()
+        var next = state
+        next.checkedAt = now()
+        next.found = rel
+        save(next)
+        return newest
+    }
+
+    /// 静默检查更新：关闭自动检查时直接返回 nil；24 小时内命中缓存不重复请求，但仍返回未忽略的新版本供弹窗提示。
+    @discardableResult
+    public func checkQuietly(autoUpdate: Bool) async -> Release? {
+        guard autoUpdate else { return nil }
+        if isDue {
+            _ = try? await check()
+        }
+        return notice
     }
 }
 

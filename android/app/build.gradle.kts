@@ -20,8 +20,8 @@ android {
         applicationId = "com.aicoc.table"
         minSdk = 26
         targetSdk = 36
-        versionCode = 900
-        versionName = "0.9.0"
+        versionCode = 901
+        versionName = "0.9.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {

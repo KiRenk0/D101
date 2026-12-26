@@ -5,7 +5,10 @@ import D101Core
 
 @MainActor
 final class AppState: ObservableObject {
+    static let appVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.9.1"
+
     let services: Services
+    let updater: UpdateChecker
     let dataDir: URL
     let backupDir: URL
     let importer: Importer
@@ -13,12 +16,17 @@ final class AppState: ObservableObject {
     @Published var storeVersion: Int = 0
     @Published var alertMessage: String?
     @Published var toastMessage: String?
+    @Published var updatePrompt: Release?
     @Published var pendingRoomLink: RoomLink?
     @Published var pendingCardImport: CardImport?
     @Published var selectedTab: Int = 0
     @Published var activeHostTable: HostTable?
     @Published var activeGuestTable: GuestTable?
     @Published var showJoinSheet: Bool = false
+
+    private var deferredUpdatePrompt: Release?
+    private var didRunStartupUpdateCheck = false
+    private var updaterSub: AnyCancellable?
 
     init() {
         let fm = FileManager.default
@@ -40,7 +48,11 @@ final class AppState: ObservableObject {
 
         let llm = LlmClient(secrets: secrets)
         self.services = Services(store: opened.store, secrets: secrets, llm: llm)
+        self.updater = UpdateChecker(store: opened.store, version: Self.appVersion)
         self.importer = Importer()
+        self.updaterSub = self.updater.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
         if let notice = opened.notice {
             self.alertMessage = notice
         }
@@ -62,6 +74,23 @@ final class AppState: ObservableObject {
 
     func refresh() {
         storeVersion += 1
+    }
+
+    func runStartupUpdateCheck() async {
+        guard !didRunStartupUpdateCheck else { return }
+        didRunStartupUpdateCheck = true
+        guard let release = await updater.checkQuietly(autoUpdate: prefs.autoUpdate) else { return }
+        if alertMessage != nil {
+            deferredUpdatePrompt = release
+        } else {
+            updatePrompt = release
+        }
+    }
+
+    func flushDeferredUpdatePrompt() {
+        guard alertMessage == nil, let pending = deferredUpdatePrompt else { return }
+        deferredUpdatePrompt = nil
+        updatePrompt = pending
     }
 
     func showError(_ error: Error) {

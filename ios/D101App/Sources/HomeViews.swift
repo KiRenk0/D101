@@ -18,6 +18,26 @@ struct HomeGamesView: View {
     var body: some View {
         NavigationStack {
             List {
+                if let release = app.updater.notice {
+                    Section {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("D101 \(release.version) 可以更新了。")
+                                .font(.subheadline.weight(.medium))
+                            HStack(spacing: 12) {
+                                Button("查看更新") {
+                                    app.updatePrompt = release
+                                }
+                                .buttonStyle(.borderedProminent)
+                                Button("忽略这个版本") {
+                                    app.updater.skip(release)
+                                }
+                                .buttonStyle(.bordered)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+
                 if games.isEmpty {
                     Section {
                         VStack(spacing: 12) {

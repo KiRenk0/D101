@@ -82,6 +82,7 @@ import com.aicoc.core.importer.RpgText
 import com.aicoc.core.importer.Tavern
 import com.aicoc.core.json
 import com.aicoc.core.llm.LlmClient
+import com.aicoc.core.net.Release
 import com.aicoc.core.net.RoomLink
 import com.aicoc.core.net.Updater
 import com.aicoc.core.newId
@@ -187,6 +188,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     val snackbar = SnackbarHostState()
     var question by mutableStateOf<Question?>(null)
         private set
+    var updatePrompt by mutableStateOf<Release?>(null)
+        private set
 
     init {
         stack += HomeScreen(this)
@@ -213,14 +216,26 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** 启动时检查新版本。失败不打扰用户。 */
-    private suspend fun checkQuietly() {
+    /** 启动时检查新版本。失败不打扰用户；发现未忽略的新版本时自动弹窗提示。 */
+    internal suspend fun checkQuietly() {
         updater.cleanUp()
-        if (!services.prefs.value.autoUpdate || !updater.due) return
-        try {
-            updater.check()
-        } catch (_: CocException) {
+        if (!services.prefs.value.autoUpdate) return
+        if (updater.due) {
+            try {
+                updater.check()
+            } catch (_: CocException) {
+            }
         }
+        updater.notice()?.let { updatePrompt = it }
+    }
+
+    fun dismissUpdatePrompt() {
+        updatePrompt = null
+    }
+
+    fun skipUpdate(r: Release) {
+        updatePrompt = null
+        viewModelScope.launch { updater.skip(r) }
     }
 
     /** 上次用的规则，下次默认选它 */
@@ -558,7 +573,8 @@ fun Shell(app: AppModel) {
             label = "page",
         ) { s -> CompositionLocalProvider(LocalScreen provides s) { pages.SaveableStateProvider(s.key) { Page(app, s, wide) } } }
     }
-    app.question?.let { q ->
+    val q = app.question
+    if (q != null) {
         AlertDialog(
             onDismissRequest = { q.answer.complete(false) },
             confirmButton = { PlainBtn(q.ok, if (q.danger) Look.Danger else Look.Primary) { q.answer.complete(true) } },
@@ -571,6 +587,8 @@ fun Shell(app: AppModel) {
                 }
             }),
         )
+    } else {
+        app.updatePrompt?.let { r -> UpdatePromptDialog(app, r) }
     }
 }
 

@@ -21,17 +21,26 @@ internal static class UpdatePanel
     private static void OpenPage() => Browse(Updater.Page);
     private static void Browse(string url) => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })?.Dispose();
 
-    /// <summary>启动时调用。失败不打扰用户。</summary>
+    /// <summary>启动时调用。失败不打扰用户；发现未忽略的新版本时自动弹窗提示。</summary>
     public static async Task CheckQuietly()
     {
         Updater.CleanUp(Dir);
-        if (!Program.Services.Prefs.AutoUpdate || !Updater.Due) return;
-        try
+        if (!Program.Services.Prefs.AutoUpdate) return;
+        if (Updater.Due)
         {
-            if (await Updater.Check() is not null) Shell.Current.RefreshHome();
+            try
+            {
+                await Updater.Check();
+            }
+            catch (CocException)
+            {
+            }
         }
-        catch (CocException)
+        if (Updater.Notice is { } r)
         {
+            Shell.Current.RefreshHome();
+            if (Shell.Current.IsLoaded && !Shell.Current.IsDialogOpen)
+                await Show(r, allowSkip: true);
         }
     }
 
@@ -62,7 +71,7 @@ internal static class UpdatePanel
             Ui.Toggle("自动检查更新", "启动时向 GitHub 查询新版本，每天最多一次。不会上传你的内容，也不会自动安装。", Program.Services.Prefs.AutoUpdate, v => Program.Services.SetPrefs(Program.Services.Prefs with { AutoUpdate = v })));
     }
 
-    private static async Task Show(Release r)
+    private static async Task Show(Release r, bool allowSkip = false)
     {
         var installed = Installed();
         var file = r.File(installed ? "-win-setup.exe" : "-win-portable.zip");
@@ -76,6 +85,7 @@ internal static class UpdatePanel
         var progress = Ui.Col(6, bar, done);
         progress.Visibility = Visibility.Collapsed;
         using var stop = new CancellationTokenSource();
+        Action closeDialog = () => { };
 
         async Task Run()
         {
@@ -101,8 +111,16 @@ internal static class UpdatePanel
                 throw;
             }
         }
-        await Shell.Current.Dialog($"D101 {r.Version}", Ui.Col(14, notes, Ui.Note(Ui.Muted(hint)), progress, Ui.Row(Ui.Btn("打开下载页", OpenPage, icon: Icon.Open24))),
-            file is null ? null : installed ? "下载并安装" : "下载便携版", file is null ? null : Run, 560, "以后再说");
+        var footer = Ui.Row(
+            Ui.Btn("打开下载页", OpenPage, icon: Icon.Open24),
+            allowSkip ? Ui.Btn("忽略这个版本", () =>
+            {
+                Updater.Skip(r);
+                Shell.Current.RefreshHome();
+                closeDialog();
+            }, Look.Transparent) : null);
+        await Shell.Current.Dialog(allowSkip ? $"发现新版本 D101 {r.Version}" : $"D101 {r.Version}", Ui.Col(14, notes, Ui.Note(Ui.Muted(hint)), progress, footer),
+            file is null ? null : installed ? "下载并安装" : "下载便携版", file is null ? null : Run, 560, "以后再说", opened: c => closeDialog = c);
         // 关掉对话框就停止下载，已下载的部分留着下次接着用
         await stop.CancelAsync();
     }

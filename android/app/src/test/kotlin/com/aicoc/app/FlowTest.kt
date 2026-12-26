@@ -286,8 +286,24 @@ class FlowTest {
         tap("跑团")
         see("D101 9.9.9 可以更新了")
         shot("update-home")
-        tap("忽略这个版本")
-        wait("不再提醒") { count(hasText("可以更新了", substring = true)) == 0 }
+
+        // 自动检查更新弹窗：命中 24 小时缓存，不重复请求 GitHub
+        val model = androidx.lifecycle.ViewModelProvider(ui.activity)[AppModel::class.java]
+        val askedBefore = asked()
+        kotlinx.coroutines.runBlocking { model.checkQuietly() }
+        see("发现新版本 D101 9.9.9")
+        assertEquals(askedBefore, asked())
+        shot("update-popup")
+        tap("以后再说")
+        wait("自动弹窗关闭") { count(hasText("发现新版本 D101 9.9.9")) == 0 }
+        kotlinx.coroutines.runBlocking { model.checkQuietly() }
+        see("发现新版本 D101 9.9.9")
+        ui.onAllNodes(hasText("忽略这个版本") and hasClickAction()).onLast().performClick()
+        ui.waitForIdle()
+        wait("不再提醒") { count(hasText("可以更新了", substring = true)) == 0 && count(hasText("发现新版本 D101 9.9.9")) == 0 }
+        kotlinx.coroutines.runBlocking { model.checkQuietly() }
+        assertEquals(0, count(hasText("发现新版本 D101 9.9.9")))
+
         tap("设置")
         tap("自动检查更新")
         wait("设置已保存") { store.setting<Prefs>("prefs")?.autoUpdate == false }

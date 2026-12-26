@@ -3,6 +3,7 @@ name: iOS Build & Test
 on:
   push:
     branches:
+      - main
       - ios-modern
   workflow_dispatch:
 
@@ -63,6 +64,13 @@ jobs:
             CONFIGURATION_BUILD_DIR="$PWD/build/iphoneos" \
             build
 
+      - name: Read app version
+        id: ver
+        run: |
+          V=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" ios/D101App/Info.plist)
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "App version: $V"
+
       - name: Package unsigned IPA
         if: steps.app_check.outputs.exists == 'true'
         working-directory: ios/D101App
@@ -71,13 +79,13 @@ jobs:
           mkdir -p build/ipa/Payload
           cp -R build/iphoneos/D101.app build/ipa/Payload/D101.app
           cd build/ipa
-          zip -qry ../../D101-0.9.0-ios-unsigned.ipa Payload
-          ls -lh ../../D101-0.9.0-ios-unsigned.ipa
+          zip -qry "../../D101-${{ steps.ver.outputs.version }}-ios-unsigned.ipa" Payload
+          ls -lh "../../D101-${{ steps.ver.outputs.version }}-ios-unsigned.ipa"
 
       - name: Upload unsigned IPA artifact
         if: steps.app_check.outputs.exists == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: D101-0.9.0-ios-unsigned
-          path: ios/D101App/D101-0.9.0-ios-unsigned.ipa
+          name: D101-${{ steps.ver.outputs.version }}-ios-unsigned
+          path: ios/D101App/D101-${{ steps.ver.outputs.version }}-ios-unsigned.ipa
           retention-days: 30

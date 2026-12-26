@@ -31,6 +31,7 @@ public abstract class PageView : ContentControl
 public sealed class Shell : FluentWindow
 {
     public static Shell Current { get; private set; } = null!;
+    public bool IsDialogOpen { get; private set; }
 
     private static readonly (string Id, string Label, SymbolRegular Icon)[] Sections =
         [("home", "跑团", SymbolRegular.Home24), ("characters", "角色卡", SymbolRegular.Person24), ("library", "资料库", SymbolRegular.Library24), ("settings", "设置", SymbolRegular.Settings24)];
@@ -351,8 +352,16 @@ public sealed class Shell : FluentWindow
             done = true;
             d.Hide(ContentDialogResult.None);
         });
-        await d.ShowAsync();
-        closed = true;
+        try
+        {
+            IsDialogOpen = true;
+            await d.ShowAsync();
+        }
+        finally
+        {
+            IsDialogOpen = false;
+            closed = true;
+        }
     }
 
     /// <summary>支持将备份、角色卡、模组、故事书或规则书拖入窗口导入。</summary>

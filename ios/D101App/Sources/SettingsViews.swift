@@ -4,11 +4,12 @@ import D101Core
 
 struct SettingsView: View {
     @EnvironmentObject private var app: AppState
+    @Environment(\.openURL) private var openURL
     @State private var editingProfile: LlmProfile?
     @State private var showAddProfile = false
     @State private var exportItem: ShareFile?
     @State private var showBackupImport = false
-    @State private var updateStatus = "当前版本：0.9.0"
+    @State private var checkingUpdate = false
 
     private var profiles: [LlmProfile] { _ = app.storeVersion; return app.store.profiles() }
     private var backups: [BackupFile] { _ = app.storeVersion; return AutoBackup.list(app.backupDir) }
@@ -111,10 +112,40 @@ struct SettingsView: View {
                 }
 
                 Section("软件更新与关于") {
-                    HStack {
-                        Text(updateStatus).font(.subheadline)
-                        Spacer()
-                        Button("检查更新") { checkUpdates() }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("当前版本 \(app.updater.version)").font(.subheadline.weight(.medium))
+                        Text(updateStatusText).font(.caption).foregroundColor(.secondary)
+                    }
+                    if let newest = app.updater.newest {
+                        Button("查看更新") {
+                            app.updatePrompt = newest
+                        }
+                    }
+                    Button {
+                        checkUpdates()
+                    } label: {
+                        HStack {
+                            Text(checkingUpdate ? "正在检查…" : "检查更新")
+                            if checkingUpdate {
+                                Spacer()
+                                ProgressView()
+                            }
+                        }
+                    }
+                    .disabled(checkingUpdate)
+                    Button("打开下载页") {
+                        if let url = URL(string: Updater.pageUrl) { openURL(url) }
+                    }
+                    Toggle(isOn: Binding(
+                        get: { app.prefs.autoUpdate },
+                        set: { var p = app.prefs; p.autoUpdate = $0; app.services.setPrefs(p); app.refresh() }
+                    )) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("自动检查更新")
+                            Text("启动时向 GitHub 查询新版本，每天最多一次。不会上传你的内容，也不会自动安装。")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
                     }
                     Text("D101 原生 iOS 版（iOS 16+）。D&D 规则数据取自 SRD 5.1（CC-BY-4.0）。")
                         .font(.caption)
@@ -137,14 +168,94 @@ struct SettingsView: View {
         }
     }
 
+    private var updateStatusText: String {
+        if let newest = app.updater.newest {
+            return "发现新版本 \(newest.version)。"
+        }
+        let at = app.updater.state.checkedAt
+        if at > 0 {
+            let fmt = DateFormatter()
+            fmt.dateFormat = "M月d日 HH:mm"
+            let time = fmt.string(from: Date(timeIntervalSince1970: Double(at) / 1000.0))
+            return "已是最新版本，上次检查：\(time)"
+        }
+        return "还没有检查过更新。"
+    }
+
     private func checkUpdates() {
-        updateStatus = "正在检查…"
+        checkingUpdate = true
         Task {
+            defer { checkingUpdate = false }
             do {
-                let rel = try await Updater.checkLatest()
-                updateStatus = Updater.newer(rel.version, "0.9.0") ? "发现新版本：\(rel.version)" : "已是最新（0.9.0）"
+                if let rel = try await app.updater.check() {
+                    app.updatePrompt = rel
+                } else {
+                    app.toastMessage = "已是最新版本"
+                }
             } catch {
-                updateStatus = error.localizedDescription
+                app.showError(error)
+            }
+        }
+    }
+}
+
+struct UpdatePromptSheet: View {
+    @EnvironmentObject private var app: AppState
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    let release: Release
+
+    private var ipaFile: ReleaseFile? {
+        release.file(suffix: "-ios-unsigned.ipa")
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("版本信息") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("D101 \(release.version)").font(.headline)
+                        Text("当前版本 \(app.updater.version)").font(.caption).foregroundColor(.secondary)
+                        Text(release.notes.isEmpty ? "这个版本没有写更新说明。" : release.notes)
+                            .font(.subheadline)
+                            .padding(.top, 4)
+                    }
+                    .padding(.vertical, 4)
+                }
+
+                Section("安装说明") {
+                    if let file = ipaFile {
+                        let mb = String(format: "%.1f", Double(file.size) / 1_048_576.0)
+                        Text("未签名安装包约 \(mb) MB。下载后请使用自签工具（如 AltStore、SideStore、TrollStore）覆盖安装，角色卡与存档会保留。")
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                        Button {
+                            if let url = URL(string: file.url) { openURL(url) }
+                        } label: {
+                            Label("直接下载 IPA", systemImage: "arrow.down.circle")
+                        }
+                    } else {
+                        Text("这个版本没有附带 iOS 安装包，请前往下载页查看。")
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                    }
+                    Button {
+                        if let url = URL(string: Updater.pageUrl) { openURL(url) }
+                    } label: {
+                        Label("打开下载页", systemImage: "safari")
+                    }
+                    Button("忽略这个版本", role: .destructive) {
+                        app.updater.skip(release)
+                        dismiss()
+                    }
+                }
+            }
+            .navigationTitle("发现新版本")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("以后再说") { dismiss() }
+                }
             }
         }
     }

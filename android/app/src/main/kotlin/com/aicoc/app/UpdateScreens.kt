@@ -6,10 +6,17 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.text.format.DateFormat
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -34,6 +41,34 @@ private fun Context.openDownloads() = start(Intent(Intent.ACTION_VIEW, Uri.parse
 /** 交给系统安装程序，由用户确认。签名不一致时系统会拒绝。 */
 fun Context.openInstaller(apk: File) =
     start(Intent(Intent.ACTION_VIEW).setDataAndType(FileProvider.getUriForFile(this, "$packageName.files", apk), "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+
+/** 启动检测到新版本时的自动提示弹窗。 */
+@Composable
+fun UpdatePromptDialog(app: AppModel, r: Release) {
+    val file = r.file("-android.apk")
+    AlertDialog(
+        onDismissRequest = { app.dismissUpdatePrompt() },
+        title = { Text("发现新版本 D101 ${r.version}") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(r.notes.ifEmpty { "这个版本没有写更新说明。" })
+                file?.let { Muted("安装包 ${String.format(Locale.ROOT, "%.1f", it.size / 1048576.0)} MB") }
+            }
+        },
+        confirmButton = {
+            PlainBtn("查看更新", Look.Primary) {
+                app.dismissUpdatePrompt()
+                app.open(UpdateScreen(app, r))
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                PlainBtn("忽略这个版本", Look.Text) { app.skipUpdate(r) }
+                PlainBtn("以后再说", Look.Text) { app.dismissUpdatePrompt() }
+            }
+        },
+    )
+}
 
 /** 首页的提醒。 */
 @Composable

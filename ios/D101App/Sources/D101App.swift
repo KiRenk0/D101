@@ -14,11 +14,26 @@ struct D101MainApp: App {
                 .onOpenURL { url in
                     app.handleIncomingUrl(url)
                 }
+                .task {
+                    await app.runStartupUpdateCheck()
+                }
+                .sheet(item: $app.updatePrompt) { release in
+                    UpdatePromptSheet(release: release)
+                        .environmentObject(app)
+                }
                 .alert("提示", isPresented: Binding(
                     get: { app.alertMessage != nil },
-                    set: { if !$0 { app.alertMessage = nil } }
+                    set: {
+                        if !$0 {
+                            app.alertMessage = nil
+                            app.flushDeferredUpdatePrompt()
+                        }
+                    }
                 )) {
-                    Button("好", role: .cancel) { app.alertMessage = nil }
+                    Button("好", role: .cancel) {
+                        app.alertMessage = nil
+                        app.flushDeferredUpdatePrompt()
+                    }
                 } message: {
                     Text(app.alertMessage ?? "")
                 }

@@ -409,4 +409,62 @@ final class BehaviorTests: XCTestCase {
         XCTAssertEqual(draft.relations, ["港务长怀疑外来者"])
         XCTAssertEqual(draft.openClues, ["锈蚀的黄铜钥匙"])
     }
+
+    @MainActor
+    func testUpdateCheckerAutoCheckThrottleAndSkip() async throws {
+        let (store, dir) = try makeStore()
+        defer { store.close(); try? FileManager.default.removeItem(at: dir) }
+
+        final class Clock: @unchecked Sendable {
+            var now: Int64 = 100_000_000
+            var calls: Int = 0
+        }
+        let clock = Clock()
+        let latest = Release(
+            version: "9.9.9",
+            notes: "• 新增自动更新弹窗",
+            files: [ReleaseFile(name: "D101-9.9.9-ios-unsigned.ipa", size: 2_097_152, sha256: "abc", url: "https://github.com/KiRenk0/D101/releases/download/v9.9.9/D101-9.9.9-ios-unsigned.ipa")]
+        )
+        let checker = UpdateChecker(
+            store: store,
+            version: "0.9.1",
+            fetch: {
+                clock.calls += 1
+                return latest
+            },
+            now: { clock.now }
+        )
+
+        // 关闭自动检查时不拉取也不提示
+        let off = await checker.checkQuietly(autoUpdate: false)
+        XCTAssertNil(off)
+        XCTAssertEqual(clock.calls, 0)
+
+        // 首次开启检查拉取并持久化
+        let first = await checker.checkQuietly(autoUpdate: true)
+        XCTAssertEqual(first?.version, "9.9.9")
+        XCTAssertEqual(clock.calls, 1)
+        XCTAssertEqual(store.setting("update", as: UpdateState.self)?.found?.version, "9.9.9")
+
+        // 24 小时内命中缓存，不重复请求但仍返回未忽略版本供弹窗提示
+        clock.now += 3_600_000
+        let cached = await checker.checkQuietly(autoUpdate: true)
+        XCTAssertEqual(cached?.version, "9.9.9")
+        XCTAssertEqual(clock.calls, 1)
+
+        // 忽略后不再提示，但 newest 仍可见
+        checker.skip(latest)
+        XCTAssertNil(checker.notice)
+        XCTAssertNotNil(checker.newest)
+        let skipped = await checker.checkQuietly(autoUpdate: true)
+        XCTAssertNil(skipped)
+        XCTAssertEqual(clock.calls, 1)
+
+        // 超过 24 小时后再次到期拉取
+        clock.now += 86_400_000
+        XCTAssertTrue(checker.isDue)
+        let refreshed = await checker.checkQuietly(autoUpdate: true)
+        XCTAssertNil(refreshed)
+        XCTAssertEqual(clock.calls, 2)
+    }
 }
