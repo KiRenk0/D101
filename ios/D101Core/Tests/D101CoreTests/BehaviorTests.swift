@@ -232,10 +232,10 @@ final class BehaviorTests: XCTestCase {
     private func waitUntil(_ timeoutMs: Int = 5000, _ condition: @MainActor () -> Bool) async -> Bool {
         let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000.0)
         while Date() < deadline {
-            if condition() { return true }
+            if await condition() { return true }
             try? await Task.sleep(nanoseconds: 25_000_000)
         }
-        return condition()
+        return await condition()
     }
 
     @MainActor
@@ -278,7 +278,7 @@ final class BehaviorTests: XCTestCase {
         XCTAssertTrue(inLobby, "同意后客端应进入大厅")
         XCTAssertEqual(guest.openSeats.count, 1)
 
-        try guest.sit(seatId: "p1", character: ch)
+        guest.sit(seatId: "p1", character: ch)
         let playing = await waitUntil { guest.status == .playing }
         XCTAssertTrue(playing, "入座后客端应进入 playing")
         XCTAssertEqual(table.seatedCount, 1)
@@ -307,7 +307,7 @@ final class BehaviorTests: XCTestCase {
         table.joins.first?.reply(true)
         let specLobby = await waitUntil { spec.status == .lobby }
         XCTAssertTrue(specLobby)
-        try spec.spectate()
+        spec.spectate()
         let specPlaying = await waitUntil { spec.status == .playing && spec.seatId == Seat.spectator }
         XCTAssertTrue(specPlaying)
         XCTAssertEqual(table.spectatorCount, 1)
@@ -329,7 +329,7 @@ final class BehaviorTests: XCTestCase {
         let gotGate = await waitUntil { guest.gates.count == 1 }
         XCTAssertTrue(gotGate, "远程玩家应收到幸运确认请求")
         try guest.answer(id: guest.gates[0].id, ok: true)
-        let accepted = await gateTask.value
+        let accepted = try await gateTask.value
         XCTAssertTrue(accepted)
     }
 
