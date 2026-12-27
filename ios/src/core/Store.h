@@ -27,6 +27,12 @@ extern NSString *const StoreChanged;
 /// 正在被存档使用的模组和故事书不能删，否则那局会缺资料
 - (void)deleteBook:(NSString *)id;
 
+/// 随机表与牌堆
+- (NSArray *)tables;
+- (OD *)table:(NSString *)id;
+- (void)saveTable:(NSDictionary *)t;
+- (void)deleteTable:(NSString *)id;
+
 - (NSArray *)games;
 - (OD *)game:(NSString *)id;
 - (void)saveGame:(NSDictionary *)g updated:(long long)updated;

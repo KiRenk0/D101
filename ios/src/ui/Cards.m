@@ -5,6 +5,8 @@
 #import "Rpg.h"
 #import "RuleBook.h"
 #import "Cards.h"
+#import "Bag.h"
+#import "BagUi.h"
 
 #define IS(s, x) [(s) isEqual:@x]
 
@@ -365,7 +367,12 @@ UIViewController *ReviewPage(NSDictionary *file) {
 
     [self head:@"物品与背景"];
     if (r) [self area:dnd ? @"能力、专长与法术" : cp ? @"义体、装备与人脉" : @"能力与特性" value:jstr(r, @"features") hint:@"AI 主持时会读到这里，写清效果会更准确。" max:20000 change:^(NSString *s) { [b setRpg:@"features" to:s]; }];
-    [self area:@"随身物品" value:Join(c[@"items"], @"\n") hint:@"每行一件" max:20000 change:^(NSString *s) { [b set:@"items" to:Lines(s)]; }];
+    NSString *items = BagDescribe(c);
+    [self link:@"背包" sub:items.length ? Cut(items, 100) : @"添加物品、整理容器或设置负重" tap:^{ [me push:CardBagPage(b)]; }];
+    [self area:@"随身物品" value:Join(c[@"items"], @"\n") hint:@"每行一件，可写“绷带×3”。同名物品保留说明和重量。" max:20000 change:^(NSString *s) {
+        NSArray *lines = Lines(s);
+        if (![lines isEqual:b.c[@"items"]]) b.c = BagPatch(b.c, @{@"items":lines});
+    }];
     [self field:@"现金与资产" value:jstr(c, @"cash") hint:@"" max:200 change:text(@"cash")];
     [self area:@"背景故事" value:jstr(c, @"backstory") hint:@"" max:20000 change:text(@"backstory")];
 

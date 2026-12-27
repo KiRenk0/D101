@@ -1,5 +1,6 @@
 #import "Store.h"
 #import "Coc.h"
+#import "Desk.h"
 #import "Events.h"
 #import "Files.h"
 #import "Llm.h"
@@ -14,7 +15,8 @@ OD *GameFrom(id g) {
     if (!jtext(g, @"id")) Fail(@"存档的格式不正确");
     NSString *system = jtext(g, @"system");
     return Obj(@"id", g[@"id"], @"title", jstr(g, @"title"), @"seats", Each(jarr(g, @"seats"), ^id(id s) { return SeatFrom(s); }), @"moduleId", jtext(g, @"moduleId"), @"bookIds", jstrs(g, @"bookIds"), @"models", jmap(g, @"models"),
-        @"house", jstr(g, @"house"), @"createdAt", jnum(g, @"createdAt") ?: @0, @"updatedAt", jnum(g, @"updatedAt") ?: @0, @"system", [system isEqual:@"coc7"] ? nil : system, nil);
+        @"house", jstr(g, @"house"), @"createdAt", jnum(g, @"createdAt") ?: @0, @"updatedAt", jnum(g, @"updatedAt") ?: @0, @"system", [system isEqual:@"coc7"] ? nil : system,
+        @"tableIds", jstrs(g, @"tableIds").count ? jstrs(g, @"tableIds") : nil, @"lines", jtext(g, @"lines"), @"veils", jtext(g, @"veils"), @"campaignId", jtext(g, @"campaignId"), nil);
 }
 
 @implementation DamagedError
@@ -114,7 +116,7 @@ static NSData *column(sqlite3_stmt *s, int i) { return [NSData dataWithBytes:sql
     [self run:F(@"SELECT json, updated FROM docs WHERE kind = ?%@ ORDER BY %@", key ? @" AND id = ?" : @"", order) args:key ? @[kind, key] : @[kind] row:^(sqlite3_stmt *s) { [raw addObject:@[column(s, 0), @(sqlite3_column_int64(s, 1))]]; }];
     return Each(raw, ^id(NSArray *r) {
         id v = JsonParse(r[0]);
-        return @[[kind isEqual:@"character"] ? CharacterFrom(v) : [kind isEqual:@"book"] ? BookFrom(v) : [kind isEqual:@"game"] ? With(GameFrom(v), @"updatedAt", r[1], nil) : ProfileFrom(v), r[1]];
+        return @[[kind isEqual:@"character"] ? CharacterFrom(v) : [kind isEqual:@"book"] ? BookFrom(v) : [kind isEqual:@"game"] ? With(GameFrom(v), @"updatedAt", r[1], nil) : [kind isEqual:@"profile"] ? ProfileFrom(v) : v, r[1]];
     });
 }
 - (NSArray *)all:(NSString *)kind order:(NSString *)order { return Each([self rows:kind id:nil order:order], ^id(NSArray *r) { return r[0]; }); }
@@ -141,13 +143,22 @@ static NSData *column(sqlite3_stmt *s, int i) { return [NSData dataWithBytes:sql
     [self remove:@"book" id:book];
 }
 
+- (NSArray *)tables { return [self all:@"table" order:@"rowid DESC"]; }
+- (OD *)table:(NSString *)id { return [self one:@"table" id:id]; }
+- (void)saveTable:(NSDictionary *)t { [self put:@"table" doc:t updated:NowMs()]; }
+- (void)deleteTable:(NSString *)table {
+    NSArray *used = Where(self.games, ^BOOL(OD *g) { return [jstrs(g, @"tableIds") containsObject:table]; });
+    if (used.count) Fail(@"还有存档在使用它：%@", Join(Each(used, ^id(OD *g) { return g[@"title"]; }), @"、"));
+    [self remove:@"table" id:table];
+}
+
 - (NSArray *)games { return [self all:@"game" order:@"updated DESC, rowid DESC"]; }
 - (OD *)game:(NSString *)id { return [self one:@"game" id:id]; }
 - (void)saveGame:(NSDictionary *)g updated:(long long)updated { [self put:@"game" doc:g updated:updated]; }
 - (void)deleteGame:(NSString *)id {
     [self transaction:^{
         [self exec:@"DELETE FROM events WHERE game = ?" args:@[id]];
-        [self removeSetting:[@"unsent:" stringByAppendingString:id]];
+        for (NSString *k in @[@"unsent:", @"notes:", @"world:"]) [self removeSetting:[k stringByAppendingString:id]];
         [self remove:@"game" id:id];
     }];
 }
@@ -225,26 +236,37 @@ static NSData *column(sqlite3_stmt *s, int i) { return [NSData dataWithBytes:sql
         games = @[g];
     }
     NSMutableSet *needed = [NSMutableSet new];
+    OD *notes = [OD new], *worlds = [OD new];
     NSMutableArray *events = [NSMutableArray new];
     for (OD *g in games) {
         [needed addObjectsFromArray:g[@"bookIds"]];
+        [needed addObjectsFromArray:jstrs(g, @"tableIds")];
+        if (jtext(g, @"campaignId")) [needed addObject:g[@"campaignId"]];
+        // 经典版不显示笔记，但从别的设备导入后不能弄丢
+        notes[g[@"id"]] = [self setting:[@"notes:" stringByAppendingString:g[@"id"]]];
+        worlds[g[@"id"]] = [self setting:[@"world:" stringByAppendingString:g[@"id"]]];
         if (jtext(g, @"moduleId")) [needed addObject:g[@"moduleId"]];
         for (OD *e in [self log:g[@"id"]]) [events addObject:With(e, @"gameId", g[@"id"], nil)];
     }
     NSArray *cards = gameId ? @[] : Each([self rows:@"character" id:nil order:@"updated DESC, rowid DESC"], ^id(NSArray *r) { return Obj(@"id", r[0][@"id"], @"character", r[0], @"updatedAt", r[1], nil); });
-    OD *data = Obj(@"format", FORMAT, @"version", @1, @"characters", cards, @"books", Where(self.books, ^BOOL(OD *b) { return !gameId || [needed containsObject:b[@"id"]]; }), @"games", games, @"events", events,
+    NSArray *(^used)(NSArray *) = ^NSArray *(NSArray *all) { return Where(all, ^BOOL(OD *b) { return !gameId || [needed containsObject:b[@"id"]]; }); };
+    OD *data = Obj(@"format", FORMAT, @"version", @2, @"characters", cards, @"books", used(self.books), @"campaigns", used([self all:@"campaign" order:@"rowid DESC"]), @"tables", used(self.tables), @"notes", notes, @"worldNotes", worlds, @"games", games, @"events", events,
         @"profiles", gameId ? @[] : Each(self.profiles, ^id(OD *p) { return With(p, @"hasKey", @NO, nil); }), nil);
     return ZipOne(FILE_NAME, JsonData(data));
 }
 
 - (OD *)importBackup:(NSData *)file { return [self importBackup:file onlyMissing:NO]; }
 - (OD *)importBackup:(NSData *)file onlyMissing:(BOOL)onlyMissing {
-    id data = JsonParse(Unzip(file, ^BOOL(NSString *n) { return [n isEqual:FILE_NAME]; })[FILE_NAME] ?: [NSData data]);
-    NSArray *cards, *books, *games, *profiles;
+    // 第 2 版把手书图片单独放在 handouts/ 里
+    NSDictionary *zip = Unzip(file, ^BOOL(NSString *n) { return [n isEqual:FILE_NAME] || [n hasPrefix:@"handouts/"]; });
+    id data = JsonParse(zip[FILE_NAME] ?: [NSData data]);
+    NSArray *cards, *books, *games, *profiles, *tables, *camps;
     @try {
-        if (![jstr(data, @"format") isEqual:FORMAT] || jint(data, @"version") != 1) Fail(@"格式不符");
+        if (![jstr(data, @"format") isEqual:FORMAT] || (jint(data, @"version") != 1 && jint(data, @"version") != 2)) Fail(@"格式不符");
         cards = Each(jarr(data, @"characters"), ^id(id r) { return @[Validated(With(CharacterFrom(jget(r, @"character")), @"id", jtext(r, @"id") ?: r[@"character"][@"id"], nil)), jnum(r, @"updatedAt") ?: @0]; });
         books = Each(jarr(data, @"books"), ^id(id b) { return BookFrom(b); });
+        tables = Each(jarr(data, @"tables"), ^id(id t) { if (!jtext(t, @"id")) Fail(@"格式不符"); return DeskChecked(t); });
+        camps = Where(jarr(data, @"campaigns"), ^BOOL(id c) { return jtext(c, @"id") != nil; });
         games = Each(jarr(data, @"games"), ^id(id g) {
             OD *x = GameFrom(g);
             for (OD *s in x[@"seats"]) if (jget(s, @"character")) Validated(s[@"character"]);
@@ -258,7 +280,12 @@ static NSData *column(sqlite3_stmt *s, int i) { return [NSData dataWithBytes:sql
     for (id e in jarr(data, @"events")) {
         NSString *g = jtext(e, @"gameId");
         if (!g || !jtext(e, @"type") || !jnum(e, @"seq")) Fail(@"备份里的游戏记录已损坏");
-        [logs[g] ?: (logs[g] = [NSMutableArray new]) addObject:With(e, @"gameId", nil, nil)];
+        NSString *image = jstr(e, @"image"), *path = [image hasPrefix:@"zip:"] ? [image substringFromIndex:4] : nil;
+        if (path && zip[path]) {
+            NSString *ext = path.pathExtension.lowercaseString, *kind = [@[@"png", @"webp", @"gif"] containsObject:ext] ? ext : @"jpeg";
+            image = F(@"data:image/%@;base64,%@", kind, Base64Encode(zip[path]));
+        }
+        [logs[g] ?: (logs[g] = [NSMutableArray new]) addObject:With(e, @"gameId", nil, @"image", image.length ? image : nil, nil)];
     }
     __block int added = 0, copied = 0, skipped = 0;
     [self transaction:^{
@@ -279,6 +306,20 @@ static NSData *column(sqlite3_stmt *s, int i) { return [NSData dataWithBytes:sql
             } else added++;
             [self saveBook:n];
         }
+        // 随机表与战役：同一编号内容不同时另存副本
+        void (^extra)(NSString *, NSArray *) = ^(NSString *kind, NSArray *list) {
+            for (OD *b in list.reverseObjectEnumerator) {
+                OD *old = [self one:kind id:b[@"id"]], *n = b;
+                if (old && (onlyMissing || [With(old, @"createdAt", jget(b, @"createdAt"), @"updatedAt", jget(b, @"updatedAt"), nil) isEqual:b])) { skipped++; continue; }
+                if (old) {
+                    n = With(b, @"id", renamed[b[@"id"]] = NewId(), @"title", [jstr(b, @"title") stringByAppendingString:@"（导入）"], nil);
+                    copied++;
+                } else added++;
+                [self put:kind doc:n updated:jnum(b, @"updatedAt").longLongValue ?: NowMs()];
+            }
+        };
+        extra(@"table", tables);
+        extra(@"campaign", camps);
         for (OD *g in games) {
             NSArray *log = Sorted(logs[g[@"id"]] ?: @[], ^NSComparisonResult(id a, id b) { return [a[@"seq"] compare:b[@"seq"]]; });
             NSArray *(^ids)(NSArray *) = ^NSArray *(NSArray *l) { return Each(l, ^id(OD *e) { return jstr(e, @"id"); }); };
@@ -286,8 +327,13 @@ static NSData *column(sqlite3_stmt *s, int i) { return [NSData dataWithBytes:sql
             if (exists && (onlyMissing || [ids([self log:g[@"id"]]) isEqual:ids(log)])) { skipped++; continue; }
             NSString *id = exists ? NewId() : g[@"id"], *module = jtext(g, @"moduleId");
             [self saveGame:With(g, @"id", id, @"title", exists ? [g[@"title"] stringByAppendingString:@"（导入）"] : g[@"title"], @"moduleId", module ? renamed[module] ?: module : nil,
-                @"bookIds", Each(g[@"bookIds"], ^NSString *(NSString *b) { return renamed[b] ?: b; }), nil) updated:jnum(g, @"updatedAt").longLongValue];
+                @"bookIds", Each(g[@"bookIds"], ^NSString *(NSString *b) { return renamed[b] ?: b; }),
+                @"tableIds", jget(g, @"tableIds") ? Each(g[@"tableIds"], ^NSString *(NSString *t) { return renamed[t] ?: t; }) : nil, @"campaignId", jtext(g, @"campaignId") ? renamed[g[@"campaignId"]] ?: g[@"campaignId"] : nil, nil) updated:jnum(g, @"updatedAt").longLongValue];
             [self addRaw:id events:log];
+            for (NSArray *p in @[@[@"notes", @"notes:"], @[@"worldNotes", @"world:"]]) {
+                NSObject *v = jget(jmap(data, p[0]), g[@"id"]);
+                if (v) [self setSetting:[p[1] stringByAppendingString:id] value:v];
+            }
             if (exists) copied++; else added++;
         }
         for (OD *p in profiles) {

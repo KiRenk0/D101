@@ -21,6 +21,16 @@
 /// 当前这一轮，用来判断是否已被停止
 @property (readonly) Job *running;
 - (void)stop;
+/// 停止时连同写到一半的文字一起丢掉
+- (void)stopDiscarding;
+/// 最近一次 kpTurn 在最后一步仍在调用工具，且还在战斗中，主持人没有机会说明结果
+@property (readonly) BOOL hitCombatStepLimit;
+/// 把当前地图画成带坐标的图片（data: URL）；没有底图时返回 nil
+@property (nonatomic, copy) NSString *(^picture)(NSDictionary *board);
+/// 安全边界的说明
+@property (copy) NSString *safetyText;
+/// 开局后更换资料、额外要求或安全边界，下一轮起生效
+- (void)useLibrary:(Library *)library house:(NSString *)house safety:(NSString *)safety;
 
 /// secret：只让 KP 知道；自己仍能看到
 - (void)say:(NSString *)seatId channel:(NSString *)channel text:(NSString *)text secret:(BOOL)secret;
@@ -28,7 +38,14 @@
 - (void)npc:(NSString *)name text:(NSString *)text vis:(id)vis;
 /// 真人 KP 直接使用与 AI KP 相同的动作
 - (NSString *)act:(NSString *)name args:(NSDictionary *)args;
+/// by：发起者座位；玩家整理物品、移动棋子时为他的座位
+- (NSString *)act:(NSString *)name args:(NSDictionary *)args by:(NSString *)by;
+/// 安全牌：pause、resume、skip、soften。不记发起者
+- (void)safety:(NSString *)kind;
+/// 投票的开始和结束，票数在外面算好
+- (void)vote:(NSDictionary *)event;
 - (NSString *)push:(NSString *)checkId how:(NSString *)how;
+/// 线索墙、投票和安全牌不随剧情撤回
 - (void)retractFrom:(int)seq;
 
 /// AI KP 推进一轮，直到把行动权交回玩家。返回叙述是否被长度上限截断。

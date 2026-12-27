@@ -2,10 +2,15 @@
 // 经 ssh -R 转发到手机本机的端口。用法：AICOC_DATA=数据目录 live 工作目录 [控制端口 房间端口]
 #import "Ai.h"
 #import "AutoBackup.h"
+#import "Actions.h"
+#import "Bag.h"
+#import "Battle.h"
 #import "Coc.h"
+#import "Fight.h"
 #import "Events.h"
 #import "Files.h"
 #import "Llm.h"
+#import "Prompts.h"
 #import "Rpg.h"
 #import "RuleBook.h"
 #import "Table.h"
@@ -42,6 +47,10 @@ static NSArray *seats(NSString *system, NSString *second) {
 }
 
 static void storage(NSString *dir) {
+    OD *d = Obj(@"a", @1, @"b", @2, nil);
+    d[@"a"] = nil;
+    d[@"c"] = nil;
+    ok([JsonString(d) isEqual:@"{\"b\":2}"], @"写入 nil 等于去掉键", JsonString(d));
     Store *a = fresh(dir, @"a.db"), *b = fresh(dir, @"b.db");
     for (NSString *s in @[@"coc7", @"dnd5e", @"cpred", @"custom"]) [a installSamples:s];
     NSUInteger cards = a.characters.count, books = a.books.count;
@@ -223,7 +232,7 @@ static void play(NSString *dir, NSString *rules) {
         ok(done && !err && !t.busy && [ty.lastObject isEqual:@"message"] && [ty containsObject:@"scene"] && [t.session.log.lastObject[@"text"] has:@"铁锈"], F(@"%@：完成一轮", system), err ?: JsonString(ty));
         ok(drafts > 3, @"逐字显示", F(@"草稿 %d 次，刷新 %d 次", drafts, changes));
         ok([[store log:system] isEqual:t.session.log], @"存储与内存一致", nil);
-        ok(t.view.log.count == Where(t.session.log, ^BOOL(OD *x) { return CanSee(x[@"vis"], @"p1"); }).count, @"玩家只看到可见内容", F(@"%d", (int)t.view.log.count));
+        ok(t.view.log.count == LogWithMaps(t.session.log, @"p1", 0).count, @"玩家只看到可见内容", F(@"%d", (int)t.view.log.count));
 
         // 等待掷骰时停止
         done = NO;
@@ -249,6 +258,100 @@ static void play(NSString *dir, NSString *rules) {
         [t close];
     }
     SecretDelete(SecretId(p));
+}
+
+/// 背包、地图、战斗与桌面工具。不用模型，由真人 KP 操作
+static void desk(NSString *dir) {
+    Store *store = fresh(dir, @"desk.db");
+    Services *s = [[Services alloc] initWithStore:store];
+    s.prefs = With(s.prefs, @"manualRoll", @NO, nil);
+    for (OD *x in DataJson(@"tables.json")) [store saveTable:x];
+    NSArray *all = Each(seats(@"coc7", @"ai"), ^id(OD *x) { return [x[@"id"] isEqual:KP] ? With(x, @"control", @"local", nil) : x; });
+    [store saveGame:Obj(@"id", @"d", @"title", @"桌面", @"seats", all, @"bookIds", @[], @"tableIds", @[@"sample-poker"], @"lines", @"虐待动物", @"models", @{}, @"house", @"", @"createdAt", @1, @"updatedAt", @1, nil) updated:1];
+    HostTable *t = [[HostTable alloc] initWithServices:s game:@"d"];
+    GameState *(^now)(void) = ^{ return t.session.state; };
+    NSString *(^kp)(NSString *, OD *) = ^NSString *(NSString *name, OD *a) { return [t.session act:name args:a]; };
+    NSString *me = SeatName([now() seat:@"p1"]);
+
+    // 背包：转交前后总数不变，别人的设备收不到物品
+    int (^count)(NSString *) = ^int(NSString *seat) { OD *x = First(BagHeld(now().status[seat]), ^BOOL(OD *i) { return [i[@"name"] isEqual:@"绷带"]; }); return x ? jintOr(x, @"count", 1) : 0; };
+    kp(@"update_status", Obj(@"investigator", @"p1", @"add_items", @[@"绷带×5"], nil));
+    [t item:@"p1" args:Obj(@"action", @"use", @"item", @"绷带", @"count", @1, nil)];
+    [t item:@"p1" args:Obj(@"action", @"give", @"item", @"绷带", @"count", @2, @"to", @"p2", nil)];
+    ok(count(@"p1") == 2 && count(@"p2") == 2, @"使用与转交物品", F(@"%d %d", count(@"p1"), count(@"p2")));
+    [t item:@"p1" args:Obj(@"action", @"stash", @"item", @"绷带", @"count", @1, nil)];
+    ok(count(@"p1") == 1 && now().stash.count == 1, @"放进公共物品", JsonString(now().stash));
+    NSString *e = Try(^{ [t item:@"p1" args:Obj(@"action", @"give", @"item", @"绷带", @"count", @9, @"to", @"p2", nil)]; });
+    ok(e && count(@"p1") + count(@"p2") == 3, @"数量不够时不转交", e);
+    ok(!First(LogForDevice(t.session.log, @"p2", 0), ^BOOL(OD *x) { return [x[@"type"] isEqual:@"status"] && [x[@"seatId"] isEqual:@"p1"] && (jget(x[@"set"], @"items") || jget(x[@"set"], @"bag")); }), @"别人的设备收不到背包", nil);
+
+    // 地图：隐藏的敌人不发给玩家
+    kp(@"draw_map", Obj(@"title", @"仓库", @"width", @12, @"height", @10, @"rooms", @[Obj(@"name", @"前厅", @"from", @"A1", @"to", @"F5", nil)], @"tokens", @[Obj(@"name", me, @"at", @"B2", nil), Obj(@"name", @"食尸鬼", @"at", @"L10", @"hidden", @YES, nil)], nil));
+    ok(jarr(now().board, @"tokens").count >= 2, @"画地图并放棋子", JsonString(jget(now().board, @"tokens")));
+    ok(![JsonString(LogForDevice(t.session.log, @"p1", 0)) has:@"食尸鬼"] && Replay(all, LogForDevice(t.session.log, @"p1", 0)).board, @"隐藏的敌人不外传", nil);
+    [t stepToken:@"p1" to:@"C3"];
+    OD *mine = First(jarr(now().board, @"tokens"), ^BOOL(OD *x) { return [x[@"seatId"] isEqual:@"p1"]; });
+    ok(jint(mine, @"x") == 2 && jint(mine, @"y") == 2, @"移动自己的棋子", JsonString(mine ?: @{}));
+
+    // 战斗：登记生命、扣血、玩家只见伤势
+    ActionContext *x = [ActionContext new];
+    x.state = now; x.system = @"coc7"; x.fromModel = YES; x.rng = CryptoRng;
+    e = Try(^{ RunAction(x, @"attack", Obj(@"investigator", @"p1", @"weapon", @"徒手", @"target", @"食尸鬼", nil)); });
+    ok([e hasPrefix:@"尚未掷骰。请先用 combat start"], @"模型漏登记敌人时先退回", e);
+    kp(@"clock", Obj(@"action", @"start", @"title", @"SECRET", @"size", @3, @"each_round", @1, @"hidden", @YES, nil));
+    kp(@"combat", Obj(@"action", @"start", @"npcs", @[Obj(@"name", @"食尸鬼", @"dex", @65, @"hp", @13, @"armor", @1, nil)], nil));
+    NSString *said = kp(@"apply_damage", Obj(@"investigator", @"食尸鬼", @"damage", @"4", nil));
+    OD *ghoul = First(now().combat[@"order"], ^BOOL(OD *c) { return [c[@"name"] isEqual:@"食尸鬼"]; }), *shown = First(PublicCombat(now().combat, @"p1")[@"order"], ^BOOL(OD *c) { return [c[@"name"] isEqual:@"食尸鬼"]; });
+    ok(jint(ghoul, @"hp") == 10 && !jnum(shown, @"hp") && [shown[@"injury"] isEqual:@"轻伤"], @"敌人扣血，玩家只见伤势", said);
+    kp(@"combat", Obj(@"action", @"update", @"target", @"食尸鬼", @"add_conditions", @[@"眩晕:1"], nil));
+    for (NSUInteger i = 0; i < 6 && jint(now().combat, @"round") < 2; i++) said = kp(@"combat", Obj(@"action", @"next", nil));
+    ok(jint(now().clocks[0][@"clock"], @"filled") == 1 && [said has:@"眩晕"], @"跨轮推进进度钟，限时状态到期", said);
+    ok(![JsonString(LogForDevice(t.session.log, @"p1", 0)) has:@"SECRET"], @"暗钟不外传", nil);
+    kp(@"combat", Obj(@"action", @"end", nil));
+
+    // 坏掉的地图事件跳过，存档仍能打开
+    NSArray *broken = [t.session.log arrayByAddingObject:Obj(@"type", @"map", @"mapId", now().activeMap, @"tokens", @[@{}], @"seq", @9999, @"id", @"bad", @"vis", @"kp", nil)];
+    e = Try(^{ ok(Replay(all, broken).board != nil && BattleParty(broken, 0).count == BattleParty(t.session.log, 0).count, @"坏掉的地图事件不影响打开", nil); });
+    if (e) ok(NO, @"坏掉的地图事件不影响打开", e);
+    // 增量计算与从头计算一致
+    BattleFeed *feed = [BattleFeed new];
+    for (NSUInteger i = 1; i <= t.session.log.count; i++) [feed party:[t.session.log subarrayWithRange:NSMakeRange(0, i)] after:0];
+    ok([[feed party:t.session.log after:0] isEqual:BattleParty(t.session.log, 0)], @"逐步计算的玩家地图与从头计算一致", nil);
+
+    // 撤回的地图内容不再告诉 AI 队友
+    int before = t.session.state.lastSeq;
+    kp(@"move_token", Obj(@"token", @"食尸鬼", @"to", @"D4", @"hidden", @NO, @"force", @YES, nil));
+    NSString *(^told)(void) = ^NSString *{ return JsonString(PlayerPrompt(all, t.session.log, @"p2", @"", (Limits){ 32000, 4000 }, @"coc7")); };
+    BOOL seen = [told() has:@"食尸鬼 D4"] || [told() has:@"D4"];
+    [t.session retractFrom:before + 1];
+    ok(seen && ![told() has:@"D4"], @"撤回后队友看不到撤回的地图内容", nil);
+
+    // 牌堆抽完之前不重复
+    NSMutableSet *cards = [NSMutableSet new];
+    for (int i = 0; i < 54; i++) { kp(@"draw_table", Obj(@"table", @"扑克牌", nil)); [cards addObject:jstr(t.session.log.lastObject, @"text")]; }
+    kp(@"draw_table", Obj(@"table", @"扑克牌", nil));
+    ok(cards.count == 54 && jbool(t.session.log.lastObject, @"shuffled"), @"牌堆不重复，抽完重洗", F(@"%d", (int)cards.count));
+
+    // 线索墙、投票、安全牌；撤回后仍保留
+    [t wall:@"p1" args:Obj(@"action", @"pin", @"kind", @"note", @"title", @"疑点", @"text", @"钟为什么停了", @"x", @100, @"y", @100, nil)];
+    ok(now().pins.count == 1, @"贴便签", JsonString(t.session.log.lastObject));
+    [t startVote:@"先去哪" options:@[@"码头", @"教堂"]];
+    // 能投的只有 p1 一人，投完就公布
+    [t cast:@"p1" vote:now().vote[@"voteId"] option:1];
+    ok(!now().vote && [jarr(t.session.log.lastObject, @"counts") isEqual:(@[@0, @1])], @"投票到齐后公布", JsonString(t.session.log.lastObject));
+    [t safety:@"pause"];
+    e = Try(^{ [t advance]; });
+    ok([e hasPrefix:@"现在是暂停状态"] && [t.session.log.lastObject[@"by"] isEqual:@"table"], @"暂停后不能推进，不记是谁", e);
+    [t safety:@"resume"];
+    [t.session retractFrom:1];
+    ok(!now().paused && now().pins.count == 1 && !now().board && !now().clocks.count && !now().stash.count, @"撤回剧情，墙上的便签保留", nil);
+    [t startTimer:@"涨潮" seconds:90];
+    ok(jint(t.timer, @"total") == 90, @"倒计时", nil);
+
+    Store *other = fresh(dir, @"desk2.db");
+    [other importBackup:[store exportBackup:@"d"]];
+    ok([other table:@"sample-poker"] && [[other game:@"d"][@"tableIds"] isEqual:(@[@"sample-poker"])] && [[other game:@"d"][@"lines"] isEqual:@"虐待动物"] && [[other log:@"d"] isEqual:t.session.log], @"随机表与安全边界随备份保留", nil);
+    [t close];
 }
 
 static void room(NSString *dir, int port) {
@@ -280,13 +383,38 @@ static void room(NSString *dir, int port) {
     ok(drafts > 0, @"收到房主正在生成的文字", F(@"%d", drafts));
     [t roll:@"2D6"];
     ok(until(10, ^BOOL { return [jstr(t.view.log.lastObject, @"type") isEqual:@"roll"]; }), @"自由掷骰", JsonString(types(t.view.log)));
+    // v7：背包、地图、投票、倒计时与安全牌
+    NSString *seat = t.mine[0];
+    void (^host)(NSString *, OD *) = ^(NSString *name, OD *a) { http([@"/act/" stringByAppendingString:name], JsonData(a)); };
+    [t item:seat args:Obj(@"action", @"stash", @"item", @"开锁工具", nil)];
+    ok(until(10, ^BOOL { return t.view.state.stash.count > 0; }), @"放进公共物品并同步", JsonString(t.view.state.stash));
+    host(@"draw_map", Obj(@"title", @"码头", @"width", @12, @"height", @10, @"fog", @"off", @"tokens", @[Obj(@"name", card[@"name"], @"at", @"B2", nil), Obj(@"name", @"HIDDEN", @"at", @"L10", @"hidden", @YES, nil)], nil));
+    ok(until(10, ^BOOL { return t.view.state.board != nil; }) && ![JsonString(t.view.log) has:@"HIDDEN"], @"收到地图，看不到隐藏的敌人", nil);
+    [t stepToken:seat to:@"C3"];
+    ok(until(10, ^BOOL { return First(jarr(t.view.state.board, @"tokens"), ^BOOL(OD *x) { return [x[@"seatId"] isEqual:seat] && jint(x, @"x") == 2; }) != nil; }), @"移动棋子并同步", JsonString(jget(t.view.state.board, @"tokens") ?: @[]));
+    [t point:@"D4"];
+    ok(until(10, ^BOOL { return [jstr(t.pointed, @"at") isEqual:@"D4"]; }), @"在地图上指一下", nil);
+    [t wall:seat args:Obj(@"action", @"pin", @"kind", @"note", @"title", @"疑点", @"text", @"钟", @"x", @100, @"y", @100, nil)];
+    ok(until(10, ^BOOL { return t.view.state.pins.count == 1; }), @"线索墙同步", nil);
+    host(@"start_vote", Obj(@"title", @"先去哪", @"options", @[@"码头", @"教堂"], nil));
+    ok(until(10, ^BOOL { return t.view.state.vote && t.ballots; }) && jint(t.ballots, @"total") == 2, @"收到投票", JsonString(t.ballots ?: @{}));
+    [t cast:seat vote:t.view.state.vote[@"voteId"] option:0];
+    ok(until(10, ^BOOL { return jint(t.ballots, @"count") == 1; }), @"只显示已投人数", nil);
+    host(@"cast", Obj(@"seat", @"p1", @"option", @0, nil));
+    ok(until(10, ^BOOL { return !t.view.state.vote; }), @"到齐后公布结果", nil);
+    host(@"start_timer", Obj(@"title", @"涨潮", @"seconds", @60, nil));
+    ok(until(10, ^BOOL { return jint(t.timer, @"total") == 60; }), @"倒计时同步", nil);
+    [t safety:@"pause"];
+    ok(until(10, ^BOOL { return t.view.state.paused; }) && [Where(t.view.log, ^BOOL(OD *x) { return [x[@"type"] isEqual:@"safety"]; }).lastObject[@"by"] isEqual:@"table"], @"安全牌同步，不写是谁", nil);
+    [t safety:@"resume"];
+    until(10, ^BOOL { return !t.view.state.paused; });
     NSUInteger n = t.view.log.count;
     http(@"/close", nil);
     ok(until(10, ^BOOL { return t.offline || [g.status isEqual:@"denied"]; }), @"房主关房后显示掉线", g.status);
     http(@"/open", nil);
     ok(until(25, ^BOOL { return [g.status isEqual:@"playing"]; }) && t.view.log.count >= n, @"自动重连并回到座位", F(@"%@ %@", g.status, g.reason));
     NSArray *seqs = Each(g.log, ^id(OD *x) { return x[@"seq"]; });
-    ok([NSSet setWithArray:seqs].count == seqs.count, @"重连后没有重复事件", nil);
+    ok([NSSet setWithArray:Each(g.log, ^id(OD *x) { return x[@"id"]; })].count == seqs.count, @"重连后没有重复事件", nil);
     [t close];
 }
 
@@ -296,7 +424,7 @@ int main(int argc, char **argv) {
         control = argc > 2 ? atoi(argv[2]) : 38990;
         int port = argc > 3 ? atoi(argv[3]) : ROOM_PORT;
         dispatch_async(dispatch_get_global_queue(0, 0), ^{
-            NSDictionary *parts = @{ @"1 存储": ^{ storage(dir); backups(dir); }, @"2 AI 辅助": ^{ ai(); }, @"3 主持": ^{ play(dir, argc > 5 ? @(argv[5]) : @"coc7"); }, @"4 联机": ^{ room(dir, port); } };
+            NSDictionary *parts = @{ @"1 存储": ^{ storage(dir); backups(dir); }, @"2 AI 辅助": ^{ ai(); }, @"3 主持": ^{ play(dir, argc > 5 ? @(argv[5]) : @"coc7"); }, @"4 联机": ^{ room(dir, port); }, @"5 桌面": ^{ desk(dir); } };
             for (NSString *k in [parts.allKeys sortedArrayUsingSelector:@selector(compare:)]) if (!only.length || [k hasPrefix:only]) @autoreleasepool {
                 printf("== %s\n", k.UTF8String);
                 CFAbsoluteTime at = CFAbsoluteTimeGetCurrent();

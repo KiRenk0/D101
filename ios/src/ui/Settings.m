@@ -166,7 +166,7 @@
     [self foot:all.count ? @"向左滑动可以删除接口。" : @"还没有接口。添加后才能使用 AI 主持、AI 队友和 AI 车卡。"];
     if (all.count > 1) {
         [self head:@"模型用途"];
-        for (NSArray *u in @[@[@"kp", @"KP 与助理", @"第一个接口"], @[@"player", @"AI 调查员", @"与 KP 相同"], @[@"summary", @"前情摘要", @"与 KP 相同"]])
+        for (NSArray *u in @[@[@"kp", @"KP 与助理", @"第一个接口"], @[@"player", @"AI 调查员", @"与 KP 相同"], @[@"summary", @"前情摘要", @"与 KP 相同"], @[@"vision", @"读地图图片", @"与 KP 相同"]])
             [self pick:u[1] options:[@[@[@"", u[2]]] arrayByAddingObjectsFromArray:Each(all, ^id(OD *x) { return @[x[@"id"], x[@"name"]]; })] value:jstr(jmap(p, @"models"), u[0])
                 change:^(NSString *v) { [me set:@"models" to:With(jmap(Shared.prefs, @"models"), u[0], v.length ? v : nil, nil)]; }];
     }

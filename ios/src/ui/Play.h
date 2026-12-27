@@ -22,4 +22,10 @@
 - (void)tableChanged:(BOOL)logChanged;
 @end
 
-UIViewController *SheetPage(PlayRoom *room, NSString *seat), *CluesPage(PlayRoom *room), *ToolsPage(PlayRoom *room), *ModulePage(PlayRoom *room), *HelperPage(PlayRoom *room), *EndPage(PlayRoom *room);
+UIViewController *SheetPage(PlayRoom *room, NSString *seat), *CluesPage(PlayRoom *room), *ToolsPage(PlayRoom *room), *ModulePage(PlayRoom *room), *HelperPage(PlayRoom *room), *EndPage(PlayRoom *room), *SetupPage(PlayRoom *room), *HandoutPage(NSDictionary *event);
+/// 手书里的图片；没有或损坏时为 nil
+UIImage *HandoutImage(NSDictionary *event);
+/// 缩到指定大小以内的手书图片。原图用完就放掉，缩小后的留着备用
+UIImage *HandoutThumb(NSDictionary *event, CGFloat width, CGFloat height);
+/// 开局页和本局设置共用：随机表、安全边界、读图模型
+void SetupRows(Page *p, OD *game);

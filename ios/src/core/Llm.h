@@ -10,6 +10,8 @@ NSString *EffortLabel(NSString *effort);
 
 // 消息：{role: user|assistant|tool, content, toolCalls, native, callId, name, isError}
 OD *UserMsg(NSString *text);
+/// images：data: URL，写法不对的忽略
+OD *PictureMsg(NSString *text, NSArray *images);
 OD *AssistantMsg(NSString *text);
 /// {system, messages, tools}
 OD *ChatRequest(NSString *system, NSArray *messages, NSArray *tools);

@@ -1,6 +1,10 @@
 // 跑团页：队伍、对话记录与输入区
 #import "Play.h"
+#import "BagUi.h"
 #import "Coc.h"
+#import "Desk.h"
+#import "DeskUi.h"
+#import "MapUi.h"
 #import "Prompts.h"
 #import "Rpg.h"
 #import <CoreText/CoreText.h>
@@ -314,7 +318,7 @@ static void sticky(Layout *l, NSString *title, NSString *text) {
 @implementation Composer {
     __weak PlayRoom *_room;
     UISegmentedControl *_modes;
-    UIButton *_dice, *_more, *_flow, *_send, *_who;
+    UIButton *_dice, *_more, *_safe, *_flow, *_send, *_who;
     UITextView *_text;
     UITextField *_npc;
     UILabel *_hint, *_none;
@@ -337,10 +341,13 @@ static void sticky(Layout *l, NSString *title, NSString *text) {
     UIFont *small = [UIFont boldSystemFontOfSize:13];
     _dice = GlossButton(@"骰子", 0, ^{ [me toggleDice]; });
     _more = GlossButton(@"更多", 0, ^{ [me menu]; });
-    _dice.titleLabel.font = _more.titleLabel.font = small;
-    _dice.contentEdgeInsets = _more.contentEdgeInsets = UIEdgeInsetsMake(0, 2, 2, 2);
-    _dice.frame = CGRectMake(143, 6, 46, 32);
-    _more.frame = CGRectMake(195, 6, 46, 32);
+    _safe = GlossButton(@"安全", 0, ^{ [me safety]; });
+    _safe.accessibilityLabel = @"安全牌";
+    _dice.titleLabel.font = _more.titleLabel.font = _safe.titleLabel.font = small;
+    _dice.contentEdgeInsets = _more.contentEdgeInsets = _safe.contentEdgeInsets = UIEdgeInsetsMake(0, 1, 2, 1);
+    _dice.frame = CGRectMake(136, 6, 40, 32);
+    _more.frame = CGRectMake(180, 6, 40, 32);
+    _safe.frame = CGRectMake(224, 6, 40, 32);
     _rolls = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 43, 320, 36)];
     _rolls.showsHorizontalScrollIndicator = NO;
     CGFloat x = 8;
@@ -397,7 +404,7 @@ static void sticky(Layout *l, NSString *title, NSString *text) {
     [_who addTarget:self action:@selector(pickWho) forControlEvents:UIControlEventTouchUpInside];
     _none = Label(@"你不在座位上，只能旁观。", [UIFont systemFontOfSize:14], OnBack());
     _none.textAlignment = NSTextAlignmentCenter;
-    for (UIView *v in @[_dice, _more, _rolls, _box, _text, _hint, _npc, _send, _who, _none]) [self addSubview:v];
+    for (UIView *v in @[_dice, _more, _safe, _rolls, _box, _text, _hint, _npc, _send, _who, _none]) [self addSubview:v];
     return self;
 }
 
@@ -419,6 +426,10 @@ static void sticky(Layout *l, NSString *title, NSString *text) {
     OD *seat = self.me;
     BOOL kp = self.kp, busy = t.busy;
     for (UIView *v in self.subviews) if (v != self.subviews[0]) v.hidden = (v == _none) == (seat != nil);
+    // 旁观者也能按安全牌
+    _safe.hidden = NO;
+    [_safe setTitle:t.view.state.paused ? @"继续" : @"安全" forState:UIControlStateNormal];
+    _safe.accessibilityLabel = t.view.state.paused ? @"解除暂停" : @"安全牌";
     if (!seat) return;
 
     NSString *key = kp ? @"kp" : @"pc";
@@ -427,24 +438,24 @@ static void sticky(Layout *l, NSString *title, NSString *text) {
         [_modes removeFromSuperview];
         _modes = [[UISegmentedControl alloc] initWithItems:kp ? @[@"叙述", @"NPC", @"场外"] : @[@"行动", @"说话", @"场外"]];
         [_modes setTitleTextAttributes:@{ UITextAttributeFont: [UIFont boldSystemFontOfSize:13] } forState:UIControlStateNormal];
-        _modes.frame = CGRectMake(8, 6, 129, 32);
+        _modes.frame = CGRectMake(6, 6, 126, 32);
         SkinSegments(_modes);
         _modes.selectedSegmentIndex = _mode = 0;
         [_modes addTarget:self action:@selector(modeChanged) forControlEvents:UIControlEventValueChanged];
         [self addSubview:_modes];
     }
     // 推进故事的按钮
-    NSString *last = self.lastBy, *flow = busy ? (host ? @"停止" : @"") : self.aiKp && last ? @"继续" : host && kp && host.mates.count ? @"队友" : @"";
+    NSString *last = self.lastBy, *flow = busy ? (host ? @"停止" : @"") : self.aiKp && (last || t.view.state.combat) ? @"推进" : host && kp && host.mates.count ? @"队友" : @"";
     if (![flow isEqual:_flowKey]) {
         _flowKey = flow;
         [_flow removeFromSuperview];
         _flow = nil;
         if (flow.length) {
             _flow = GlossButton(flow, busy ? 2 : 1, ^{ [me push]; });
-            _flow.accessibilityLabel = IS(flow, "继续") ? @"KP 继续" : IS(flow, "队友") ? @"AI 全体行动" : flow;
+            _flow.accessibilityLabel = IS(flow, "推进") ? @"KP 继续" : IS(flow, "队友") ? @"AI 全体行动" : flow;
             _flow.titleLabel.font = [UIFont boldSystemFontOfSize:14];
             _flow.contentEdgeInsets = UIEdgeInsetsMake(0, 2, 2, 2);
-            _flow.frame = CGRectMake(248, 6, 64, 32);
+            _flow.frame = CGRectMake(268, 6, 46, 32);
             [self addSubview:_flow];
         }
     }
@@ -465,7 +476,7 @@ static void sticky(Layout *l, NSString *title, NSString *text) {
 - (CGFloat)wanted { return !self.me ? 40 : 43 + (_rolls.hidden ? 0 : 38) + (_npc.hidden ? 0 : 36) + self.textHeight + 7; }
 - (void)layoutSubviews {
     [super layoutSubviews];
-    _none.frame = CGRectMake(10, 0, 300, 40);
+    _none.frame = CGRectMake(10, 0, 206, 40);
     CGFloat y = 43, x = _who.hidden ? 8 : 48, h = self.textHeight, w = 320 - x - 62 - 8;
     if (!_rolls.hidden) y += 38;
     if (!_npc.hidden) { _npc.frame = CGRectMake(8, y, 304, 31); y += 36; }
@@ -550,6 +561,15 @@ static void sticky(Layout *l, NSString *title, NSString *text) {
     [_room talk];
     [_room run:^{ [t roll:d]; } done:nil];
 }
+/// 暂停、淡化、跳过。立刻停止生成，记录里不写是谁按的
+- (void)safety {
+    Table *t = _room.t;
+    PlayRoom *room = _room;
+    [_text resignFirstResponder];
+    void (^go)(NSString *) = ^(NSString *kind) { [room run:^{ [t safety:kind]; } done:nil]; };
+    if (t.view.state.paused) { go(@"resume"); return; }
+    Menu(@"任何人都可以按，不用说明原因，也不会显示是谁。", @[@[@"暂停", ^{ go(@"pause"); }], @[@"淡化：一笔带过", ^{ go(@"soften"); }], @[@"跳过这段内容", ^{ go(@"skip"); }]], -1);
+}
 - (void)push {
     Table *t = _room.t;
     [_text resignFirstResponder];
@@ -563,7 +583,7 @@ static void sticky(Layout *l, NSString *title, NSString *text) {
     HostTable *host = room.host;
     BOOL kp = self.kp, ooc = IS(self.channel, "ooc"), free = !room.t.busy;
     NSMutableArray *a = [NSMutableArray new];
-    if (host && free && self.aiKp && [self.lastBy isEqual:KP]) [a addObject:@[@"重新生成", ^{ [room talk]; [room run:^{ [host regenerate]; } done:nil]; }]];
+    if (host && free && !room.t.view.state.paused && self.aiKp && [self.lastBy isEqual:KP]) [a addObject:@[@"重新生成", ^{ [room talk]; [room run:^{ [host regenerate]; } done:nil]; }]];
     if (kp && !ooc) [a addObject:@[@"谁能看到", ^{
         NSMutableArray *who = [@[@[@"所有人", ^{ [me see:@"public"]; }], @[@"仅自己备注", ^{ [me see:@"kp"]; }]] mutableCopy];
         for (OD *s in room.t.view.state.investigators) [who addObject:@[F(@"只给 %@", SeatName(s)), ^{ [me see:s[@"id"]]; }]];
@@ -619,6 +639,8 @@ static void sticky(Layout *l, NSString *title, NSString *text) {
     UITableView *_list;
     UIScrollView *_party;
     UILabel *_fight, *_banner, *_title, *_sub;
+    UIButton *_desk;
+    NSTimer *_tick;
     Composer *_input;
     UIView *_foot;
     Canvas *_draft;
@@ -627,6 +649,7 @@ static void sticky(Layout *l, NSString *title, NSString *text) {
     NSArray *_rows;
     NSMutableDictionary *_layouts;
     NSMutableSet *_opened;
+    NSString *_told;
     TableView *_seen;
     NSString *_footKey;
     int _count;
@@ -694,6 +717,11 @@ static void sticky(Layout *l, NSString *title, NSString *text) {
     _fight.adjustsFontSizeToFitWidth = YES;
     _fight.minimumScaleFactor = 0.7;
     _fight.backgroundColor = Danger();
+    _desk = [UIButton buttonWithType:UIButtonTypeCustom];
+    _desk.titleLabel.font = [UIFont boldSystemFontOfSize:12];
+    _desk.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    _desk.backgroundColor = Accent();
+    [_desk addTarget:self action:@selector(openDesk) forControlEvents:UIControlEventTouchUpInside];
     _banner = Label(nil, [UIFont boldSystemFontOfSize:13], [UIColor whiteColor]);
     _banner.textAlignment = NSTextAlignmentCenter;
     _banner.backgroundColor = Danger();
@@ -701,7 +729,7 @@ static void sticky(Layout *l, NSString *title, NSString *text) {
     _input.resized = ^{ [UIView animateWithDuration:0.15 animations:^{ [me arrange]; }]; };
     _down = GlossButton(@"回到最新", 0, ^{ [me talk]; });
     _down.titleLabel.font = [UIFont boldSystemFontOfSize:13];
-    for (UIView *v in @[_list, _party, _fight, _banner, _down, _input]) [self.view addSubview:v];
+    for (UIView *v in @[_list, _party, _fight, _desk, _banner, _down, _input]) [self.view addSubview:v];
 
     NSNotificationCenter *n = [NSNotificationCenter defaultCenter];
     [n addObserver:self selector:@selector(keyboard:) name:UIKeyboardWillChangeFrameNotification object:nil];
@@ -718,6 +746,7 @@ static void sticky(Layout *l, NSString *title, NSString *text) {
     [super didMoveToParentViewController:parent];
     if (parent || _closed) return;
     _closed = YES;
+    [_tick invalidate];
     [_input save];
     _t.onChanged = nil;
     _t.onNotice = nil;
@@ -788,14 +817,40 @@ static void sticky(Layout *l, NSString *title, NSString *text) {
         [self showTop];
         [_input update];
     }
-    NSString *lost = [_t isKindOfClass:[GuestTable class]] && IS(((GuestTable *)_t).guest.status, "denied") ? F(@"已离开房间：%@", ((GuestTable *)_t).guest.reason) : _t.offline ? @"与房主断开了连接，正在重连…" : nil;
+    NSString *lost = [_t isKindOfClass:[GuestTable class]] && IS(((GuestTable *)_t).guest.status, "denied") ? F(@"已离开房间：%@", ((GuestTable *)_t).guest.reason) : _t.offline ? @"与房主断开了连接，正在重连…" : v.state.paused ? @"已暂停。大家准备好后点“继续”。" : nil;
     _banner.text = lost;
+    [self showDesk];
     [self showFoot];
     [self arrange];
     UIViewController *top = self.navigationController.topViewController;
-    if (top != self && self.gates.count && !self.presentedViewController) [self talk];
+    NSString *gate = self.gates.count ? self.gates[0][@"id"] : nil;
+    if (top != self && gate && !self.presentedViewController && self.onlyPanels) [self talk];
+    else if (top != self && gate && ![gate isEqual:_told]) { _told = gate; Say(@"有一次掷骰等你决定，填完后请回到对话"); }
     else if ([top isKindOfClass:[Panel class]]) [(Panel *)top tableChanged:fresh];
 }
+/// 倒计时和正在进行的投票，点一下打开桌面
+- (void)showDesk {
+    NSMutableArray *a = [NSMutableArray new];
+    OD *timer = _t.timer, *vote = _seen.state.vote, *n = _t.ballots;
+    long long left = timer ? (jnum(timer, @"endsAt").longLongValue - NowMs() + 999) / 1000 : 0;
+    if (timer) [a addObject:left > 0 ? F(@"%@ %lld:%02lld", timer[@"title"], left / 60, left % 60) : F(@"%@ 时间到", timer[@"title"])];
+    if (vote) [a addObject:F(@"投票：%@%@", vote[@"title"], n ? F(@"（%@/%@）", n[@"count"], n[@"total"]) : @"")];
+    NSString *s = Join(a, @"　");
+    if (![s isEqual:[_desk titleForState:UIControlStateNormal] ?: @""]) [_desk setTitle:s forState:UIControlStateNormal];
+    if (left > 0 && !_tick) _tick = [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(ticked) userInfo:nil repeats:YES];
+    if (left <= 0) { [_tick invalidate]; _tick = nil; }
+}
+- (void)ticked { if (_closed) [_tick invalidate]; else [self showDesk]; }
+- (void)openDesk { if (!_t.isSpectator) [self open:DeskPage(self)]; }
+/// 对话上面只有随时能关的资料页。正在填表单时不能自动退回，否则填的内容会丢
+- (BOOL)onlyPanels {
+    NSArray *all = self.navigationController.viewControllers;
+    NSUInteger i = [all indexOfObject:self];
+    if (i == NSNotFound) return NO;
+    for (UIViewController *v in [all subarrayWithRange:NSMakeRange(i + 1, all.count - i - 1)]) if (![v isKindOfClass:[Panel class]] || ((Panel *)v).leaving) return NO;
+    return YES;
+}
+- (void)didReceiveMemoryWarning { [super didReceiveMemoryWarning]; [_layouts removeAllObjects]; }
 - (void)arrange {
     CGSize z = self.view.bounds.size;
     CGFloat y = 0, foot = _input.wanted;
@@ -808,9 +863,12 @@ static void sticky(Layout *l, NSString *title, NSString *text) {
     CGFloat p = _party.subviews.count && !typing ? 58 : 0;
     row(_party, p);
     if (p) { _party.frame = CGRectMake(0, y, 320, p); y += p; }
-    CGFloat f = _fight.text.length ? 21 : 0;
+    CGFloat f = _fight.text.length && !typing ? 21 : 0;
     row(_fight, f);
     if (f) { _fight.frame = CGRectMake(0, y, 320, f); y += f; }
+    CGFloat k = [_desk titleForState:UIControlStateNormal].length && !typing ? 24 : 0;
+    row(_desk, k);
+    if (k) { _desk.frame = CGRectMake(0, y, 320, k); y += k; }
     CGFloat end = z.height - _keyboard - foot;
     _input.frame = CGRectMake(0, end, 320, foot);
     [_input layoutIfNeeded];
@@ -865,7 +923,10 @@ static void sticky(Layout *l, NSString *title, NSString *text) {
     _party.contentSize = CGSizeMake(x + 1, 58);
     int turn = jint(s.combat, @"turn");
     __block int i = 0;
-    _fight.text = s.combat ? F(@"第 %d 轮　%@", jint(s.combat, @"round"), Join(Each(jarr(s.combat, @"order"), ^id(OD *o) { return i++ == turn ? F(@"【%@】", o[@"name"]) : o[@"name"]; }), @"　")) : nil;
+    _fight.text = s.combat ? F(@"第 %d 轮　%@", jint(s.combat, @"round"), Join(Each(jarr(s.combat, @"order"), ^id(OD *o) {
+        NSString *hurt = jtext(o, @"injury"), *name = hurt && !IS(hurt, "未受伤") ? F(@"%@·%@", o[@"name"], hurt) : o[@"name"];
+        return i++ == turn ? F(@"【%@】", name) : name;
+    }), @"　")) : nil;
 }
 - (UIImage *)chip:(OD *)seat status:(OD *)st width:(CGFloat)w {
     OD *c = seat[@"character"], *r = jget(c, @"rpg");
@@ -924,12 +985,17 @@ static void sticky(Layout *l, NSString *title, NSString *text) {
     NSMutableArray *a = [NSMutableArray new];
     if (tools) [a addObject:@[@"主持工具", ^{ [me open:ToolsPage(me)]; }]];
     [a addObject:@[@"角色", ^{ [me open:SheetPage(me, nil)]; }]];
+    if (_t.mine.count) [a addObject:@[@"背包", ^{ [me open:BagPage(me, nil)]; }]];
+    [a addObject:@[@"地图", ^{ [me open:MapPage(me)]; }]];
+    if (!_t.isSpectator) [a addObject:@[@"桌面", ^{ [me open:DeskPage(me)]; }]];
     [a addObject:@[@"线索", ^{ [me open:CluesPage(me)]; }]];
+    [a addObject:@[@"线索墙", ^{ [me open:WallPage(me)]; }]];
     if (tools) {
         [a addObject:@[_host.library.rules.count ? @"模组与规则" : @"模组", ^{ [me open:ModulePage(me)]; }]];
         [a addObject:@[@"助理", ^{ [me open:HelperPage(me)]; }]];
     }
-    [a addObject:@[@"结团", ^{ [me open:EndPage(me)]; }]];
+    if (_host && !tools) [a addObject:@[@"本局设置", ^{ [me open:SetupPage(me)]; }]];
+    if (_t.mine.count) [a addObject:@[@"结团", ^{ [me open:EndPage(me)]; }]];
     Menu(nil, a, -1);
 }
 
@@ -947,6 +1013,8 @@ static void sticky(Layout *l, NSString *title, NSString *text) {
     _rows = Each(_seen.state.events, ^id(OD *e) {
         NSString *type = e[@"type"], *check = jstr(e, @"checkId"), *seat = jstr(e, @"seatId");
         if (IS(type, "summary") || IS(type, "assistant") || IS(type, "seat") || (IS(type, "status") && !jtext(e, @"note"))) return nil;
+        // 线索墙的改动只在墙上看；没有说明的桌面事件也不占一行
+        if (IS(type, "wall") || ((IS(type, "stash") || IS(type, "clock")) && !jtext(e, @"note")) || (IS(type, "map") && !jtext(e, @"note") && !jtext(e, @"detail"))) return nil;
         BOOL push = NO;
         if (IS(type, "check")) {
             // 花费幸运后会再记一次，只显示后一次
@@ -1073,7 +1141,23 @@ static void sticky(Layout *l, NSString *title, NSString *text) {
         result(l, @[head(F(@"%@　理智检定", [self who:e[@"seatId"]])), faint(reason), styled(F(@"%d / %d　损失 %d", jint(r[@"roll"], @"value"), jint(r, @"before"), jint(r, @"loss")), [UIFont boldSystemFontOfSize:14], Ink(), NO)],
             gone ? @"永久疯狂" : bad ? @"大失败" : ok ? @"稳住" : @"动摇", ok, bad || gone);
     } else if (IS(type, "status")) note(l, F(@"%@：%@", [self who:e[@"seatId"]], e[@"note"]));
-    else if (IS(type, "clue")) sticky(l, F(@"发现线索　%@", e[@"title"]), text);
+    else if (IS(type, "stash")) note(l, F(@"公共物品：%@", e[@"note"]));
+    else if (IS(type, "map")) note(l, F(@"地图：%@", jtext(e, @"note") ?: e[@"detail"]));
+    else if (IS(type, "safety")) note(l, F(@"安全牌：%@", DeskEventText(e, NO)));
+    else if (IS(type, "clock") || IS(type, "vote")) note(l, DeskEventText(e, NO));
+    else if (IS(type, "draw")) { if (jtext(e, @"text")) sticky(l, F(@"抽取　%@", e[@"title"]), DeskEventText(e, NO)); else note(l, DeskEventText(e, NO)); }
+    else if (IS(type, "handout")) {
+        sticky(l, F(@"手书　%@", e[@"title"]), jstr(e, @"caption"));
+        UIImage *small = HandoutThumb(e, FULL, 200);
+        if (small) {
+            CGFloat w = small.size.width, h = small.size.height, y = l.y += 5;
+            [l.ops addObject:^(CGContextRef c) { [small drawAtPoint:CGPointMake((320 - w) / 2, y)]; }];
+            l.y += h + 5;
+            __weak PlayRoom *me = self;
+            [l button:@"查看大图" style:0 x:115 w:90 tap:^{ [me open:HandoutPage(e)]; }];
+            l.y += 40;
+        }
+    } else if (IS(type, "clue")) sticky(l, F(@"发现线索　%@", e[@"title"]), text);
     else if (IS(type, "scene")) {
         CGFloat top = l.y += 6;
         l.y += 8;
@@ -1095,7 +1179,7 @@ static void sticky(Layout *l, NSString *title, NSString *text) {
         l.y += 7;
     } else if (IS(type, "combat")) {
         OD *c = jget(e, @"combat");
-        note(l, c ? F(@"战斗第 %d 轮，轮到 %@", jint(c, @"round"), jstr(jarr(c, @"order")[jint(c, @"turn")], @"name")) : @"战斗结束");
+        note(l, jtext(e, @"note") ? e[@"note"] : c ? F(@"战斗第 %d 轮，轮到 %@", jint(c, @"round"), jstr(jarr(c, @"order")[jint(c, @"turn")], @"name")) : @"战斗结束");
     }
 }
 
@@ -1124,16 +1208,18 @@ static void sticky(Layout *l, NSString *title, NSString *text) {
     Layout *l = [self layout:row];
     HostTable *host = _host;
     __weak PlayRoom *me = self;
-    NSMutableArray *a = [@[@[@"拷贝文字", ^{ [UIPasteboard generalPasteboard].string = jtext(e, @"text") ?: Join(l.said, @"\n"); Say(@"已拷贝"); }]] mutableCopy];
+    NSMutableArray *a = [NSMutableArray new];
+    // 共用屏幕时，还没由本人点开的私密内容不能拷贝
+    if (![self shared:e] || [_opened containsObject:e[@"id"]]) [a addObject:@[@"拷贝文字", ^{ [UIPasteboard generalPasteboard].string = jtext(e, @"text") ?: Join(l.said, @"\n"); Say(@"已拷贝"); }]];
     if (host) [a addObject:@[@"撤回到这里之前", ^{
         // 等上一张操作表收起再弹
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
             BOOL own = IS(e[@"type"], "message") && [host.mine containsObject:e[@"by"]];
-            Confirm(@"撤回到这里之前？", F(@"这一条以及之后的所有内容都会作废，包括掷骰和伤害。%@", own ? @"你的原文会放回输入框，可以改了再发。" : @""), @"撤回", YES,
+            Confirm(@"撤回到这里之前？", F(@"这一条以及之后的所有内容都会作废，包括掷骰和伤害。线索墙、投票和安全牌会保留。%@", own ? @"你的原文会放回输入框，可以改了再发。" : @""), @"撤回", YES,
                 ^{ [me run:^{ [host.session retractFrom:jint(e, @"seq")]; } done:^(BOOL ok) { if (ok && own) [me takeBack:e]; }]; });
         });
     }]];
-    Menu(nil, a, host ? 1 : -1);
+    if (a.count) Menu(nil, a, host ? (int)a.count - 1 : -1);
 }
 
 // ---------- 正在进行的内容 ----------

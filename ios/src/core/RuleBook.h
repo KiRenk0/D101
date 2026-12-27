@@ -29,6 +29,8 @@ OD *SampleSet(NSString *system);
 
 @interface Library : NSObject
 - (id)initWithModule:(NSDictionary *)module books:(NSArray *)books;
+/// 放到桌上的随机表和牌堆
+@property (nonatomic, copy) NSArray *tables;
 @property (nonatomic, readonly) OD *module;
 /// [{book, outline}]
 @property (nonatomic, readonly) NSArray *rules;

@@ -3,7 +3,8 @@
 R=/f/AIcoc; C=$R/.tools/ios/ssh_config; W=$R/.tools/ios/t/lan-$(date +%m%d%H%M%S)
 source $R/scripts/env.sh 2>/dev/null
 mkdir -p $W
-DLL=$(ls -t $R/windows/AiCoc.LanHost/bin/*/net*/AiCoc.LanHost.dll | head -1)
+# 本分支的 windows/ 停在 0.4.2，联机协议对不上。用 LANHOST 指定从 main 编译的房主
+DLL=${LANHOST:-$(ls -t $R/windows/AiCoc.LanHost/bin/*/net*/AiCoc.LanHost.dll | head -1)}
 dotnet "$(cygpath -m $DLL)" "$(cygpath -m $W)" 38990 38917 ${2:-coc7} > $W/host.log 2>&1 & HOST=$!
 trap "kill $HOST 2>/dev/null" EXIT
 for i in $(seq 60); do grep -q ^ready $W/host.log && break; sleep 0.5; done

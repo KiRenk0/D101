@@ -1,5 +1,6 @@
-// 资料库：模组、故事书、规则书；以及从别处传来的文件的入口
+// 资料库：模组、故事书、规则书、随机表和牌堆；以及从别处传来的文件的入口
 #import "Cards.h"
+#import "DeskUi.h"
 #import "Coc.h"
 #import "Import.h"
 #import "Rpg.h"
@@ -35,7 +36,7 @@ static NSString *sizeOf(OD *b) { return lorebook(b) ? F(@"%d 个词条", (int)[b
 }
 - (void)load:(OD *)s {
     _x = s ? Copy(s) : RuleSheetFrom([OD new]);
-    _target = jnum(s, @"target") ? [s[@"target"] stringValue] : @"";
+    _target = jnum(s, @"target").stringValue ?: @"";
     // 文字框保留原样，保存时才解析
     _stats = RuleMapText(_x[@"stats"]);
     _skills = RuleMapText(_x[@"skills"]);
@@ -205,7 +206,8 @@ static NSString *sizeOf(OD *b) { return lorebook(b) ? F(@"%d 个词条", (int)[b
 - (void)build {
     __weak LibraryList *me = self;
     NSString *role = _role, *name = roleName(role);
-    [self segments:roles() value:role change:^(NSString *v) { me.role = v; }];
+    [self segments:[roles() arrayByAddingObject:@[@"table", @"随机表"]] value:role change:^(NSString *v) { me.role = v; }];
+    if (IS(role, "table")) { DeskLibraryRows(self); return; }
     [self buttons:@[@[F(@"导入%@", name), @1, ^{ [me push:FilesPage(^(NSString *n, NSData *d) { ImportFile(n, d, me.role, me.navigationController); })]; }], @[@"载入示例", @0, ^{ [me push:SamplesPage()]; }]]];
     [self foot:IS(role, "module") ? @"模组是一局的剧本，只给 KP 看。支持 txt、md、docx、文字版 pdf。" : IS(role, "story") ? @"故事书是补充设定：世界书在提到关键词时启用，长文按相关段落检索。支持酒馆世界书 json、txt、md、docx、pdf。"
         : @"规则书告诉 AI 这一局按什么规则裁定，新开一局时选用。支持 txt、md、docx、文字版 pdf，以及规则包 json。"];
@@ -233,10 +235,11 @@ void ImportFile(NSString *name, NSData *data, NSString *kind, UINavigationContro
         if ([name.pathExtension.lowercaseString isEqual:@"zip"]) kind = @"backup";
         else {
             void (^as)(NSString *) = ^(NSString *k) { ImportFile(name, data, k, nav); };
-            Menu(F(@"把“%@”导入为", name), @[@[@"角色卡", ^{ as(@"card"); }], @[@"模组", ^{ as(@"module"); }], @[@"故事书", ^{ as(@"story"); }], @[@"规则书", ^{ as(@"rules"); }]], -1);
+            Menu(F(@"把“%@”导入为", name), @[@[@"角色卡", ^{ as(@"card"); }], @[@"模组", ^{ as(@"module"); }], @[@"故事书", ^{ as(@"story"); }], @[@"规则书", ^{ as(@"rules"); }], @[@"随机表或牌堆", ^{ as(@"table"); }]], -1);
             return;
         }
     }
+    if (IS(kind, "table")) { DeskImport(name, data, nav); return; }
     if (IS(kind, "backup")) {
         Confirm(@"导入备份？", @"不会覆盖现有内容，内容不同的会另存一份。", @"导入", NO, ^{
             __block OD *r;

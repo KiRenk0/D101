@@ -199,14 +199,104 @@
   }
  },
  {
-  "name": "apply_damage",
-  "description": "对调查员造成伤害，系统掷伤害、扣生命并判定重伤和濒死。",
+  "name": "attack",
+  "description": "调查员使用武器（或徒手）攻击目标。自动计算伤害加值、贯穿/满伤、枪械弹药、故障卡壳和连发，攻击前须用 combat 登记敌人生命，命中后自动扣血。reload 为 true 时改为装填弹药。",
   "parameters": {
    "type": "object",
    "properties": {
     "investigator": {
      "type": "string",
      "description": "调查员姓名"
+    },
+    "weapon": {
+     "type": "string",
+     "description": "角色卡上的武器名，或“徒手”"
+    },
+    "target": {
+     "type": "string",
+     "description": "目标名称"
+    },
+    "mode": {
+     "type": "string",
+     "enum": [
+      "single",
+      "multi",
+      "auto",
+      "melee"
+     ],
+     "description": "single 单发射击；multi 多发速射；auto 全自动连发；melee 近战。留空按武器自动识别"
+    },
+    "shots": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 100,
+     "description": "速射（2–3 发）或全自动连发子弹数"
+    },
+    "difficulty": {
+     "type": "string",
+     "enum": [
+      "regular",
+      "hard",
+      "extreme"
+     ],
+     "description": "难度：普通、困难、极难，默认普通"
+    },
+    "bonus": {
+     "type": "integer",
+     "minimum": -2,
+     "maximum": 2,
+     "description": "奖励骰为正，惩罚骰为负，默认 0"
+    },
+    "impale": {
+     "type": "boolean",
+     "description": "是否为贯穿武器，留空按武器自动判断"
+    },
+    "defense": {
+     "type": "string",
+     "enum": [
+      "none",
+      "dodge",
+      "fightback"
+     ],
+     "description": "近战防守方式：none 无防守，dodge 闪避，fightback 反击"
+    },
+    "npc_skill": {
+     "type": "string",
+     "description": "近战防守方使用的技能名"
+    },
+    "npc_value": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 999,
+     "description": "近战防守方的技能值"
+    },
+    "armor": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 999,
+     "description": "目标护甲值，留空优先使用战斗队列中已登记的值"
+    },
+    "reload": {
+     "type": "boolean",
+     "description": "为 true 时仅装填该武器弹药至满，不发动攻击"
+    }
+   },
+   "required": [
+    "investigator",
+    "weapon",
+    "target"
+   ]
+  }
+ },
+ {
+  "name": "apply_damage",
+  "description": "对调查员（或战斗中已登记的敌人）造成伤害，系统掷伤害、扣生命并判定重伤/濒死或伤势等级。",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "investigator": {
+     "type": "string",
+     "description": "调查员姓名，或当前战斗中的敌人名"
     },
     "damage": {
      "type": "string",
@@ -277,21 +367,36 @@
     "add_items": {
      "type": "array",
      "items": {
-      "type": "string"
+      "type": "string",
+      "description": "物品名，可带数量，如 绷带×2"
      }
     },
     "remove_items": {
      "type": "array",
      "items": {
-      "type": "string"
+      "type": "string",
+      "description": "物品名，可带数量，如 绷带×2；不写数量则全部移除"
      }
     },
     "heal_major_wound": {
      "type": "boolean"
     },
     "recover_sanity": {
-     "description": "疯狂状态结束",
+     "description": "疯狂状态结束，同时清除疯狂发作状态与倒计时",
      "type": "boolean"
+    },
+    "condition_rounds": {
+     "description": "限时状态的剩余轮数，如 {\"中毒\": 3}",
+     "type": "object",
+     "additionalProperties": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 999
+     }
+    },
+    "reload_weapon": {
+     "description": "装填指定武器的弹药至满",
+     "type": "string"
     },
     "reason": {
      "type": "string"
@@ -299,6 +404,59 @@
    },
    "required": [
     "investigator"
+   ]
+  }
+ },
+ {
+  "name": "move_item",
+  "description": "整理角色的物品：use 使用（消耗品自动减少）、drop 丢弃、give 转交给队友、stash 放进全队公共物品、take 从公共物品取出、equip 装备、unequip 收起、store 放进或取出容器。获得或失去物品请用 update_status。",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "investigator": {
+     "type": "string",
+     "description": "调查员姓名"
+    },
+    "action": {
+     "type": "string",
+     "enum": [
+      "use",
+      "drop",
+      "give",
+      "stash",
+      "take",
+      "equip",
+      "unequip",
+      "store"
+     ]
+    },
+    "item": {
+     "type": "string",
+     "description": "物品名称"
+    },
+    "count": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 9999,
+     "description": "数量；使用时默认 1，其余默认全部"
+    },
+    "to": {
+     "type": "string",
+     "description": "give 时的接收者"
+    },
+    "container": {
+     "type": "string",
+     "description": "store 时放进哪个容器；留空为取出来"
+    },
+    "secret": {
+     "type": "boolean",
+     "description": "give 时只让双方知道"
+    }
+   },
+   "required": [
+    "investigator",
+    "action",
+    "item"
    ]
   }
  },
@@ -385,7 +543,7 @@
  },
  {
   "name": "combat",
-  "description": "管理战斗轮。start 按敏捷排序全部调查员与给出的 NPC；next 轮到下一位；end 结束战斗。",
+  "description": "管理战斗轮。start 按敏捷排序调查员与 NPC（每个 NPC 必填 hp，可填 armor）；add 添加增援；update 修改敌人生命/护甲/状态；next 轮到下一位并在跨轮时倒数限时状态；end 结束战斗。",
   "parameters": {
    "type": "object",
    "properties": {
@@ -394,7 +552,9 @@
      "enum": [
       "start",
       "next",
-      "end"
+      "end",
+      "add",
+      "update"
      ]
     },
     "npcs": {
@@ -409,18 +569,475 @@
         "type": "integer",
         "minimum": 0,
         "maximum": 999
+       },
+       "hp": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 9999,
+        "description": "生命上限，登记后伤害自动扣除"
+       },
+       "armor": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 999,
+        "description": "护甲值"
        }
       },
       "required": [
        "name",
-       "dex"
+       "dex",
+       "hp"
       ]
      }
+    },
+    "target": {
+     "type": "string",
+     "description": "update 时要修改的敌人名"
+    },
+    "hp": {
+     "type": "integer",
+     "minimum": -999,
+     "maximum": 999,
+     "description": "update 时生命变化量，负数为扣血，正数为治疗"
+    },
+    "armor": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 999,
+     "description": "update 时设定敌人护甲"
+    },
+    "add_conditions": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "remove_conditions": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "condition_rounds": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 999
+     },
+     "description": "敌人限时状态轮数，如 {\"眩晕\": 2}"
     }
    },
    "required": [
     "action"
    ]
+  }
+ },
+ {
+  "name": "clock",
+  "description": "用进度钟记录会随时间逼近的事，如仪式、追兵、洪水。start 新建；advance 推进（by 为负数时退回）；edit 改格数、是否公开或每轮推进；remove 移除。填满时要让对应的事发生。",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "action": {
+     "type": "string",
+     "enum": [
+      "start",
+      "advance",
+      "edit",
+      "remove"
+     ]
+    },
+    "title": {
+     "type": "string",
+     "description": "名字，公开时玩家能看到，不要剧透"
+    },
+    "size": {
+     "type": "integer",
+     "minimum": 2,
+     "maximum": 24,
+     "description": "总格数，默认 6"
+    },
+    "by": {
+     "type": "integer",
+     "minimum": -24,
+     "maximum": 24,
+     "description": "推进几格，默认 1"
+    },
+    "each_round": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 24,
+     "description": "战斗每过一轮自动推进几格，默认 0"
+    },
+    "hidden": {
+     "type": "boolean",
+     "description": "只有你能看到"
+    }
+   },
+   "required": [
+    "action",
+    "title"
+   ]
+  }
+ },
+ {
+  "name": "draw_map",
+  "description": "画一张方格地图并展开给玩家。只在站位重要时使用：战斗、追逐、潜入。坐标写作 C5，列用字母、行用数字，左上角为 A1。房间之外都是实心，相邻房间之间自动有墙，要用 doors 连通；不写 rooms 则是一片空地。角色没写位置时自动放在第一个房间。",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "title": {
+     "type": "string",
+     "description": "地图名，玩家可见，不要剧透"
+    },
+    "width": {
+     "type": "integer",
+     "minimum": 3,
+     "maximum": 60
+    },
+    "height": {
+     "type": "integer",
+     "minimum": 3,
+     "maximum": 60
+    },
+    "rooms": {
+     "type": "array",
+     "description": "房间和走廊，互不重叠",
+     "items": {
+      "type": "object",
+      "properties": {
+       "name": {
+        "type": "string",
+        "description": "玩家走进去后能看到"
+       },
+       "from": {
+        "type": "string",
+        "description": "左上角格子，如 A1"
+       },
+       "to": {
+        "type": "string",
+        "description": "右下角格子，如 E4"
+       }
+      },
+      "required": [
+       "name",
+       "from",
+       "to"
+      ]
+     }
+    },
+    "doors": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "at": {
+        "type": "string",
+        "description": "门所在的格子"
+       },
+       "side": {
+        "type": "string",
+        "description": "n 上、e 右、s 下、w 左",
+        "enum": [
+         "n",
+         "e",
+         "s",
+         "w"
+        ]
+       },
+       "kind": {
+        "type": "string",
+        "enum": [
+         "door",
+         "window"
+        ]
+       },
+       "open": {
+        "type": "boolean",
+        "description": "默认关着"
+       },
+       "secret": {
+        "type": "boolean",
+        "description": "暗门，玩家看到的是墙"
+       }
+      },
+      "required": [
+       "at",
+       "side"
+      ]
+     }
+    },
+    "walls": {
+     "type": "array",
+     "description": "额外的墙",
+     "items": {
+      "type": "object",
+      "properties": {
+       "from": {
+        "type": "string"
+       },
+       "to": {
+        "type": "string",
+        "description": "与 from 同一行或同一列"
+       },
+       "side": {
+        "type": "string",
+        "description": "n 上、e 右、s 下、w 左",
+        "enum": [
+         "n",
+         "e",
+         "s",
+         "w"
+        ]
+       }
+      },
+      "required": [
+       "from",
+       "to",
+       "side"
+      ]
+     }
+    },
+    "terrain": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "kind": {
+        "type": "string",
+        "description": "rough 难走，obstacle 挡路不挡视线，solid 实心",
+        "enum": [
+         "rough",
+         "obstacle",
+         "solid",
+         "floor"
+        ]
+       },
+       "from": {
+        "type": "string"
+       },
+       "to": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "kind",
+       "from",
+       "to"
+      ]
+     }
+    },
+    "labels": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "at": {
+        "type": "string"
+       },
+       "text": {
+        "type": "string"
+       },
+       "secret": {
+        "type": "boolean",
+        "description": "只有主持人能看到"
+       }
+      },
+      "required": [
+       "at",
+       "text"
+      ]
+     }
+    },
+    "tokens": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "name": {
+        "type": "string",
+        "description": "角色姓名或敌人名，敌人名要与战斗序列一致"
+       },
+       "at": {
+        "type": "string"
+       },
+       "hidden": {
+        "type": "boolean",
+        "description": "玩家看不到"
+       },
+       "size": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 4,
+        "description": "占几格宽，默认 1"
+       }
+      },
+      "required": [
+       "name",
+       "at"
+      ]
+     }
+    },
+    "fog": {
+     "type": "string",
+     "description": "sight 按角色视线自动探索（默认），manual 由你揭开，off 全部可见",
+     "enum": [
+      "sight",
+      "manual",
+      "off"
+     ]
+    }
+   },
+   "required": [
+    "title",
+    "width",
+    "height"
+   ]
+  }
+ },
+ {
+  "name": "move_token",
+  "description": "放置、移动、隐藏或移除棋子。战斗中会按移动力和障碍检查路线。",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "token": {
+     "type": "string",
+     "description": "棋子名"
+    },
+    "to": {
+     "type": "string",
+     "description": "目标格子，如 C5"
+    },
+    "hidden": {
+     "type": "boolean",
+     "description": "true 隐藏，false 现身"
+    },
+    "remove": {
+     "type": "boolean",
+     "description": "从地图上移除"
+    },
+    "size": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 4
+    },
+    "force": {
+     "type": "boolean",
+     "description": "不检查路线和移动力，用于疾跑、传送或被推开"
+    }
+   },
+   "required": [
+    "token"
+   ]
+  }
+ },
+ {
+  "name": "map_area",
+  "description": "查询法术、爆炸等范围内有哪些棋子，墙后的不算。",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "shape": {
+     "type": "string",
+     "enum": [
+      "circle",
+      "square",
+      "cone",
+      "line"
+     ]
+    },
+    "origin": {
+     "type": "string",
+     "description": "中心或起点：格子或棋子名"
+    },
+    "length": {
+     "type": "number",
+     "description": "半径或长度，用地图的距离单位"
+    },
+    "toward": {
+     "type": "string",
+     "description": "锥形和直线朝向的格子或棋子"
+    }
+   },
+   "required": [
+    "shape",
+    "origin",
+    "length"
+   ]
+  }
+ },
+ {
+  "name": "map_door",
+  "description": "开关门，或让玩家发现暗门。",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "at": {
+     "type": "string",
+     "description": "门所在的格子"
+    },
+    "side": {
+     "type": "string",
+     "description": "n 上、e 右、s 下、w 左",
+     "enum": [
+      "n",
+      "e",
+      "s",
+      "w"
+     ]
+    },
+    "open": {
+     "type": "boolean"
+    },
+    "reveal": {
+     "type": "boolean",
+     "description": "暗门被发现"
+    }
+   },
+   "required": [
+    "at",
+    "side"
+   ]
+  }
+ },
+ {
+  "name": "reveal_map",
+  "description": "揭开或重新遮住一片区域的迷雾。",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "from": {
+     "type": "string",
+     "description": "一角的格子"
+    },
+    "to": {
+     "type": "string",
+     "description": "对角的格子，留空为单格"
+    },
+    "hide": {
+     "type": "boolean",
+     "description": "改为遮住"
+    }
+   },
+   "required": [
+    "from"
+   ]
+  }
+ },
+ {
+  "name": "switch_map",
+  "description": "切换到以前画过的地图，或收起地图。",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "title": {
+     "type": "string",
+     "description": "地图名；留空为收起"
+    }
+   },
+   "required": []
   }
  },
  {

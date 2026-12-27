@@ -218,6 +218,7 @@ OD *SampleSet(NSString *system) {
 - (id)initWithModule:(NSDictionary *)module books:(NSArray *)books {
     if ((self = [super init])) {
         _module = module ? Copy(module) : nil;
+        _tables = @[];
         if (jtext(module, @"text")) _moduleIndex = [[Bm25 alloc] initWithChunks:SplitChunks(module[@"text"], 700)];
         BOOL (^rule)(id) = ^BOOL(OD *b) { return [jstr(b, @"role") isEqual:@"rules"]; };
         NSArray *others = Where(books, ^BOOL(OD *b) { return !rule(b); });

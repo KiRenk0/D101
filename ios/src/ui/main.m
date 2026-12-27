@@ -1,4 +1,5 @@
 // 程序入口：四个标签页，以及从别的程序打开的文件和房间链接
+#import "MapUi.h"
 #import "Kit.h"
 #import "AutoBackup.h"
 
@@ -83,6 +84,7 @@ NSString *BackupDir(void) { return [dataDir() stringByAppendingPathComponent:@"b
     return YES;
 }
 - (void)start {
+    Shared.drawPicture = ^(NSDictionary *board) { return MapPicture(board); };
     ApplyTheme();
     self.window.rootViewController = tabs = [self makeRoot];
 }

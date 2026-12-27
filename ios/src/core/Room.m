@@ -132,7 +132,7 @@ OD *RoomLinkParse(NSString *s) {
 
 @interface RoomGuest ()
 @property (readwrite) NSString *status, *reason, *title, *system, *seatId;
-@property (readwrite) OD *check, *draft;
+@property (readwrite) OD *check, *draft, *ballots;
 @property (readwrite) NSArray *open, *seats, *log, *gates;
 @property (readwrite) BOOL busy;
 @end
@@ -236,7 +236,11 @@ OD *RoomLinkParse(NSString *s) {
         if (jtext(g, @"id")) [self changeGates:g[@"id"] add:g];
     } else if (IS(t, "gateDone")) [self changeGates:jstr(m, @"id") add:nil];
     else if (IS(t, "error")) { if (_onFailed) _onFailed(jstr(m, @"text")); }
-    else Fail(@"看不懂的消息");
+    else if (IS(t, "timer")) { if (_onTimer) _onTimer(jstr(m, @"title"), jint(m, @"seconds")); }
+    else if (IS(t, "ballots")) self.ballots = m;
+    else if (IS(t, "point")) { if (_onPointed) _onPointed(jstr(m, @"name"), jstr(m, @"at")); }
+    // 经典版不显示谁准备好了
+    else if (!IS(t, "ready")) Fail(@"看不懂的消息");
     [self changed];
 }
 - (NSArray *)eventsIn:(OD *)m after:(int)seq { return Where(jarr(m, @"events"), ^BOOL(id e) { return jtext(e, @"type") && jint(e, @"seq") > seq; }); }
@@ -261,6 +265,7 @@ OD *RoomLinkParse(NSString *s) {
     if (!IS(self.status, "playing")) Fail(@"与房主的连接已断开，正在重连");
     [self send:m];
 }
+- (void)spectate { [self send:Obj(@"t", @"spectate", nil)]; }
 - (void)sit:(NSString *)seat character:(NSDictionary *)c { [self send:Obj(@"t", @"seat", @"seatId", seat, @"character", c ? With(c, @"settled", nil, nil) : nil, nil)]; }
 - (void)answer:(NSString *)gate ok:(BOOL)ok {
     [self act:Obj(@"t", @"gate", @"id", gate, @"ok", Bool(ok), nil)];

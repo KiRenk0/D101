@@ -1,17 +1,19 @@
 #import "Session.h"
+#import "Battle.h"
 #import "Coc.h"
+#import "Desk.h"
 #import "Llm.h"
 
 #define IS(s, x) [(s) isEqual:@x]
 static const int MAX_STEPS = 12;
 
 @implementation Session {
-    NSArray *_seats, *_log, *_tools, *_lookupTools;
+    NSArray *_seats, *_log, *_lookupTools;
     Library *_library;
     NSString *_house, *_system;
     GameState *_cached;
-    ActionContext *_context;
     NSObject *_writing;
+    BOOL _discard;
 }
 
 - (id)initWithSeats:(NSArray *)seats log:(NSArray *)log library:(Library *)library house:(NSString *)house system:(NSString *)system {
@@ -22,21 +24,43 @@ static const int MAX_STEPS = 12;
     _house = house;
     _system = system;
     _writing = [NSObject new];
-    _tools = ToolsFor(system, library.rules.count > 0);
-    _lookupTools = Where(_tools, ^BOOL(OD *t) { return [t[@"name"] hasPrefix:@"lookup_"]; });
-    __weak Session *me = self;
-    _context = [ActionContext new];
-    _context.state = ^{ return me.state; };
-    _context.emit = ^(NSArray *items) { [me emit:items by:KP]; };
-    _context.rng = CryptoRng;
-    _context.system = system;
-    _context.check = library.check;
-    _context.lookupModule = ^(NSString *q) { return [library searchModule:q limit:5]; };
-    _context.lookupLore = ^(NSString *q) { return [library searchLore:q limit:5]; };
-    _context.lookupRules = ^(NSString *q) { return [library searchRules:q limit:5]; };
+    _safetyText = @"";
+    _lookupTools = Where(ToolsFor(@"coc7", library.rules.count > 0, NO, NO), ^BOOL(OD *t) { return [t[@"name"] hasPrefix:@"lookup_"]; });
     return self;
 }
-- (void)setGates:(id<Gates>)gates { _gates = gates; _context.gates = gates; }
+- (void)useLibrary:(Library *)library house:(NSString *)house safety:(NSString *)safety {
+    @synchronized (self) {
+        _library = library;
+        _house = house;
+        _lookupTools = Where(ToolsFor(@"coc7", library.rules.count > 0, NO, NO), ^BOOL(OD *t) { return [t[@"name"] hasPrefix:@"lookup_"]; });
+    }
+    self.safetyText = safety ?: @"";
+    _onChanged();
+}
+/// 每次动作各用一份，发起者和是否来自模型才不会串
+- (ActionContext *)contextBy:(NSString *)by job:(Job *)job {
+    __weak Session *me = self;
+    Library *library = self.library;
+    ActionContext *x = [ActionContext new];
+    x.state = ^{ return me.state; };
+    x.emit = ^(NSArray *items) { [me emit:items by:by]; };
+    NSObject *writing = _writing;
+    x.locked = ^(void (^work)(void)) { @synchronized (writing) { work(); } };
+    x.rng = CryptoRng;
+    x.system = _system;
+    x.by = by;
+    x.gates = _gates;
+    x.check = library.check;
+    x.tables = library.tables;
+    x.lookupModule = ^(NSString *q) { return [library searchModule:q limit:5]; };
+    x.lookupLore = ^(NSString *q) { return [library searchLore:q limit:5]; };
+    x.lookupRules = ^(NSString *q) { return [library searchRules:q limit:5]; };
+    x.fromModel = job != nil;
+    if (job) x.lookMap = ^(NSString *q) { return [me lookMap:q job:job]; };
+    return x;
+}
+- (Library *)library { @synchronized (self) { return _library; } }
+- (NSString *)house { @synchronized (self) { return _house; } }
 - (NSArray *)log { @synchronized (self) { return _log; } }
 - (GameState *)state {
     @synchronized (self) {
@@ -46,6 +70,10 @@ static const int MAX_STEPS = 12;
 }
 - (BOOL)busy { return self.running != nil; }
 - (void)stop { [self.running stop]; }
+- (void)stopDiscarding {
+    @synchronized (self) { _discard = YES; }
+    [self.running stop];
+}
 - (void)setRunning:(Job *)job { _running = job; }
 
 /// 所有写入排队进行，内存与存储保持一致
@@ -73,17 +101,33 @@ static OD *message(NSString *channel, NSString *speaker, NSString *text, id vis)
 }
 - (void)narrate:(NSString *)text vis:(id)vis { if (!text.blank) [self emit:@[message(@"narration", @"KP", text, vis)] by:KP]; }
 - (void)npc:(NSString *)name text:(NSString *)text vis:(id)vis { if (!text.blank) [self emit:@[message(@"npc", name.blank ? @"NPC" : name.trimmed, text, vis)] by:KP]; }
-- (NSString *)act:(NSString *)name args:(NSDictionary *)args { return RunAction(_context, name, args); }
+- (NSString *)act:(NSString *)name args:(NSDictionary *)args { return [self act:name args:args by:KP]; }
+- (NSString *)act:(NSString *)name args:(NSDictionary *)args by:(NSString *)by { return RunAction([self contextBy:by job:nil], name, args); }
 - (NSString *)push:(NSString *)checkId how:(NSString *)how {
     NSString *seatId = nil;
     for (OD *e in self.state.events) if (IS(e[@"type"], "check") && [e[@"checkId"] isEqual:checkId]) seatId = jtext(e, @"seatId");
     if (seatId && !how.blank) [self say:seatId channel:@"action" text:F(@"（孤注一掷）%@", how.trimmed) secret:NO];
-    return PushCheck(_context, checkId);
+    return PushCheck([self contextBy:KP job:nil], checkId);
 }
 - (void)retractFrom:(int)seq {
     if (self.busy) Fail(@"请先停止正在进行的生成");
-    [self emit:@[Event(@"retract", @"fromSeq", @(seq), nil)] by:KP];
+    @synchronized (_writing) {
+        NSArray *kept = DeskKept(self.state.events, seq);
+        [self emit:@[Event(@"retract", @"fromSeq", @(seq), nil)] by:KP];
+        // 按原来的发起者重新写入
+        for (OD *e in kept) [self emit:@[e] by:jstr(e, @"by")];
+    }
 }
+- (void)safety:(NSString *)kind {
+    if (![@[@"pause", @"resume", @"skip", @"soften"] containsObject:kind]) Fail(@"没有这张安全牌");
+    @synchronized (_writing) {
+        BOOL paused = self.state.paused;
+        if ((IS(kind, "pause") && paused) || (IS(kind, "resume") && !paused)) return;
+        // 发起者一律写成 table，不对应任何座位
+        [self emit:@[Event(@"safety", @"kind", kind, @"vis", @"public", nil)] by:@"table"];
+    }
+}
+- (void)vote:(NSDictionary *)event { [self emit:@[event] by:KP]; }
 
 // ---------- AI ----------
 
@@ -92,6 +136,7 @@ static OD *message(NSString *channel, NSString *speaker, NSString *text, id vis)
     @synchronized (self) {
         if (_running) Fail(@"上一轮还在进行中");
         _running = job;
+        _discard = NO;
     }
     @try {
         run(job);
@@ -102,7 +147,7 @@ static OD *message(NSString *channel, NSString *speaker, NSString *text, id vis)
     }
 }
 
-/// 流式请求一次；中途停止时保留已经写出的文字
+/// 流式请求一次；中途停止时保留已经写出的文字，除非要求丢弃
 - (OD *)stream:(NSString *)role request:(NSDictionary *)r seat:(NSString *)seatId private:(BOOL)private job:(Job *)job keep:(void (^)(NSString *))keep {
     NSMutableString *text = [NSMutableString new];
     @try {
@@ -110,26 +155,33 @@ static OD *message(NSString *channel, NSString *speaker, NSString *text, id vis)
             [text appendString:t];
             _onDraft(Obj(@"seatId", seatId, @"text", [text copy], @"private", Bool(private), nil));
         });
+        // 回复刚好收完时点了停止，也算停下
+        CheckStop(job);
         if (IS(res[@"stop"], "refusal")) LlmFail(@"request", @"模型拒绝了这次内容。可以换个描述方式，或在设置里换一个模型");
         return res;
     } @catch (LlmError *e) {
-        if (IS(e.kind, "aborted") && !text.blank) keep(text);
+        BOOL drop;
+        @synchronized (self) { drop = _discard; }
+        if (IS(e.kind, "aborted") && !text.blank && !drop) keep(text);
         @throw;
     }
 }
 
 static OD *assistantTurn(OD *r) { return Obj(@"role", @"assistant", @"content", r[@"text"], @"toolCalls", r[@"toolCalls"], @"native", jget(r, @"native"), nil); }
 
-- (OD *)answer:(OD *)c allowed:(NSArray *)allowed {
+/// allowed 为 nil 时不限工具
+- (OD *)answer:(OD *)c allowed:(NSArray *)allowed job:(Job *)job {
     NSString *text;
     BOOL failed = NO;
     @try {
         if (jtext(c, @"error")) Fail(@"%@", c[@"error"]);
-        if (allowed != _tools && !First(allowed, ^BOOL(OD *t) { return [t[@"name"] isEqual:c[@"name"]]; })) Fail(@"助理不能使用这个工具");
-        text = RunAction(_context, c[@"name"], c[@"args"]);
+        if (allowed && !First(allowed, ^BOOL(OD *t) { return [t[@"name"] isEqual:c[@"name"]]; })) Fail(@"助理不能使用这个工具");
+        text = RunAction([self contextBy:KP job:job], c[@"name"], c[@"args"]);
     } @catch (LlmError *e) {
-        // 等待玩家掷骰时点了停止
-        @throw;
+        // 等待玩家掷骰或读图时点了停止。读图接口自己出错只告诉模型，这一轮继续
+        if (job.stopped || IS(e.kind, "aborted")) @throw;
+        text = e.reason;
+        failed = YES;
     } @catch (CocError *e) {
         text = e.reason;
         failed = YES;
@@ -141,11 +193,15 @@ static OD *assistantTurn(OD *r) { return Obj(@"role", @"assistant", @"content", 
     __block BOOL truncated = NO;
     [self turn:^(Job *job) {
         [self summarize:job];
-        OD *request = KpPrompt(self.state, _library, _house, _limits(@"kp"), hint, _system);
+        _hitCombatStepLimit = NO;
+        GameState *now = self.state;
+        Library *library = self.library;
+        OD *request = KpPrompt(now, library, self.house, self.safetyText, _limits(@"kp"), hint, _system);
+        NSArray *tools = ToolsFor(_system, library.rules.count > 0, _picture && [jmap(now.board, @"tiles") count], library.tables.count > 0);
         NSMutableArray *messages = [request[@"messages"] mutableCopy];
         BOOL spoke = NO;
         for (int step = 0; step < MAX_STEPS; step++) @autoreleasepool {
-            OD *r = [self stream:@"kp" request:ChatRequest(request[@"system"], messages, _tools) seat:KP private:NO job:job keep:^(NSString *t) { [self narrate:t vis:nil]; }];
+            OD *r = [self stream:@"kp" request:ChatRequest(request[@"system"], messages, tools) seat:KP private:NO job:job keep:^(NSString *t) { [self narrate:t vis:nil]; }];
             if (![r[@"text"] blank]) {
                 [self narrate:r[@"text"] vis:nil];
                 spoke = YES;
@@ -156,11 +212,12 @@ static OD *assistantTurn(OD *r) { return Obj(@"role", @"assistant", @"content", 
             [messages addObject:assistantTurn(r)];
             for (OD *c in r[@"toolCalls"]) {
                 CheckStop(job);
-                [messages addObject:[self answer:c allowed:_tools]];
+                [messages addObject:[self answer:c allowed:nil job:job]];
             }
             CheckStop(job);
+            _hitCombatStepLimit = step + 1 == MAX_STEPS && self.state.combat;
         }
-        if (!spoke) LlmFail(@"protocol", @"模型没有输出叙述内容，可以重试或换一个模型");
+        if (!spoke && !_hitCombatStepLimit) LlmFail(@"protocol", @"模型没有输出叙述内容，可以重试或换一个模型");
     }];
     return truncated;
 }
@@ -171,17 +228,27 @@ static OD *assistantTurn(OD *r) { return Obj(@"role", @"assistant", @"content", 
         if (!IS(st[@"life"], "ok") || IS(st[@"sanity"], "permanent")) Fail(@"%@目前无法行动", SeatName(seat));
         NSString *prefix = F(@"\\A%@%@*[:：]%@*", [NSRegularExpression escapedPatternForString:SeatName(seat)], SP, SP);
         void (^save)(NSString *) = ^(NSString *t) { [self say:seat[@"id"] channel:@"action" text:[t.trimmed replace:prefix with:@""] secret:NO]; };
-        OD *r = [self stream:@"player" request:PlayerPrompt(_seats, self.log, seat[@"id"], _limits(@"player"), _system) seat:seat[@"id"] private:NO job:job keep:save];
+        OD *r = [self stream:@"player" request:PlayerPrompt(_seats, self.log, seat[@"id"], self.safetyText, _limits(@"player"), _system) seat:seat[@"id"] private:NO job:job keep:save];
         if ([r[@"text"] blank]) LlmFail(@"protocol", @"模型没有输出内容，可以重试");
         save(r[@"text"]);
     }];
+}
+
+/// 带着问题看一次底图。结果只交给 KP，不写进记录
+- (NSString *)lookMap:(NSString *)question job:(Job *)job {
+    OD *board = self.state.board;
+    NSString *picture = [jmap(board, @"tiles") count] && _picture ? _picture(board) : nil;
+    if (!picture) Fail(@"当前地图没有底图可看，请以地图文字说明为准");
+    NSString *said = [_chat(@"vision", LookMapPrompt(board, picture, question), job, ^(NSString *t) {})[@"text"] trimmed];
+    if (!said.length) Fail(@"读图模型没有回答，请以地图文字说明为准");
+    return said;
 }
 
 - (void)ask:(NSString *)question {
     NSString *q = question.trimmed;
     if (!q.length) return;
     [self turn:^(Job *job) {
-        OD *request = AssistantPrompt(self.state, _library, _house, _limits(@"kp"), q, _system);
+        OD *request = AssistantPrompt(self.state, self.library, self.house, self.safetyText, _limits(@"kp"), q, _system);
         OD *(^event)(NSString *, NSString *) = ^OD *(NSString *role, NSString *text) { return Event(@"assistant", @"role", role, @"text", text, @"vis", @"kp", nil); };
         [self emit:@[event(@"user", q)] by:KP];
         void (^save)(NSString *) = ^(NSString *t) { [self emit:@[event(@"assistant", t.trimmed)] by:KP]; };
@@ -195,7 +262,7 @@ static OD *assistantTurn(OD *r) { return Obj(@"role", @"assistant", @"content", 
             }
             [messages addObject:assistantTurn(r)];
             // 助理只能查资料，不能改动游戏
-            for (OD *c in r[@"toolCalls"]) [messages addObject:[self answer:c allowed:_lookupTools]];
+            for (OD *c in r[@"toolCalls"]) [messages addObject:[self answer:c allowed:_lookupTools job:job]];
         }
         LlmFail(@"protocol", @"助理查阅次数过多仍没有答复，请换个问法");
     }];
@@ -204,7 +271,7 @@ static OD *assistantTurn(OD *r) { return Obj(@"role", @"assistant", @"content", 
 /// 对话接近上限时，把较早的部分压缩成摘要。原始记录不删除。
 - (void)summarize:(Job *)job {
     GameState *s = self.state;
-    int budget = HistoryBudget(s, _library, _house, _limits(@"kp"), _system), sum = 0;
+    int budget = HistoryBudget(s, self.library, self.house, self.safetyText, _limits(@"kp"), _system), sum = 0;
     NSArray *pending = Unsummarized(s);
     NSMutableArray *sizes = [NSMutableArray new];
     for (OD *e in pending) {

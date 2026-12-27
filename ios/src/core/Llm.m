@@ -12,6 +12,14 @@ NSString *SecretId(NSDictionary *p) { return [@"llm-" stringByAppendingString:p[
 NSArray *Presets(void) { return DataJson(@"presets.json"); }
 
 OD *UserMsg(NSString *t) { return Obj(@"role", @"user", @"content", t, nil); }
+OD *PictureMsg(NSString *t, NSArray *images) { return With(UserMsg(t), @"images", images, nil); }
+/// 拆成类型和 base64，再按各家的写法组装
+static NSArray *pictures(NSDictionary *m, OD *(^f)(NSString *mime, NSString *data)) {
+    return Each(jstrs(m, @"images"), ^id(NSString *u) {
+        NSRange at = [u rangeOfString:@";base64,"];
+        return at.location != NSNotFound && at.location > 5 && [u hasPrefix:@"data:image/"] ? f([u substringWithRange:NSMakeRange(5, at.location - 5)], [u substringFromIndex:NSMaxRange(at)]) : nil;
+    });
+}
 OD *AssistantMsg(NSString *t) { return Obj(@"role", @"assistant", @"content", t, nil); }
 OD *ChatRequest(NSString *system, NSArray *messages, NSArray *tools) { return Obj(@"system", system, @"messages", messages, @"tools", tools ?: @[], nil); }
 
@@ -148,7 +156,10 @@ static void buildOpenAi(NSDictionary *p, NSString *key, NSDictionary *r, NSStrin
     NSMutableArray *messages = [NSMutableArray new];
     if ([r[@"system"] length]) [messages addObject:Obj(@"role", @"system", @"content", r[@"system"], nil)];
     for (OD *m in r[@"messages"]) {
-        if (IS(m[@"role"], "user")) [messages addObject:Obj(@"role", @"user", @"content", m[@"content"], nil)];
+        if (IS(m[@"role"], "user")) {
+            NSArray *pics = pictures(m, ^(NSString *mime, NSString *data) { return Obj(@"type", @"image_url", @"image_url", Obj(@"url", F(@"data:%@;base64,%@", mime, data), nil), nil); });
+            [messages addObject:Obj(@"role", @"user", @"content", pics.count ? (id)[pics arrayByAddingObject:Obj(@"type", @"text", @"text", m[@"content"], nil)] : m[@"content"], nil)];
+        }
         else if (IS(m[@"role"], "tool")) [messages addObject:Obj(@"role", @"tool", @"tool_call_id", m[@"callId"], @"content", m[@"content"], nil)];
         else {
             OD *o = Obj(@"role", @"assistant", @"content", m[@"content"], nil);
@@ -176,7 +187,8 @@ static void buildAnthropic(NSDictionary *p, NSString *key, NSDictionary *r, NSSt
     NSMutableArray *items = [NSMutableArray new];
     for (OD *m in r[@"messages"]) {
         NSString *content = m[@"content"];
-        if (IS(m[@"role"], "user")) [items addObject:@[@"user", @[textBlock(content.length ? content : BLANK)]]];
+        if (IS(m[@"role"], "user")) [items addObject:@[@"user", [pictures(m, ^(NSString *mime, NSString *data) { return Obj(@"type", @"image", @"source", Obj(@"type", @"base64", @"media_type", mime, @"data", data, nil), nil); })
+            arrayByAddingObject:textBlock(content.length ? content : BLANK)]]];
         else if (IS(m[@"role"], "tool")) [items addObject:@[@"user", @[Obj(@"type", @"tool_result", @"tool_use_id", m[@"callId"], @"content", content, @"is_error", jbool(m, @"isError") ? @YES : nil, nil)]]];
         else {
             NSMutableArray *parts = [NSMutableArray new];
@@ -221,7 +233,8 @@ static void buildGemini(NSDictionary *p, NSString *key, NSDictionary *r, NSStrin
     NSMutableArray *items = [NSMutableArray new];
     for (OD *m in r[@"messages"]) {
         NSString *content = m[@"content"];
-        if (IS(m[@"role"], "user")) [items addObject:@[@"user", @[text(content.length ? content : BLANK)]]];
+        if (IS(m[@"role"], "user")) [items addObject:@[@"user", [pictures(m, ^(NSString *mime, NSString *data) { return Obj(@"inlineData", Obj(@"mimeType", mime, @"data", data, nil), nil); })
+            arrayByAddingObject:text(content.length ? content : BLANK)]]];
         else if (IS(m[@"role"], "tool")) [items addObject:@[@"user", @[Obj(@"functionResponse", Obj(@"name", m[@"name"], @"response", Obj(jbool(m, @"isError") ? @"error" : @"result", content, nil), nil), nil)]]];
         else {
             NSMutableArray *parts = [NSMutableArray new];

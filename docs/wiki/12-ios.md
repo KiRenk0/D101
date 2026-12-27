@@ -6,6 +6,8 @@
 
 这是给**越狱的 32 位旧设备**（armv7，iOS 6.0 起）做的版本，在 Windows 上交叉编译，不需要 Mac。目前只有源码，没有公开的安装包，也不适用于现在的 iPhone。
 
+> 经典版在 `iOS_classic` 分支维护，版本号单独计。0.13.0 移植了主线的背包、战棋地图和桌面工具，联机协议为 v7，可以加入 0.13.0 的房间。这个分支里的 `windows/` 和 `android/` 仍是 0.4.2 的源码，与新的 `shared/` 不配套，请不要从这里编译。
+
 ## 与另外两端的差别
 
 | 方面 | 做法 |
@@ -16,12 +18,14 @@
 | 网络 | 系统自带的加密协议和根证书已经连不上现在的网站，所以内置 mbedTLS 和新的根证书 |
 | 数据库 | 系统的 SQLite 很旧，不能用新语法 |
 | 功能 | 不能当房主；不能扫码，要手填地址或打开房间链接；检查到更新时只作提示 |
+| 没有移植 | 行动灵感、战役、私人笔记与人物地点名录、用量统计、备用接口、局内增减座位、“准备好了”。从备份导入的战役和笔记会原样保留，再导出时不丢 |
 | 外观 | 仿照 iOS 6 的拟物风格，图标也单独绘制 |
 
 ## 代码结构
 
 - `src/core`：核心。文件比另外两端少，对应关系见[三端对照](03-architecture.md#三端对照)。
 - `src/ui`：界面。`Kit` 是基础库，其中 `Page` 是分组表单页，子类重写 `build` 逐行添加内容；`Play` 是跑团页。
+- `Battle*` 是地图核心，`Bag` 是背包，`Desk*` 是桌面工具，`Fight` 是枪械、敌人伤势与限时状态；界面在 `ui` 里的 `Map*`、`BagUi`、`Desk*` 和 `Setup`（本局设置）。
 - `tools/ld_armv7.py`：自己写的链接器，只实现了本项目用到的功能。
 - `pack.py`：打包成 `.deb`。
 
@@ -45,7 +49,7 @@ python -X utf8 ios/pack.py
 | 目的 | 命令 |
 |---|---|
 | 跨端标准用例 | `bash ios/build.sh spec && bash ios/test/run.sh` |
-| 存储、会话、联机 | 先编译 `windows/AiCoc.LanHost`，再运行 `bash ios/build.sh live && bash ios/test/live.sh` |
+| 存储、会话、桌面、联机 | 先从 `main` 编译 `windows/AiCoc.LanHost`，再运行 `bash ios/build.sh live && LANHOST=房主的dll bash ios/test/live.sh` |
 | 界面 | 编译 `drive` 版本后用 `ios/test/ui.sh`，命令写法见 `ios/test/drive.m` 开头 |
 
 测试脚本里写死了作者电脑上的路径和设备名，在别处使用需要修改。

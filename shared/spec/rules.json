@@ -12011,5 +12011,413 @@
     72
    ]
   ]
+ },
+ {
+  "fn": "enemyInjury",
+  "in": { "hp": 10, "hpMax": 10 },
+  "out": "未受伤"
+ },
+ {
+  "fn": "enemyInjury",
+  "in": { "hp": 12, "hpMax": 10 },
+  "out": "未受伤"
+ },
+ {
+  "fn": "enemyInjury",
+  "in": { "hp": 6, "hpMax": 10 },
+  "out": "轻伤"
+ },
+ {
+  "fn": "enemyInjury",
+  "in": { "hp": 5, "hpMax": 10 },
+  "out": "重伤"
+ },
+ {
+  "fn": "enemyInjury",
+  "in": { "hp": 3, "hpMax": 10 },
+  "out": "重伤"
+ },
+ {
+  "fn": "enemyInjury",
+  "in": { "hp": 2, "hpMax": 10 },
+  "out": "濒死"
+ },
+ {
+  "fn": "enemyInjury",
+  "in": { "hp": 0, "hpMax": 10 },
+  "out": "已倒下"
+ },
+ {
+  "fn": "enemyInjury",
+  "in": { "hp": -2, "hpMax": 10 },
+  "out": "已倒下"
+ },
+ {
+  "fn": "cocDamage",
+  "in": { "expr": "1D10", "db": "0", "extreme": false, "impale": true },
+  "out": {
+   "total": 6,
+   "maxPart": 0,
+   "roll": { "expr": "1D10", "total": 6, "groups": [{ "count": 1, "sides": 10, "rolls": [6] }] },
+   "impaled": false,
+   "maxed": false
+  },
+  "rolls": [[10, 6]]
+ },
+ {
+  "fn": "cocDamage",
+  "in": { "expr": "1D4+DB", "db": "1D4", "extreme": false, "impale": true },
+  "out": {
+   "total": 5,
+   "maxPart": 0,
+   "roll": { "expr": "1D4+(1D4)", "total": 5, "groups": [{ "count": 1, "sides": 4, "rolls": [3] }, { "count": 1, "sides": 4, "rolls": [2] }] },
+   "impaled": false,
+   "maxed": false
+  },
+  "rolls": [[4, 3], [4, 2]]
+ },
+ {
+  "fn": "cocDamage",
+  "in": { "expr": "1D6+1/2DB", "db": "1D6", "extreme": false, "impale": false },
+  "out": {
+   "total": 6,
+   "maxPart": 0,
+   "roll": { "expr": "1D6+(1D3)", "total": 6, "groups": [{ "count": 1, "sides": 6, "rolls": [4] }, { "count": 1, "sides": 3, "rolls": [2] }] },
+   "impaled": false,
+   "maxed": false
+  },
+  "rolls": [[6, 4], [3, 2]]
+ },
+ {
+  "fn": "cocDamage",
+  "in": { "expr": "1D3+DB", "db": "-1", "extreme": false, "impale": false },
+  "out": {
+   "total": 0,
+   "maxPart": 0,
+   "roll": { "expr": "1D3+(-1)", "total": 0, "groups": [{ "count": 1, "sides": 3, "rolls": [1] }] },
+   "impaled": false,
+   "maxed": false
+  },
+  "rolls": [[3, 1]]
+ },
+ {
+  "fn": "cocDamage",
+  "in": { "expr": "1D6+DB", "db": "1D4", "extreme": true, "impale": false },
+  "out": {
+   "total": 10,
+   "maxPart": 10,
+   "impaled": false,
+   "maxed": true
+  }
+ },
+ {
+  "fn": "cocDamage",
+  "in": { "expr": "1D10", "db": "0", "extreme": true, "impale": true },
+  "out": {
+   "total": 17,
+   "maxPart": 10,
+   "roll": { "expr": "1D10", "total": 7, "groups": [{ "count": 1, "sides": 10, "rolls": [7] }] },
+   "impaled": true,
+   "maxed": true
+  },
+  "rolls": [[10, 7]]
+ },
+ {
+  "fn": "cocDamage",
+  "in": { "expr": "1D4+DB", "db": "1D4", "extreme": true, "impale": true },
+  "out": {
+   "total": 10,
+   "maxPart": 8,
+   "roll": { "expr": "1D4", "total": 2, "groups": [{ "count": 1, "sides": 4, "rolls": [2] }] },
+   "impaled": true,
+   "maxed": true
+  },
+  "rolls": [[4, 2]]
+ },
+ {
+  "fn": "cocDamage",
+  "in": { "expr": "2D6+4", "db": "0", "extreme": true, "impale": true },
+  "out": {
+   "total": 28,
+   "maxPart": 16,
+   "roll": { "expr": "2D6+4", "total": 12, "groups": [{ "count": 2, "sides": 6, "rolls": [3, 5] }] },
+   "impaled": true,
+   "maxed": true
+  },
+  "rolls": [[6, 3], [6, 5]]
+ },
+ {
+  "fn": "cocFirearm",
+  "in": { "skill": 60, "difficulty": "regular", "bonus": 0, "malfunction": 100, "mode": "single", "shots": 1 },
+  "out": {
+   "volleys": [
+    {
+     "check": { "roll": { "value": 35, "units": 5, "tens": [3], "bonus": 0 }, "skill": 60, "difficulty": "regular", "target": 60, "level": "regular", "success": true },
+     "bullets": 1,
+     "normalHits": 1,
+     "impaleHits": 0,
+     "malfunctioned": false,
+     "impossible": false
+    }
+   ],
+   "normalHits": 1,
+   "impaleHits": 0,
+   "ammoUsed": 1,
+   "malfunctioned": false
+  },
+  "rolls": [[10, 5], [10, 3]]
+ },
+ {
+  "fn": "cocFirearm",
+  "in": { "skill": 60, "difficulty": "regular", "bonus": 0, "malfunction": 100, "mode": "single", "shots": 1 },
+  "out": {
+   "volleys": [
+    {
+     "check": { "roll": { "value": 12, "units": 2, "tens": [1], "bonus": 0 }, "skill": 60, "difficulty": "regular", "target": 60, "level": "extreme", "success": true },
+     "bullets": 1,
+     "normalHits": 0,
+     "impaleHits": 1,
+     "malfunctioned": false,
+     "impossible": false
+    }
+   ],
+   "normalHits": 0,
+   "impaleHits": 1,
+   "ammoUsed": 1,
+   "malfunctioned": false
+  },
+  "rolls": [[10, 2], [10, 1]]
+ },
+ {
+  "fn": "cocFirearm",
+  "in": { "skill": 99, "difficulty": "regular", "bonus": 0, "malfunction": 96, "mode": "single", "shots": 1 },
+  "out": {
+   "volleys": [
+    {
+     "check": { "roll": { "value": 97, "units": 7, "tens": [9], "bonus": 0 }, "skill": 99, "difficulty": "regular", "target": 99, "level": "fail", "success": false },
+     "bullets": 1,
+     "normalHits": 0,
+     "impaleHits": 0,
+     "malfunctioned": true,
+     "impossible": false
+    }
+   ],
+   "normalHits": 0,
+   "impaleHits": 0,
+   "ammoUsed": 1,
+   "malfunctioned": true
+  },
+  "rolls": [[10, 7], [10, 9]]
+ },
+ {
+  "fn": "cocFirearm",
+  "in": { "skill": 60, "difficulty": "regular", "bonus": 0, "malfunction": 100, "mode": "multi", "shots": 2 },
+  "out": {
+   "volleys": [
+    {
+     "check": { "roll": { "value": 65, "units": 5, "tens": [4, 6], "bonus": -1 }, "skill": 60, "difficulty": "regular", "target": 60, "level": "fail", "success": false },
+     "bullets": 1,
+     "normalHits": 0,
+     "impaleHits": 0,
+     "malfunctioned": false,
+     "impossible": false
+    },
+    {
+     "check": { "roll": { "value": 53, "units": 3, "tens": [2, 5], "bonus": -1 }, "skill": 60, "difficulty": "regular", "target": 60, "level": "regular", "success": true },
+     "bullets": 1,
+     "normalHits": 1,
+     "impaleHits": 0,
+     "malfunctioned": false,
+     "impossible": false
+    }
+   ],
+   "normalHits": 1,
+   "impaleHits": 0,
+   "ammoUsed": 2,
+   "malfunctioned": false
+  },
+  "rolls": [[10, 5], [10, 4], [10, 6], [10, 3], [10, 2], [10, 5]]
+ },
+ {
+  "fn": "cocFirearm",
+  "in": { "skill": 60, "difficulty": "regular", "bonus": 0, "malfunction": 96, "mode": "multi", "shots": 3 },
+  "out": {
+   "volleys": [
+    {
+     "check": { "roll": { "value": 32, "units": 2, "tens": [1, 3], "bonus": -1 }, "skill": 60, "difficulty": "regular", "target": 60, "level": "regular", "success": true },
+     "bullets": 1,
+     "normalHits": 1,
+     "impaleHits": 0,
+     "malfunctioned": false,
+     "impossible": false
+    },
+    {
+     "check": { "roll": { "value": 98, "units": 8, "tens": [9, 4], "bonus": -1 }, "skill": 60, "difficulty": "regular", "target": 60, "level": "fail", "success": false },
+     "bullets": 1,
+     "normalHits": 0,
+     "impaleHits": 0,
+     "malfunctioned": true,
+     "impossible": false
+    }
+   ],
+   "normalHits": 1,
+   "impaleHits": 0,
+   "ammoUsed": 2,
+   "malfunctioned": true
+  },
+  "rolls": [[10, 2], [10, 1], [10, 3], [10, 8], [10, 9], [10, 4]]
+ },
+ {
+  "fn": "cocFirearm",
+  "in": { "skill": 30, "difficulty": "regular", "bonus": 0, "malfunction": 100, "mode": "auto", "shots": 8 },
+  "out": {
+   "volleys": [
+    {
+     "check": { "roll": { "value": 25, "units": 5, "tens": [2], "bonus": 0 }, "skill": 30, "difficulty": "regular", "target": 30, "level": "regular", "success": true },
+     "bullets": 3,
+     "normalHits": 1,
+     "impaleHits": 0,
+     "malfunctioned": false,
+     "impossible": false
+    },
+    {
+     "check": { "roll": { "value": 6, "units": 6, "tens": [0, 0], "bonus": -1 }, "skill": 30, "difficulty": "regular", "target": 30, "level": "extreme", "success": true },
+     "bullets": 3,
+     "normalHits": 2,
+     "impaleHits": 1,
+     "malfunctioned": false,
+     "impossible": false
+    },
+    {
+     "check": { "roll": { "value": 80, "units": 0, "tens": [5, 8, 2], "bonus": -2 }, "skill": 30, "difficulty": "regular", "target": 30, "level": "fail", "success": false },
+     "bullets": 2,
+     "normalHits": 0,
+     "impaleHits": 0,
+     "malfunctioned": false,
+     "impossible": false
+    }
+   ],
+   "normalHits": 3,
+   "impaleHits": 1,
+   "ammoUsed": 8,
+   "malfunctioned": false
+  },
+  "rolls": [[10, 5], [10, 2], [10, 6], [10, 10], [10, 10], [10, 10], [10, 5], [10, 8], [10, 2]]
+ },
+ {
+  "fn": "cocFirearm",
+  "in": { "skill": 30, "difficulty": "regular", "bonus": -1, "malfunction": 100, "mode": "auto", "shots": 12 },
+  "out": {
+   "volleys": [
+    {
+     "check": { "roll": { "value": 25, "units": 5, "tens": [2, 1], "bonus": -1 }, "skill": 30, "difficulty": "regular", "target": 30, "level": "regular", "success": true },
+     "bullets": 3,
+     "normalHits": 1,
+     "impaleHits": 0,
+     "malfunctioned": false,
+     "impossible": false
+    },
+    {
+     "check": { "roll": { "value": 45, "units": 5, "tens": [4, 1, 2], "bonus": -2 }, "skill": 30, "difficulty": "regular", "target": 30, "level": "fail", "success": false },
+     "bullets": 3,
+     "normalHits": 0,
+     "impaleHits": 0,
+     "malfunctioned": false,
+     "impossible": false
+    },
+    {
+     "check": { "roll": { "value": 15, "units": 5, "tens": [1, 0, 1], "bonus": -2 }, "skill": 30, "difficulty": "hard", "target": 15, "level": "hard", "success": true },
+     "bullets": 3,
+     "normalHits": 1,
+     "impaleHits": 0,
+     "malfunctioned": false,
+     "impossible": false
+    },
+    {
+     "check": { "roll": { "value": 45, "units": 5, "tens": [4, 2, 1], "bonus": -2 }, "skill": 30, "difficulty": "extreme", "target": 6, "level": "fail", "success": false },
+     "bullets": 3,
+     "normalHits": 0,
+     "impaleHits": 0,
+     "malfunctioned": false,
+     "impossible": false
+    }
+   ],
+   "normalHits": 2,
+   "impaleHits": 0,
+   "ammoUsed": 12,
+   "malfunctioned": false
+  },
+  "rolls": [[10, 5], [10, 2], [10, 1], [10, 5], [10, 4], [10, 1], [10, 2], [10, 5], [10, 1], [10, 10], [10, 1], [10, 5], [10, 4], [10, 2], [10, 1]]
+ },
+ {
+  "fn": "cocFirearm",
+  "in": { "skill": 30, "difficulty": "regular", "bonus": -2, "malfunction": 100, "mode": "auto", "shots": 12 },
+  "out": {
+   "volleys": [
+    {
+     "check": { "roll": { "value": 45, "units": 5, "tens": [4, 1, 2], "bonus": -2 }, "skill": 30, "difficulty": "regular", "target": 30, "level": "fail", "success": false },
+     "bullets": 3,
+     "normalHits": 0,
+     "impaleHits": 0,
+     "malfunctioned": false,
+     "impossible": false
+    },
+    {
+     "check": { "roll": { "value": 45, "units": 5, "tens": [4, 1, 2], "bonus": -2 }, "skill": 30, "difficulty": "hard", "target": 15, "level": "fail", "success": false },
+     "bullets": 3,
+     "normalHits": 0,
+     "impaleHits": 0,
+     "malfunctioned": false,
+     "impossible": false
+    },
+    {
+     "check": { "roll": { "value": 45, "units": 5, "tens": [4, 1, 2], "bonus": -2 }, "skill": 30, "difficulty": "extreme", "target": 6, "level": "fail", "success": false },
+     "bullets": 3,
+     "normalHits": 0,
+     "impaleHits": 0,
+     "malfunctioned": false,
+     "impossible": false
+    },
+    {
+     "check": { "roll": { "value": 0, "units": 0, "tens": [], "bonus": 0 }, "skill": 30, "difficulty": "extreme", "target": 6, "level": "fail", "success": false },
+     "bullets": 3,
+     "normalHits": 0,
+     "impaleHits": 0,
+     "malfunctioned": false,
+     "impossible": true
+    }
+   ],
+   "normalHits": 0,
+   "impaleHits": 0,
+   "ammoUsed": 12,
+   "malfunctioned": false
+  },
+  "rolls": [[10, 5], [10, 4], [10, 1], [10, 2], [10, 5], [10, 4], [10, 1], [10, 2], [10, 5], [10, 4], [10, 1], [10, 2]]
+ },
+ {
+  "fn": "rollMadness",
+  "in": {},
+  "out": {
+   "symptomRoll": 4,
+   "symptom": "偏执猜忌",
+   "description": "认定身旁所有人都怀有恶意，拒绝合作并处处提防。",
+   "rounds": 6
+  },
+  "rolls": [[10, 4], [10, 6]]
+ },
+ {
+  "fn": "tickConditions",
+  "in": { "conditions": ["中毒", "流血", "眩晕"], "rounds": { "中毒": 1, "眩晕": 3 } },
+  "out": { "conditions": ["流血", "眩晕"], "rounds": { "眩晕": 2 }, "expired": ["中毒"] }
+ },
+ {
+  "fn": "tickConditions",
+  "in": { "conditions": ["中毒"], "rounds": { "中毒": 1 } },
+  "out": { "conditions": [], "expired": ["中毒"] }
+ },
+ {
+  "fn": "tickConditions",
+  "in": { "conditions": ["流血"] },
+  "out": { "conditions": ["流血"], "expired": [] }
  }
 ]

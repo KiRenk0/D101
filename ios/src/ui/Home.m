@@ -1,5 +1,5 @@
 // 首页、新开一局、加入房间、载入示例
-#import "Kit.h"
+#import "Play.h"
 #import "Coc.h"
 #import "Events.h"
 #import "Rpg.h"
@@ -25,6 +25,7 @@ static void openGame(NSString *game, Page *from, BOOL replace) {
     NSString *_system, *_name, *_module, *_house, *_model;
     BOOL _aiKp;
     NSMutableArray *_slots, *_books;
+    OD *_extra;
     int _next;
 }
 - (id)init {
@@ -34,6 +35,7 @@ static void openGame(NSString *game, Page *from, BOOL replace) {
     _aiKp = YES;
     _books = [NSMutableArray new];
     _slots = [NSMutableArray new];
+    _extra = [OD new];
     [self addSlot:NO];
     self.stored = YES;
     return self;
@@ -94,6 +96,7 @@ static void openGame(NSString *game, Page *from, BOOL replace) {
     if (profiles.count > 1) [self pick:@"本局模型" options:[@[@[@"", @"按设置"]] arrayByAddingObjectsFromArray:Each(profiles, ^id(OD *p) { return @[p[@"id"], p[@"name"]]; })] value:_model change:^(NSString *v) { _model = v; }];
     [self area:@"给 AI 的额外要求" value:_house hint:custom ? @"例如：检定掷 2D6 加属性，10 以上完全成功，7–9 有代价地成功，6 以下失败。" : @"例如：节奏慢一点；多描写气味；不要出现枪战。" max:4000 change:^(NSString *v) { _house = v; }];
     [self choose:@"故事书" of:role(@"story")];
+    SetupRows(self, _extra);
 
     [self head:nil];
     [self button:@"开始" style:1 tap:^{ [me start:cards books:books]; }];
@@ -114,8 +117,11 @@ static void openGame(NSString *game, Page *from, BOOL replace) {
     if (names.count != _slots.count) Fail(@"%@不能重名，请先改名或换一张卡", SystemPc(_system));
     OD *module = First(books, ^BOOL(OD *b) { return [b[@"id"] isEqual:_module]; });
     long long now = NowMs();
+    NSString *(^filled)(NSString *) = ^NSString *(NSString *k) { return jstr(_extra, k).blank ? nil : jstr(_extra, k).trimmed; };
+    NSArray *tables = jstrs(_extra, @"tableIds");
+    OD *models = With(jmap(_extra, @"models"), @"kp", _model.length ? _model : nil, nil);
     OD *g = Obj(@"id", NewId(), @"title", _name.trimmed.length ? _name.trimmed : module ? module[@"title"] : @"未命名的故事", @"seats", seats, @"moduleId", _module.length ? _module : nil, @"bookIds", [_books copy],
-        @"models", _model.length ? Obj(@"kp", _model, nil) : [OD new], @"house", _house, @"createdAt", @(now), @"updatedAt", @(now), @"system", IS(_system, "coc7") ? nil : _system, nil);
+        @"models", models, @"tableIds", tables.count ? tables : nil, @"lines", filled(@"lines"), @"veils", filled(@"veils"), @"house", _house, @"createdAt", @(now), @"updatedAt", @(now), @"system", IS(_system, "coc7") ? nil : _system, nil);
     [DB saveGame:g updated:now];
     openGame(g[@"id"], self, YES);
 }
@@ -225,7 +231,8 @@ static void openGame(NSString *game, Page *from, BOOL replace) {
         }];
     }
     [self head:nil];
-    [self button:@"离开" style:0 tap:^{ [me disconnect]; }];
+    [self buttons:@[@[@"只旁观", @0, ^{ [g spectate]; }], @[@"离开", @0, ^{ [me disconnect]; }]]];
+    [self foot:@"旁观时只能看到公开内容，不占座位。"];
 }
 @end
 UIViewController *JoinPage(NSDictionary *link) { return [[JoinRoom alloc] initWithLink:link]; }

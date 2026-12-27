@@ -1,6 +1,9 @@
 // 跑团时的资料页：角色、线索、主持工具、模组与规则、助理、结团
 #import "Play.h"
+#import "Bag.h"
+#import "BagUi.h"
 #import "Coc.h"
+#import "Fight.h"
 #import "Prompts.h"
 #import "Rpg.h"
 
@@ -48,6 +51,11 @@
     [super viewDidLoad];
 }
 - (void)tableChanged:(BOOL)logChanged { [self refill]; }
+/// 装弹的武器显示剩余发数
+- (NSString *)ammo:(OD *)w status:(OD *)st {
+    int max = WeaponInt(jstr(w, @"ammo"), 0);
+    return max > 0 ? F(@"弹药 %d/%d", jintOr(jmap(st, @"ammo"), w[@"name"], max), max) : @"";
+}
 - (void)go:(NSString *)seat skill:(NSString *)skill extra:(OD *)x {
     PlayRoom *room = self.room;
     Table *t = room.t;
@@ -167,10 +175,10 @@
     NSArray *arms = c[@"weapons"];
     if (arms.count) {
         [self head:@"武器"];
-        for (OD *w in arms) [self link:w[@"name"] sub:Join(Where(r ? @[WeaponLine(c, w), jstr(w, @"range")] : @[jstr(w, @"skill"), jstr(w, @"damage"), jstr(w, @"range")], ^BOOL(NSString *s) { return s.length > 0; }), @" · ") tap:nil];
+        for (OD *w in arms) [self link:w[@"name"] sub:Join(Where(r ? @[WeaponLine(c, w), jstr(w, @"range")] : @[jstr(w, @"skill"), jstr(w, @"damage"), jstr(w, @"range"), [self ammo:w status:st]], ^BOOL(NSString *s) { return s.length > 0; }), @" · ") tap:nil];
     }
     [self head:@"物品"];
-    [self text:[jarr(st, @"items") count] ? Join(st[@"items"], @"、") : @"无"];
+    [self link:@"打开背包" sub:[jarr(st, @"items") count] ? Cut(Join(st[@"items"], @"、"), 120) : @"没有随身物品" tap:^{ [me push:BagPage(room, key)]; }];
     if (jtext(r, @"features")) { [self head:@"能力与特性"]; [self text:Cut(r[@"features"], 4000)]; }
     if (jtext(c, @"backstory")) { [self head:@"背景"]; [self text:Cut(c[@"backstory"], 4000)]; }
 }
@@ -186,11 +194,18 @@ UIViewController *SheetPage(PlayRoom *room, NSString *seat) { Sheet *s = [[Sheet
     Table *t = self.room.t;
     NSArray *all = t.view.state.clues;
     BOOL shared = !t.isKp && t.mine.count > 1;
-    if (!all.count) [self empty:@"还没有发现线索。"];
+    __weak Clues *me = self;
+    NSArray *papers = t.view.state.handouts;
+    if (!all.count && !papers.count) [self empty:@"还没有发现线索。"];
+    if (papers.count) [self head:@"手书"];
+    for (OD *h in papers.reverseObjectEnumerator) {
+        BOOL secret = shared && [jget(h, @"vis") isKindOfClass:[NSDictionary class]];
+        [self link:secret ? @"私人手书" : h[@"title"] sub:secret ? @"请在对话中由本人查看" : jstr(h, @"caption") tap:secret ? nil : ^{ [me push:HandoutPage(h)]; }];
+    }
     for (OD *c in all.reverseObjectEnumerator) {
         id vis = jget(c, @"vis");
         BOOL open = !vis || IS(vis, "public");
-        [self head:c[@"title"]];
+        [self head:shared && !open ? @"私人线索" : c[@"title"]];
         if (shared && !open) [self text:@"这是私人线索，请在对话中由本人查看。"]; else [self story:jtext(c, @"text") ?: @"（没有内容）"];
         if (t.isKp && !open) [self foot:@"并非所有人可见"];
     }
@@ -223,6 +238,9 @@ static NSArray *formsFor(NSString *system, OD *sheet) {
             form(@"request_check", @"检定", @"要求检定", @[who, TEXT(@"skill", @"技能或属性", @"侦查", YES), hard, bonus, why, hidden]),
             form(@"san_check", @"理智", @"理智检定", @[who, TEXT(@"loss", @"损失（成功/失败）", @"0/1D3", YES), why]),
             form(@"apply_damage", @"伤害", @"造成伤害", @[who, TEXT(@"damage", @"伤害", @"1D6", YES), NUM(@"armor", @"护甲", @"0", NO, nil), why]),
+            form(@"attack", @"调查员攻击", @"攻击", @[who, field(@"weapon", @"武器", @"weapon", nil, NO, nil), field(@"target", @"目标", @"enemy", nil, NO, nil),
+                choose(@"mode", @"方式", @[@[@"", @"按武器"], @[@"single", @"单发"], @[@"multi", @"速射"], @[@"auto", @"全自动"], @[@"melee", @"近战"]]), NUM(@"shots", @"发数", nil, NO, nil), hard, bonus,
+                choose(@"defense", @"近战时对手", @[@[@"none", @"不防守"], @[@"dodge", @"闪避"], @[@"fightback", @"反击"]]), NUM(@"npc_value", @"对手技能值", nil, NO, nil), NUM(@"armor", @"目标护甲", nil, NO, @"登记过可留空"), FLAG(@"reload", @"只装填弹药", NO)]),
             form(@"opposed_check", @"对抗与近战", @"判定", @[who, TEXT(@"skill", @"调查员技能", @"闪避", YES), npc, TEXT(@"npc_skill", @"对手技能", @"格斗", YES), NUM(@"npc_value", @"对手技能值", @"50", NO, nil),
                 choose(@"kind", @"类型", @[@[@"melee", @"近战攻防"], @[@"opposed", @"一般对抗"]]), choose(@"attacker", @"近战攻击方", @[@[@"npc", @"对手"], @[@"investigator", @"调查员"]]),
                 choose(@"defense", @"近战防守方式", @[@[@"dodge", @"闪避"], @[@"fightback", @"反击"]]), bonus]),
@@ -232,29 +250,29 @@ static NSArray *formsFor(NSString *system, OD *sheet) {
                 NUM(@"mythos", @"克苏鲁神话增加", nil, NO, nil), LIST(@"add_items", @"获得物品"), LIST(@"remove_items", @"失去物品"), LIST(@"add_conditions", @"添加状态"), LIST(@"remove_conditions", @"移除状态"),
                 FLAG(@"heal_major_wound", @"重伤痊愈", NO), FLAG(@"recover_sanity", @"恢复神智", NO), why]),
             clue, scene,
-            With(form(@"combat", @"开始战斗", @"开始战斗", @[field(@"npcs", @"敌人与敏捷", @"npcs", nil, NO, @"每行一个，例如：食尸鬼 65")]), @"action", @"start", nil),
+            With(form(@"combat", @"开始战斗", @"开始战斗", @[field(@"npcs", @"敌人、敏捷、生命、护甲", @"npcs", nil, NO, @"每行一个，例如：食尸鬼 65 13 1")]), @"action", @"start", nil),
         ];
     }
     OD *pc = field(@"character", @"角色", @"seat", nil, NO, nil), *target = field(@"character", @"目标角色", @"seat", nil, NO, nil);
     OD *edge = choose(@"advantage", @"优势", @[@[@"0", @"普通"], @[@"1", @"优势"], @[@"-1", @"劣势"]]), *extra = NUM(@"modifier", @"临时调整", nil, NO, @"可以填负数"), *luck = NUM(@"luck", @"花费幸运", nil, NO, nil);
     OD *arms = field(@"weapon", @"武器", @"weapon", nil, NO, nil), *heal = NUM(@"hp", @"生命增减", nil, NO, @"治疗填正数");
     NSArray *(^change)(NSString *) = ^(NSString *hint) { return @[field(@"resources", @"资源增减", @"map", nil, NO, hint), LIST(@"add_items", @"获得物品"), LIST(@"remove_items", @"失去物品"), LIST(@"add_conditions", @"添加状态"), LIST(@"remove_conditions", @"移除状态"), why]; };
-    OD *(^fight)(NSString *) = ^(NSString *hint) { return With(form(@"combat", @"开始战斗", @"掷先攻", @[field(@"npcs", @"敌人与先攻加值", @"npcs", nil, NO, hint)]), @"action", @"start", nil); };
+    OD *(^fight)(NSString *) = ^(NSString *hint) { return With(form(@"combat", @"开始战斗", @"掷先攻", @[field(@"npcs", IS(system, "cpred") ? @"敌人、先攻加值、生命、护甲值" : IS(system, "dnd5e") ? @"敌人、先攻加值、生命、护甲等级" : @"敌人、先攻加值、生命、护甲", @"npcs", nil, NO, hint)]), @"action", @"start", nil); };
     if (IS(system, "dnd5e")) return @[
         form(@"request_check", @"检定", @"要求检定", @[pc, TEXT(@"name", @"技能、属性或豁免", @"察觉", YES), NUM(@"dc", @"难度 DC", @"15", YES, nil), edge, extra, why, hidden]),
-        form(@"attack", @"角色攻击", @"攻击", @[pc, arms, TEXT(@"target", @"目标", nil, YES), NUM(@"target_ac", @"目标护甲等级", @"13", YES, nil), edge, extra]),
+        form(@"attack", @"角色攻击", @"攻击", @[pc, arms, field(@"target", @"目标", @"enemy", nil, NO, nil), NUM(@"target_ac", @"目标护甲等级", nil, NO, @"登记过可留空"), edge, extra]),
         form(@"npc_attack", @"敌人攻击", @"攻击", @[npc, TEXT(@"attack", @"招式", @"攻击", NO), NUM(@"to_hit", @"命中加值", @"4", YES, nil), TEXT(@"damage", @"伤害", @"1D6+2", YES), target, edge]),
         form(@"apply_damage", @"伤害", @"造成伤害", @[pc, TEXT(@"damage", @"伤害", @"2D6", YES), FLAG(@"half", @"豁免成功，减半", NO), why]),
         form(@"update_status", @"调整状态", @"应用", [@[pc, heal, NUM(@"temp_hp", @"临时生命", nil, NO, nil)] arrayByAddingObjectsFromArray:change(@"如 1环法术位 -1，生命骰 +1")]),
         form(@"rest", @"休息", @"全队休息", @[choose(@"kind", @"类型", @[@[@"short", @"短休"], @[@"long", @"长休"]]), NUM(@"hit_dice", @"每人花费生命骰", @"1", NO, @"只对短休有效")]),
         form(@"opposed_check", @"对抗", @"判定", @[pc, TEXT(@"name", @"角色的技能", @"运动", YES), npc, TEXT(@"npc_name", @"对手的技能", @"运动", YES), NUM(@"npc_modifier", @"对手加值", @"0", NO, nil), edge]),
         form(@"npc_check", @"NPC 检定", @"掷骰", @[TEXT(@"npc", @"NPC", nil, YES), TEXT(@"name", @"技能", nil, YES), NUM(@"modifier", @"加值", @"0", NO, nil), NUM(@"dc", @"难度 DC", @"15", NO, nil), edge, secret]),
-        roll, clue, scene, fight(@"每行一个，例如：地精 +2"),
+        roll, clue, scene, fight(@"每行一个，例如：地精 +2 7 15"),
     ];
     if (IS(system, "cpred")) return @[
         form(@"request_check", @"检定", @"要求检定", @[pc, TEXT(@"name", @"技能或属性", @"察觉", YES), NUM(@"dv", @"难度 DV", @"13", YES, nil), extra, luck, why, hidden]),
-        form(@"attack", @"角色攻击", @"攻击", @[pc, arms, TEXT(@"target", @"目标", nil, YES), NUM(@"dv", @"射击难度 DV", nil, NO, @"按距离：近处 13–15，远处 20 以上"),
-            NUM(@"defense_base", @"目标闪避基础值", nil, NO, @"近战或目标能闪避时填，填了就不用 DV"), NUM(@"target_sp", @"目标护甲值", @"7", NO, nil), luck, extra, FLAG(@"head", @"瞄准头部（-8，穿透伤害翻倍）", NO)]),
+        form(@"attack", @"角色攻击", @"攻击", @[pc, arms, field(@"target", @"目标", @"enemy", nil, NO, nil), NUM(@"dv", @"射击难度 DV", nil, NO, @"按距离：近处 13–15，远处 20 以上"),
+            NUM(@"defense_base", @"目标闪避基础值", nil, NO, @"近战或目标能闪避时填，填了就不用 DV"), NUM(@"target_sp", @"目标护甲值", nil, NO, @"登记过可留空"), luck, extra, FLAG(@"head", @"瞄准头部（-8，穿透伤害翻倍）", NO)]),
         form(@"npc_attack", @"敌人攻击", @"攻击", @[npc, TEXT(@"attack", @"武器", @"手枪", NO), NUM(@"base", @"攻击基础值", @"10", YES, nil), TEXT(@"damage", @"伤害", @"3D6", YES), target,
             NUM(@"dv", @"射击难度 DV", nil, NO, @"留空则由目标闪避"), FLAG(@"melee", @"近战武器（护甲减半）", NO), FLAG(@"head", @"瞄准头部", NO)]),
         form(@"apply_damage", @"伤害", @"造成伤害", @[pc, TEXT(@"damage", @"伤害", @"2D6", YES), FLAG(@"head", @"命中头部", NO), FLAG(@"ignore_armor", @"无视护甲", NO), why]),
@@ -263,7 +281,7 @@ static NSArray *formsFor(NSString *system, OD *sheet) {
         form(@"opposed_check", @"对抗", @"判定", @[pc, TEXT(@"name", @"角色的技能", @"隐匿", YES), npc, TEXT(@"npc_name", @"对手的技能", @"察觉", YES), NUM(@"npc_base", @"对手基础值", @"10", NO, nil),
             choose(@"attacker", @"主动方", @[@[@"character", @"角色"], @[@"npc", @"对手"]]), luck]),
         form(@"npc_check", @"NPC 检定", @"掷骰", @[TEXT(@"npc", @"NPC", nil, YES), TEXT(@"name", @"技能", nil, YES), NUM(@"base", @"基础值", @"10", NO, nil), NUM(@"dv", @"难度 DV", @"13", NO, nil), secret]),
-        roll, clue, scene, fight(@"每行一个，例如：安保 +6"),
+        roll, clue, scene, fight(@"每行一个，例如：安保 +6 30 7"),
     ];
     // 有规则书时，检定骰、成功条件和目标值按书里的填好
     OD *dice = TEXT(@"dice", @"检定骰", jtext(sheet, @"dice") ?: @"1D20", YES), *way = choose(@"compare", @"成功条件", @[@[@"at_least", @"总值不低于目标"], @[@"at_most", @"骰子不高于数值"]]);
@@ -275,7 +293,7 @@ static NSArray *formsFor(NSString *system, OD *sheet) {
         form(@"update_status", @"调整状态", @"应用", [@[pc, heal] arrayByAddingObjectsFromArray:change(@"如 法力 -3")]),
         form(@"rest", @"休息", @"全队充分休息", @[]),
         form(@"npc_check", @"NPC 检定", @"掷骰", @[TEXT(@"npc", @"NPC", nil, YES), TEXT(@"name", @"技能", nil, YES), NUM(@"value", @"数值", @"0", NO, nil), dice, way, goal, secret]),
-        roll, clue, scene, fight(@"每行一个，例如：守卫 +2"),
+        roll, clue, scene, fight(@"每行一个，例如：守卫 +2 12 1"),
     ];
 }
 /// 执行后保留的常用设置，其余一次性文字清空
@@ -294,10 +312,14 @@ static BOOL sticks(NSString *key) {
 - (NSArray *)people { return self.room.t.view.state.investigators; }
 - (NSArray *)arms {
     NSString *key = self.room.forms[[self path:@"character"]];
+    if (!key) key = self.room.forms[[self path:@"investigator"]];
     OD *who = First(self.people, ^BOOL(OD *s) { return [s[@"id"] isEqual:key]; }) ?: self.people[0];
     return [NSOrderedSet orderedSetWithArray:[Each(who[@"character"][@"weapons"], ^id(OD *w) { return w[@"name"]; }) arrayByAddingObject:@"徒手"]].array;
 }
+- (NSArray *)enemies { return Each(jarr(self.room.t.view.state.combat, @"order"), ^id(OD *c) { return jtext(c, @"seatId") ? nil : c[@"name"]; }); }
 - (NSString *)get:(OD *)f {
+    NSArray *foes = IS(f[@"kind"], "enemy") ? self.enemies : nil;
+    if (foes.count) { NSString *v = self.room.forms[[self path:f[@"key"]]]; return [foes containsObject:v] ? v : foes[0]; }
     return self.room.forms[[self path:f[@"key"]]] ?: (IS(f[@"kind"], "seat") ? self.people[0][@"id"] : IS(f[@"kind"], "weapon") ? self.arms[0] : f[@"def"]);
 }
 - (void)build {
@@ -317,6 +339,7 @@ static BOOL sticks(NSString *key) {
         else if (IS(kind, "to")) [self pick:label options:[@[@[@"", @"所有人"]] arrayByAddingObjectsFromArray:seats] value:v change:set];
         else if (IS(kind, "select")) [self pick:label options:f[@"options"] value:v change:set];
         else if (IS(kind, "weapon")) [self pick:label options:Each(self.arms, ^id(NSString *a) { return @[a, a]; }) value:v change:set];
+        else if (IS(kind, "enemy") && self.enemies.count) [self pick:label options:Each(self.enemies, ^id(NSString *a) { return @[a, a]; }) value:v change:set];
         else if (IS(kind, "area") || IS(kind, "npcs") || IS(kind, "list") || IS(kind, "map")) [self area:label value:v hint:hint max:4000 change:set];
         else {
             [self field:label value:v hint:hint.length > 9 || !hint.length ? (jbool(f, @"need") ? @"必填" : @"") : hint max:4000 change:set];
@@ -327,10 +350,13 @@ static BOOL sticks(NSString *key) {
     [self button:_form[@"go"] style:1 tap:^{ [me submit]; }];
 }
 - (OD *)enemy:(NSString *)line {
-    NSArray *g = [line fullGroups:@"(.+?)[ \\t:：,，]+([+-]?[0-9]{1,3})"];
-    if (!IS(self.room.t.system, "coc7")) return Obj(@"name", g ? g[1] : line, @"initiative", @(g ? [g[2] intValue] : 0), nil);
-    if (!g) Fail(@"“%@”缺少敏捷，写法例如：食尸鬼 65", line);
-    return Obj(@"name", g[1], @"dex", g[2], nil);
+    NSString *system = self.room.t.system, *gap = @"[ \\t:：,，/]+";
+    // 名字后面依次是先攻或敏捷、生命、护甲，后两项可以不写
+    NSArray *g = [line fullGroups:F(@"(.+?)%@([+-]?[0-9]{1,3})(?:%@([0-9]{1,4}))?(?:%@([0-9]{1,3}))?", gap, gap, gap)];
+    BOOL coc = IS(system, "coc7");
+    if (!g && coc) Fail(@"“%@”缺少敏捷，写法例如：食尸鬼 65 13 1", line);
+    if (!g) return Obj(@"name", line, @"initiative", @0, nil);
+    return Obj(@"name", g[1], coc ? @"dex" : @"initiative", @([g[2] intValue]), @"hp", [g[3] length] ? g[3] : nil, IS(system, "dnd5e") ? @"ac" : IS(system, "cpred") ? @"sp" : @"armor", [g[4] length] ? g[4] : nil, nil);
 }
 - (void)submit {
     [self.view endEditing:YES];
@@ -353,6 +379,7 @@ static BOOL sticks(NSString *key) {
             args[key] = m;
         } else if (v.length) args[key] = v;
     }
+    if (IS(_form[@"name"], "attack") && !jbool(args, @"reload") && !jtext(args, @"target")) Fail(@"请填写目标");
     PlayRoom *room = self.room;
     HostTable *host = room.host;
     NSString *name = _form[@"name"];
@@ -372,6 +399,21 @@ static BOOL sticks(NSString *key) {
     [room talk];
     [room run:^{ [host.session act:name args:args]; } done:nil];
 }
+- (void)enemy:(OD *)c {
+    __weak Tools *me = self;
+    NSString *who = c[@"id"], *name = c[@"name"];
+    void (^go)(NSString *, id) = ^(NSString *key, id v) { [me act:@"combat" args:Obj(@"action", @"update", @"target", who, key, v, nil)]; };
+    NSMutableArray *a = [NSMutableArray new];
+    if (jnum(c, @"hp")) [a addObject:@[@"调整生命", ^{
+        Prompt(name, @"受伤填负数，恢复填正数。直接改动，不算护甲。", @"-1", @"应用", ^(NSString *s) {
+            if (![s.trimmed matches:@"[+-]?[0-9]{1,3}"]) Fail(@"请填写整数，例如 -3");
+            go(@"hp", @(s.trimmed.intValue));
+        });
+    }]];
+    [a addObject:@[@"添加状态", ^{ Prompt(name, @"可以带轮数，例如：眩晕:2", @"", @"添加", ^(NSString *s) { if (!s.blank) go(@"add_conditions", @[Cut(s.trimmed, 40)]); }); }]];
+    for (NSString *s in jstrs(c, @"conditions")) [a addObject:@[F(@"解除“%@”", s), ^{ go(@"remove_conditions", @[s]); }]];
+    Menu(name, a, -1);
+}
 - (void)build {
     __weak Tools *me = self;
     HostTable *host = self.room.host;
@@ -380,6 +422,22 @@ static BOOL sticks(NSString *key) {
         [self head:@"战斗"];
         [self buttons:@[@[@"下一位", @1, ^{ [me act:@"combat" args:Obj(@"action", @"next", nil)]; }], @[@"结束战斗", @0, ^{ [me act:@"combat" args:Obj(@"action", @"end", nil)]; }]]];
     }
+    if (fighting) {
+        for (OD *c in host.view.state.combat[@"order"]) {
+            if (jtext(c, @"seatId")) continue;
+            NSString *name = c[@"name"], *marks = Join(Each(jarr(c, @"conditions"), ^id(NSString *s) { return FormatCondition(s, jget(c, @"conditionRounds")); }), @"、");
+            NSNumber *hp = jnum(c, @"hp");
+            [self link:name sub:Join(Where(@[hp ? F(@"生命 %@/%@", hp, jnum(c, @"hpMax")) : @"没有登记生命", jnum(c, @"armor") ? F(@"护甲 %@", c[@"armor"]) : @"", jstr(c, @"injury"), marks], ^BOOL(NSString *s) { return s.length > 0; }), @" · ")
+                tap:^{ [me enemy:c]; }];
+        }
+        [self foot:@"点敌人可以调整生命或状态。玩家只看到伤势，看不到具体数字。"];
+        [self button:@"敌人加入战斗" style:0 tap:^{
+            OD *f = First(formsFor(host.system, host.library.check), ^BOOL(OD *x) { return IS(x[@"name"], "combat"); });
+            KpForm *p = [[KpForm alloc] initWithTitle:@"敌人加入" room:me.room];
+            p.form = With(f, @"action", @"add", @"go", @"加入战斗", nil);
+            [me push:p];
+        }];
+    }
     [self head:nil];
     for (OD *f in formsFor(host.system, host.library.check)) [self link:f[@"label"] sub:nil tap:^{
         KpForm *p = [[KpForm alloc] initWithTitle:f[@"label"] room:me.room];
@@ -387,6 +445,8 @@ static BOOL sticks(NSString *key) {
         [me push:p];
     }];
     [self foot:@"与 AI KP 使用同一组动作，规则完全一致。结果显示在对话里。"];
+    [self head:nil];
+    [self link:@"本局设置" sub:@"随机表、安全边界、读图模型" tap:^{ [me push:SetupPage(me.room)]; }];
     if (coc) { [self head:nil]; [self button:@"新的一天" style:0 tap:^{ [me act:@"new_day" args:[OD new]]; }]; }
 }
 @end

@@ -5196,5 +5196,306 @@
     "vis": "public"
    }
   ]
- }
+ },
+ {
+  "fn": "logFor",
+  "in": {
+   "viewer": "kp",
+   "after": 0,
+   "log": [
+    {
+     "type": "combat",
+     "combat": {
+      "round": 1,
+      "turn": 0,
+      "order": [
+       { "id": "p1", "name": "沈砚秋", "dex": 60, "seatId": "p1" },
+       { "id": "npc0", "name": "食尸鬼", "dex": 65, "hp": 6, "hpMax": 13, "armor": 1, "headArmor": 1, "conditions": ["眩晕"], "conditionRounds": { "眩晕": 2 } },
+       { "id": "npc1", "name": "旧敌人", "dex": 40 }
+      ]
+     },
+     "id": "ec1",
+     "seq": 1,
+     "ts": 2000,
+     "by": "kp",
+     "vis": "public"
+    }
+   ]
+  },
+  "out": [
+   {
+    "type": "combat",
+    "combat": {
+     "round": 1,
+     "turn": 0,
+     "order": [
+      { "id": "p1", "name": "沈砚秋", "dex": 60, "seatId": "p1" },
+      { "id": "npc0", "name": "食尸鬼", "dex": 65, "hp": 6, "hpMax": 13, "armor": 1, "headArmor": 1, "conditions": ["眩晕"], "conditionRounds": { "眩晕": 2 } },
+      { "id": "npc1", "name": "旧敌人", "dex": 40 }
+     ]
+    },
+    "id": "ec1",
+    "seq": 1,
+    "ts": 2000,
+    "by": "kp",
+    "vis": "public"
+   }
+  ]
+ },
+ {
+  "fn": "logFor",
+  "in": {
+   "viewer": "p1",
+   "after": 0,
+   "log": [
+    {
+     "type": "combat",
+     "combat": {
+      "round": 1,
+      "turn": 0,
+      "order": [
+       { "id": "p1", "name": "沈砚秋", "dex": 60, "seatId": "p1" },
+       { "id": "npc0", "name": "食尸鬼", "dex": 65, "hp": 6, "hpMax": 13, "armor": 1, "headArmor": 1, "conditions": ["眩晕"], "conditionRounds": { "眩晕": 2 } },
+       { "id": "npc1", "name": "旧敌人", "dex": 40 }
+      ]
+     },
+     "id": "ec1",
+     "seq": 1,
+     "ts": 2000,
+     "by": "kp",
+     "vis": "public"
+    }
+   ]
+  },
+  "out": [
+   {
+    "type": "combat",
+    "combat": {
+     "round": 1,
+     "turn": 0,
+     "order": [
+      { "id": "p1", "name": "沈砚秋", "dex": 60, "seatId": "p1" },
+      { "id": "npc0", "name": "食尸鬼", "dex": 65, "injury": "重伤", "conditions": ["眩晕"], "conditionRounds": { "眩晕": 2 } },
+      { "id": "npc1", "name": "旧敌人", "dex": 40 }
+     ]
+    },
+    "id": "ec1",
+    "seq": 1,
+    "ts": 2000,
+    "by": "kp",
+    "vis": "public"
+   }
+  ]
+ },
+ {
+  "fn": "logFor",
+  "in": {
+   "viewer": "kp",
+   "after": 0,
+   "log": [
+    { "type": "handout", "handoutId": "h1", "title": "渡口时刻表", "caption": "泛黄的船票", "image": "data:image/jpeg;base64,AAAA", "id": "eh1", "seq": 1, "ts": 3000, "by": "kp", "vis": "public" },
+    { "type": "handout", "handoutId": "h2", "title": "密信", "caption": "只给甲", "image": "data:image/jpeg;base64,BBBB", "id": "eh2", "seq": 2, "ts": 3001, "by": "kp", "vis": { "seats": ["p1"] } }
+   ]
+  },
+  "out": [
+   { "type": "handout", "handoutId": "h1", "title": "渡口时刻表", "caption": "泛黄的船票", "image": "data:image/jpeg;base64,AAAA", "id": "eh1", "seq": 1, "ts": 3000, "by": "kp", "vis": "public" },
+   { "type": "handout", "handoutId": "h2", "title": "密信", "caption": "只给甲", "image": "data:image/jpeg;base64,BBBB", "id": "eh2", "seq": 2, "ts": 3001, "by": "kp", "vis": { "seats": ["p1"] } }
+  ]
+ },
+ {
+  "fn": "logFor",
+  "in": {
+   "viewer": "p1",
+   "after": 0,
+   "log": [
+    { "type": "handout", "handoutId": "h1", "title": "渡口时刻表", "caption": "泛黄的船票", "image": "data:image/jpeg;base64,AAAA", "id": "eh1", "seq": 1, "ts": 3000, "by": "kp", "vis": "public" },
+    { "type": "handout", "handoutId": "h2", "title": "密信", "caption": "只给甲", "image": "data:image/jpeg;base64,BBBB", "id": "eh2", "seq": 2, "ts": 3001, "by": "kp", "vis": { "seats": ["p1"] } }
+   ]
+  },
+  "out": [
+   { "type": "handout", "handoutId": "h1", "title": "渡口时刻表", "caption": "泛黄的船票", "image": "data:image/jpeg;base64,AAAA", "id": "eh1", "seq": 1, "ts": 3000, "by": "kp", "vis": "public" },
+   { "type": "handout", "handoutId": "h2", "title": "密信", "caption": "只给甲", "image": "data:image/jpeg;base64,BBBB", "id": "eh2", "seq": 2, "ts": 3001, "by": "kp", "vis": { "seats": ["p1"] } }
+  ]
+ },
+ {
+  "fn": "logFor",
+  "in": {
+   "viewer": "p2",
+   "after": 0,
+   "log": [
+    { "type": "handout", "handoutId": "h1", "title": "渡口时刻表", "caption": "泛黄的船票", "image": "data:image/jpeg;base64,AAAA", "id": "eh1", "seq": 1, "ts": 3000, "by": "kp", "vis": "public" },
+    { "type": "handout", "handoutId": "h2", "title": "密信", "caption": "只给甲", "image": "data:image/jpeg;base64,BBBB", "id": "eh2", "seq": 2, "ts": 3001, "by": "kp", "vis": { "seats": ["p1"] } }
+   ]
+  },
+  "out": [
+   { "type": "handout", "handoutId": "h1", "title": "渡口时刻表", "caption": "泛黄的船票", "image": "data:image/jpeg;base64,AAAA", "id": "eh1", "seq": 1, "ts": 3000, "by": "kp", "vis": "public" }
+  ]
+ },
+ {
+  "fn": "logFor",
+  "in": {
+   "log": [
+    {
+     "type": "status",
+     "seatId": "p1",
+     "set": {
+      "items": [
+       "怀表"
+      ],
+      "bag": [
+       {
+        "id": "怀表",
+        "name": "怀表",
+        "count": 1,
+        "note": "SECRET"
+       }
+      ]
+     },
+     "note": "",
+     "vis": "public",
+     "by": "p1",
+     "id": "a",
+     "seq": 1,
+     "ts": 1
+    },
+    {
+     "type": "stash",
+     "items": [
+      {
+       "id": "绳索",
+       "name": "绳索",
+       "count": 2
+      }
+     ],
+     "note": "甲放入 绳索×2",
+     "vis": "public",
+     "by": "p1",
+     "id": "b",
+     "seq": 2,
+     "ts": 2
+    }
+   ],
+   "viewer": "p2"
+  },
+  "out": [
+   {
+    "type": "status",
+    "seatId": "p1",
+    "set": {},
+    "note": "",
+    "vis": "public",
+    "by": "p1",
+    "id": "a",
+    "seq": 1,
+    "ts": 1
+   },
+   {
+    "type": "stash",
+    "items": [
+     {
+      "id": "绳索",
+      "name": "绳索",
+      "count": 2
+     }
+    ],
+    "note": "甲放入 绳索×2",
+    "vis": "public",
+    "by": "p1",
+    "id": "b",
+    "seq": 2,
+    "ts": 2
+   }
+  ]
+ },
+{
+  "fn": "logFor",
+  "in": {
+   "log": [
+    {
+     "type": "status",
+     "seatId": "p1",
+     "set": {
+      "items": [
+       "怀表"
+      ],
+      "bag": [
+       {
+        "id": "怀表",
+        "name": "怀表",
+        "count": 1,
+        "note": "SECRET"
+       }
+      ]
+     },
+     "note": "",
+     "vis": "public",
+     "by": "p1",
+     "id": "a",
+     "seq": 1,
+     "ts": 1
+    },
+    {
+     "type": "stash",
+     "items": [
+      {
+       "id": "绳索",
+       "name": "绳索",
+       "count": 2
+      }
+     ],
+     "note": "甲放入 绳索×2",
+     "vis": "public",
+     "by": "p1",
+     "id": "b",
+     "seq": 2,
+     "ts": 2
+    }
+   ],
+   "viewer": "p1"
+  },
+  "out": [
+   {
+    "type": "status",
+    "seatId": "p1",
+    "set": {
+     "items": [
+      "怀表"
+     ],
+     "bag": [
+      {
+       "id": "怀表",
+       "name": "怀表",
+       "count": 1,
+       "note": "SECRET"
+      }
+     ]
+    },
+    "note": "",
+    "vis": "public",
+    "by": "p1",
+    "id": "a",
+    "seq": 1,
+    "ts": 1
+   },
+   {
+    "type": "stash",
+    "items": [
+     {
+      "id": "绳索",
+      "name": "绳索",
+      "count": 2
+     }
+    ],
+    "note": "甲放入 绳索×2",
+    "vis": "public",
+    "by": "p1",
+    "id": "b",
+    "seq": 2,
+    "ts": 2
+   }
+  ]
+ },
+  {"fn": "logFor", "in": {"log": [{"type": "map", "mapId": "m1", "map": {"id": "m1", "title": "书房", "width": 3, "height": 2, "cellSize": 2, "unit": "码", "fog": "sight", "rows": ["..#", "~.."], "edges": [{"x": 1, "y": 0, "side": "w", "kind": "wall"}, {"x": 2, "y": 0, "side": "w", "kind": "door", "secret": true}, {"x": 2, "y": 1, "side": "n", "kind": "window"}], "labels": [{"x": 0, "y": 0, "text": "书桌"}, {"x": 0, "y": 0, "text": "SECRET", "secret": true}, {"x": 2, "y": 1, "text": "祭坛"}], "areas": [{"name": "前厅", "from": "A1", "to": "B1"}, {"name": "密室", "from": "C1", "to": "C2"}]}, "tokens": [{"id": "p1", "name": "林默", "x": 0, "y": 0, "seatId": "p1"}, {"id": "鬼", "name": "鬼", "x": 1, "y": 0, "speed": 9}, {"id": "伏", "name": "伏", "x": 0, "y": 0, "hidden": true}], "explored": "c0", "visible": "80", "tileHead": "H", "tiles": {"A1": "a", "C1": "c"}, "active": true, "note": "展开地图《书房》", "detail": "SECRET", "vis": "kp", "by": "kp", "id": "e1", "seq": 1, "ts": 1}, {"type": "map", "mapId": "m1", "tokens": [{"id": "p1", "name": "林默", "x": 0, "y": 0, "seatId": "p1"}, {"id": "鬼", "name": "鬼", "x": 2, "y": 0, "speed": 9}], "detail": "鬼 B1 → C1", "vis": "kp", "by": "kp", "id": "e2", "seq": 2, "ts": 2}], "viewer": "p1"}, "out": [{"type": "map", "mapId": "m1", "map": {"id": "m1", "title": "书房", "width": 3, "height": 2, "cellSize": 2, "unit": "码", "fog": "sight", "rows": ["..?", "???"], "edges": [{"x": 1, "y": 0, "side": "w", "kind": "wall"}, {"x": 2, "y": 0, "side": "w", "kind": "wall"}], "labels": [{"x": 0, "y": 0, "text": "书桌"}], "areas": [{"name": "前厅", "from": "A1", "to": "B1"}]}, "tokens": [{"id": "p1", "name": "林默", "x": 0, "y": 0, "seatId": "p1"}], "explored": "c0", "visible": "80", "tileHead": "H", "tiles": {"A1": "a"}, "active": true, "note": "展开地图《书房》", "vis": "public", "by": "kp", "id": "e1", "seq": 1, "ts": 1}]},
+  {"fn": "logFor", "in": {"log": [{"type": "map", "mapId": "m1", "map": {"id": "m1", "title": "书房", "width": 3, "height": 2, "cellSize": 2, "unit": "码", "fog": "sight", "rows": ["..#", "~.."], "edges": [{"x": 1, "y": 0, "side": "w", "kind": "wall"}, {"x": 2, "y": 0, "side": "w", "kind": "door", "secret": true}, {"x": 2, "y": 1, "side": "n", "kind": "window"}], "labels": [{"x": 0, "y": 0, "text": "书桌"}, {"x": 0, "y": 0, "text": "SECRET", "secret": true}, {"x": 2, "y": 1, "text": "祭坛"}], "areas": [{"name": "前厅", "from": "A1", "to": "B1"}, {"name": "密室", "from": "C1", "to": "C2"}]}, "tokens": [{"id": "p1", "name": "林默", "x": 0, "y": 0, "seatId": "p1"}, {"id": "鬼", "name": "鬼", "x": 1, "y": 0, "speed": 9}, {"id": "伏", "name": "伏", "x": 0, "y": 0, "hidden": true}], "explored": "c0", "visible": "80", "tileHead": "H", "tiles": {"A1": "a", "C1": "c"}, "active": true, "note": "展开地图《书房》", "detail": "SECRET", "vis": "kp", "by": "kp", "id": "e1", "seq": 1, "ts": 1}, {"type": "map", "mapId": "m1", "tokens": [{"id": "p1", "name": "林默", "x": 0, "y": 0, "seatId": "p1"}, {"id": "鬼", "name": "鬼", "x": 2, "y": 0, "speed": 9}], "detail": "鬼 B1 → C1", "vis": "kp", "by": "kp", "id": "e2", "seq": 2, "ts": 2}, {"type": "map", "mapId": "m1", "explored": "e0", "visible": "e0", "vis": "kp", "by": "kp", "id": "e3", "seq": 3, "ts": 3}, {"type": "retract", "fromSeq": 3, "vis": "public", "by": "kp", "id": "e4", "seq": 4, "ts": 4}, {"type": "map", "mapId": "m1", "explored": "e0", "visible": "e0", "vis": "kp", "by": "kp", "id": "e5", "seq": 5, "ts": 5}], "viewer": "spectator", "after": 2}, "out": [{"type": "map", "mapId": "m1", "map": {"id": "m1", "title": "书房", "width": 3, "height": 2, "cellSize": 2, "unit": "码", "fog": "sight", "rows": ["..#", "???"], "edges": [{"x": 1, "y": 0, "side": "w", "kind": "wall"}, {"x": 2, "y": 0, "side": "w", "kind": "wall"}, {"x": 2, "y": 1, "side": "n", "kind": "window"}], "labels": [{"x": 0, "y": 0, "text": "书桌"}], "areas": [{"name": "前厅", "from": "A1", "to": "B1"}]}, "tokens": [{"id": "p1", "name": "林默", "x": 0, "y": 0, "seatId": "p1"}, {"id": "鬼", "name": "鬼", "x": 2, "y": 0}], "explored": "e0", "visible": "e0", "tileHead": "H", "tiles": {"C1": "c"}, "vis": "public", "by": "kp", "id": "e3", "seq": 3, "ts": 3}, {"type": "retract", "fromSeq": 3, "vis": "public", "by": "kp", "id": "e4", "seq": 4, "ts": 4}, {"type": "map", "mapId": "m1", "map": {"id": "m1", "title": "书房", "width": 3, "height": 2, "cellSize": 2, "unit": "码", "fog": "sight", "rows": ["..#", "???"], "edges": [{"x": 1, "y": 0, "side": "w", "kind": "wall"}, {"x": 2, "y": 0, "side": "w", "kind": "wall"}, {"x": 2, "y": 1, "side": "n", "kind": "window"}], "labels": [{"x": 0, "y": 0, "text": "书桌"}], "areas": [{"name": "前厅", "from": "A1", "to": "B1"}]}, "tokens": [{"id": "p1", "name": "林默", "x": 0, "y": 0, "seatId": "p1"}, {"id": "鬼", "name": "鬼", "x": 2, "y": 0}], "explored": "e0", "visible": "e0", "tileHead": "H", "tiles": {"C1": "c"}, "vis": "public", "by": "kp", "id": "e5", "seq": 5, "ts": 5}]},
+  {"fn": "logFor", "in": {"log": [{"type": "map", "mapId": "m1", "map": {"id": "m1", "title": "书房", "width": 3, "height": 2, "cellSize": 2, "unit": "码", "fog": "sight", "rows": ["..#", "~.."], "edges": [{"x": 1, "y": 0, "side": "w", "kind": "wall"}, {"x": 2, "y": 0, "side": "w", "kind": "door", "secret": true}, {"x": 2, "y": 1, "side": "n", "kind": "window"}], "labels": [{"x": 0, "y": 0, "text": "书桌"}, {"x": 0, "y": 0, "text": "SECRET", "secret": true}, {"x": 2, "y": 1, "text": "祭坛"}], "areas": [{"name": "前厅", "from": "A1", "to": "B1"}, {"name": "密室", "from": "C1", "to": "C2"}]}, "tokens": [{"id": "p1", "name": "林默", "x": 0, "y": 0, "seatId": "p1"}, {"id": "鬼", "name": "鬼", "x": 1, "y": 0, "speed": 9}, {"id": "伏", "name": "伏", "x": 0, "y": 0, "hidden": true}], "explored": "c0", "visible": "80", "tileHead": "H", "tiles": {"A1": "a", "C1": "c"}, "active": true, "note": "展开地图《书房》", "detail": "SECRET", "vis": "kp", "by": "kp", "id": "e1", "seq": 1, "ts": 1}, {"type": "map", "mapId": "", "vis": "kp", "by": "kp", "id": "e2", "seq": 2, "ts": 2, "note": "收起地图", "detail": "SECRET"}], "viewer": "p1", "after": 1}, "out": [{"type": "map", "mapId": "", "vis": "public", "by": "kp", "id": "e2", "seq": 2, "ts": 2, "note": "收起地图"}]}
 ]

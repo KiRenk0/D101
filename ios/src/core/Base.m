@@ -56,6 +56,8 @@ NSString *Try(void (^body)(void)) {
     return [_keys countByEnumeratingWithState:s objects:b count:n];
 }
 - (void)setObject:(id)v forKey:(id<NSCopying>)k {
+    // 写入 nil 等于去掉这个键，与 With 相同
+    if (!v) { [self removeObjectForKey:(id)k]; return; }
     if (!_map[k]) [_keys addObject:[(id)k copy]];
     _map[k] = v;
 }

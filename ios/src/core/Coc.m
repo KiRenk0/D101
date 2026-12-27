@@ -1,4 +1,5 @@
 #import "Coc.h"
+#import "Bag.h"
 #import "Rpg.h"
 
 // ---------- 骰子 ----------
@@ -384,7 +385,8 @@ OD *CharacterFrom(id x) {
         @"gender", jstr(x, @"gender"), @"residence", jstr(x, @"residence"), @"birthplace", jstr(x, @"birthplace"), @"era", jget(x, @"era") ? jstr(x, @"era") : @"1920s",
         @"attrs", a, @"luck", @(jintOr(x, @"luck", 50)), @"hp", @(jint(x, @"hp")), @"mp", @(jint(x, @"mp")), @"san", @(jint(x, @"san")),
         @"hpMax", jnum(x, @"hpMax"), @"mpMax", jnum(x, @"mpMax"), @"skills", ints(x, @"skills"), @"weapons", Each(jarr(x, @"weapons"), ^id(id w) { return WeaponFrom(w); }),
-        @"items", jstrs(x, @"items"), @"cash", jstr(x, @"cash"), @"backstory", jstr(x, @"backstory"), @"avatar", jtext(x, @"avatar"), @"source", jtext(x, @"source") ?: @"manual",
+        @"items", jstrs(x, @"items"), @"bag", jget(x, @"bag"), @"carryMax", jnum(x, @"carryMax"),
+        @"cash", jstr(x, @"cash"), @"backstory", jstr(x, @"backstory"), @"avatar", jtext(x, @"avatar"), @"source", jtext(x, @"source") ?: @"manual",
         @"system", [system isEqual:@"coc7"] ? nil : system, @"rpg", jget(x, @"rpg") ? RpgSheetFrom(x[@"rpg"]) : nil,
         @"settled", jget(x, @"settled") ? Each(jarr(x, @"settled"), ^id(id r) {
             NSArray *lines = Each(jarr(r, @"lines"), ^id(id l) { return Obj(@"skill", jstr(l, @"skill"), @"roll", @(jint(l, @"roll")), @"before", @(jint(l, @"before")), @"after", @(jint(l, @"after")), nil); });
@@ -409,7 +411,8 @@ OD *Validated(NSDictionary *x) {
     need([c[@"weapons"] count] <= 30, @"武器");
     for (OD *w in c[@"weapons"]) need(jstr(w, @"name").length <= 60 && jstr(w, @"skill").length <= 40 && jstr(w, @"damage").length <= 60 && jstr(w, @"range").length <= 30 &&
         jstr(w, @"attacks").length <= 20 && jstr(w, @"ammo").length <= 20 && jstr(w, @"malfunction").length <= 10, @"武器");
-    need([c[@"items"] count] <= 100 && text(@"cash", 200), @"物品");
+    need([c[@"items"] count] <= 100 && text(@"cash", 200) && BagValid(c[@"bag"]), @"物品");
+    need(!jget(x, @"carryMax") || (jnum(c, @"carryMax") && jdbl(c, @"carryMax") >= 0 && jdbl(c, @"carryMax") <= 99999), @"负重上限");
     for (NSString *s in c[@"items"]) need(s.length <= 200, @"物品");
     need(text(@"backstory", 20000), @"背景");
     need([SystemOf(c) isEqual:@"coc7"] ? !c[@"rpg"] : c[@"rpg"] && jint(c, @"hpMax") > 0 && RpgSheetValid(c[@"rpg"]), @"规则数据");
@@ -439,7 +442,8 @@ OD *CharacterCreate(NSString *name, NSDictionary *attrs, int age, NSDictionary *
 OD *StatusFrom(id s) {
     return Obj(@"hp", @(jint(s, @"hp")), @"mp", @(jint(s, @"mp")), @"san", @(jint(s, @"san")), @"luck", @(jint(s, @"luck")), @"majorWound", Bool(jbool(s, @"majorWound")),
         @"life", jtext(s, @"life") ?: @"ok", @"sanity", jtext(s, @"sanity") ?: @"ok", @"dayStartSan", @(jint(s, @"dayStartSan")), @"sanLostToday", @(jint(s, @"sanLostToday")),
-        @"conditions", jstrs(s, @"conditions"), @"skills", ints(s, @"skills"), @"ticked", jstrs(s, @"ticked"), @"items", jstrs(s, @"items"),
+        @"conditions", jstrs(s, @"conditions"), @"conditionRounds", jget(s, @"conditionRounds") ? ints(s, @"conditionRounds") : nil,
+        @"ammo", jget(s, @"ammo") ? ints(s, @"ammo") : nil, @"skills", ints(s, @"skills"), @"ticked", jstrs(s, @"ticked"), @"items", jstrs(s, @"items"), @"bag", jget(s, @"bag"),
         @"rpg", jget(s, @"rpg") ? RpgStateFrom(s[@"rpg"]) : nil, nil);
 }
 
@@ -452,7 +456,7 @@ OD *InitialStatus(NSDictionary *c) {
         for (id r in jarr(c[@"rpg"], @"resources")) res[jstr(r, @"name")] = @(jint(r, @"cur"));
         rpg = RpgStateFrom(Obj(@"resources", res, nil));
     }
-    return StatusFrom(Obj(@"hp", @(hp), @"mp", @(jint(c, @"mp")), @"san", @(jint(c, @"san")), @"luck", @(jint(c, @"luck")), @"dayStartSan", @(jint(c, @"san")), @"items", jarr(c, @"items"),
+    return StatusFrom(Obj(@"hp", @(hp), @"mp", @(jint(c, @"mp")), @"san", @(jint(c, @"san")), @"luck", @(jint(c, @"luck")), @"dayStartSan", @(jint(c, @"san")), @"items", jarr(c, @"items"), @"bag", jget(c, @"bag"),
         @"majorWound", Bool([system isEqual:@"cpred"] && hp > 0 && hp * 2 < jint(DerivedOf(c), @"hpMax")),
         @"life", ![system isEqual:@"coc7"] && hp == 0 ? @"unconscious" : @"ok", @"rpg", rpg, nil));
 }
@@ -477,17 +481,6 @@ NSString *WeaponDamage(NSDictionary *c, NSString *damage) {
 static int merge(int latest, int before, int now, int max) {
     return now == before ? latest : latest == before ? now : Clamp(latest + now - before, 0, MAX(max, MAX(latest, now)));
 }
-static NSArray *mergeItems(NSArray *latest, NSArray *before, NSArray *now) {
-    if ([latest isEqual:before]) return now;
-    NSMutableArray *result = [latest mutableCopy], *gained = [now mutableCopy];
-    for (NSString *x in before) {
-        NSUInteger i = [gained indexOfObject:x], j = [result indexOfObject:x];
-        if (i != NSNotFound) [gained removeObjectAtIndex:i];
-        else if (j != NSNotFound) [result removeObjectAtIndex:j];
-    }
-    return [result arrayByAddingObjectsFromArray:gained];
-}
-
 /// 卡上这一局的结算记录
 static OD *settledIn(NSDictionary *c, NSString *game) { return game.length ? First(jarr(c, @"settled"), ^BOOL(OD *x) { return [x[@"game"] isEqual:game]; }) : nil; }
 
@@ -508,8 +501,7 @@ OD *Settle(NSDictionary *start, NSDictionary *s, Rng rng, NSDictionary *latest, 
         NSArray *lines = [jarr(last, @"lines") arrayByAddingObjectsFromArray:added];
         return [rest arrayByAddingObject:Obj(@"game", game, @"status", StatusFrom(With(s, @"ticked", [jstrs(from, @"ticked") arrayByAddingObjectsFromArray:more], nil)), @"lines", lines.count ? lines : nil, nil)];
     };
-    OD *next = With(c, @"hp", @(hp), @"luck", @(merge(jint(c, @"luck"), jint(from, @"luck"), jint(s, @"luck"), 99)),
-        @"items", mergeItems(jstrs(c, @"items"), jstrs(from, @"items"), jstrs(s, @"items")), nil);
+    OD *next = With(BagSettle(c, from, s), @"hp", @(hp), @"luck", @(merge(jint(c, @"luck"), jint(from, @"luck"), jint(s, @"luck"), 99)), nil);
     if (jget(c, @"rpg")) {
         OD *rpg = c[@"rpg"], *now = jmap(jget(s, @"rpg"), @"resources"), *was = jmap(jget(from, @"rpg"), @"resources");
         NSArray *res = Each(rpg[@"resources"], ^id(OD *r) {

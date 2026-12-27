@@ -1,7 +1,11 @@
 // 逐条运行 shared/spec 里的标准用例，保证与 Windows、Android 两端行为一致。
 // 用法：AICOC_DATA=数据目录 spec 用例目录
+#import "Bag.h"
+#import "Battle.h"
 #import "Coc.h"
+#import "Desk.h"
 #import "Events.h"
+#import "Fight.h"
 #import "Files.h"
 #import "Import.h"
 #import "Llm.h"
@@ -13,6 +17,9 @@
 static NSString *S(id x, NSString *k) { return jstr(x, k); }
 static id orNull(id x) { return x ?: [NSNull null]; }
 static id shown(OD *t) { return Obj(@"result", t, @"text", TestDescribe(t), nil); }
+
+/// 正在跑的用例文件
+static NSString *file;
 
 static id run(NSString *fn, id x, Rng r) {
 #define ON(name) if ([fn isEqual:@name])
@@ -142,6 +149,14 @@ static id run(NSString *fn, id x, Rng r) {
     }
     ON("visibleSeqs") return Each(VisibleLog(x[@"log"], S(x, @"viewer")), ^id(OD *e) { return e[@"seq"]; });
     ON("logFor") return LogForDevice(x[@"log"], S(x, @"viewer"), jint(x, @"after"));
+    ON("enemyInjury") return EnemyInjury(jint(x, @"hp"), jint(x, @"hpMax"));
+    ON("cocDamage") return CocDamage(S(x, @"expr"), S(x, @"db"), jbool(x, @"extreme"), jbool(x, @"impale"), r);
+    ON("cocFirearm") return CocFirearm(jint(x, @"skill"), S(x, @"difficulty"), jint(x, @"bonus"), jint(x, @"malfunction"), S(x, @"mode"), jint(x, @"shots"), r);
+    ON("rollMadness") return RollMadness(r);
+    ON("tickConditions") return TickConditions(x[@"conditions"], x[@"rounds"]);
+    if ([fn hasPrefix:@"bag"]) return BagSpec(fn, x, r);
+    if ([fn hasPrefix:@"desk"]) return DeskSpec(fn, x, r);
+    if ([file isEqual:@"map.json"]) return BattleSpec(fn, x, r);
     [NSException raise:@"Spec" format:@"没有对应的实现"];
     return nil;
 }
@@ -205,6 +220,9 @@ int main(int argc, char **argv) {
         int bad = 0;
         for (NSString *name in [[[NSFileManager defaultManager] contentsOfDirectoryAtPath:dir error:NULL] sortedArrayUsingSelector:@selector(compare:)]) {
             if (![name.pathExtension isEqual:@"json"]) continue;
+            // 行动灵感没有移植到经典版
+            if ([name isEqual:@"ideas.json"]) { puts("ideas.json 跳过（经典版没有这项功能）"); continue; }
+            file = name;
             NSArray *cases = JsonParseKeepingNull([NSData dataWithContentsOfFile:[dir stringByAppendingPathComponent:name]]);
             CFAbsoluteTime t = CFAbsoluteTimeGetCurrent();
             int failed = 0;
