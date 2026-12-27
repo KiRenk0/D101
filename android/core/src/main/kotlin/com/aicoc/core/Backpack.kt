@@ -52,6 +52,8 @@ object Backpack {
     const val MAX_COUNT = 9999
 
     private val gear: Map<String, List<GearInfo>> by lazy { json.decodeFromString(GameData.text("items.json")) }
+    private val gearExactDnd: Map<String, GearInfo> by lazy { gear["dnd5e"].orEmpty().associateBy { it.name } }
+    private val gearExactCommon: Map<String, GearInfo> by lazy { gear["common"].orEmpty().associateBy { it.name } }
     private val stack = Regex("^(.*[^ \\t\\u3000])(?:[ \\t\\u3000]*×[ \\t\\u3000]*|[ \\t\\u3000]+[xX*][ \\t\\u3000]*)([1-9][0-9]{0,3})$")
     private val digits = Regex("[0-9.]+")
 
@@ -92,10 +94,23 @@ object Backpack {
             known[i] = near.copy(count = count ?: 1)
             left.remove(near)
         }
-        val result = mutableListOf<BagItem>()
+        val result = ArrayList<BagItem>(items.size)
+        val usedIds = HashSet<String>(items.size * 2)
+        for (k in known) if (k != null) usedIds += k.id
         for (i in items.indices) {
             if (items[i].isBlank()) continue
-            result += known[i] ?: parse(items[i]).let { (name, count) -> BagItem(unique(known.filterNotNull() + result, name), name, count ?: 1) }
+            val existing = known[i]
+            if (existing != null) result += existing
+            else {
+                val (name, count) = parse(items[i])
+                var id = name
+                if (!usedIds.add(id)) {
+                    var n = 2
+                    while (!usedIds.add("$name#$n")) n++
+                    id = "$name#$n"
+                }
+                result += BagItem(id, name, count ?: 1)
+            }
         }
         return tidy(result)
     }
@@ -224,9 +239,10 @@ object Backpack {
 
     /** 物品表里名称相同的一项；没有时取名称包含的最长一项。 */
     fun known(system: RuleSystem, name: String): GearInfo? {
+        val exact = if (system == RuleSystem.Dnd5e) gearExactDnd else gearExactCommon
+        exact[name]?.let { return it }
         var best: GearInfo? = null
         for (g in gear[if (system == RuleSystem.Dnd5e) "dnd5e" else "common"].orEmpty()) {
-            if (g.name == name) return g
             if (g.name in name && g.name.length > (best?.name?.length ?: 0)) best = g
         }
         return best

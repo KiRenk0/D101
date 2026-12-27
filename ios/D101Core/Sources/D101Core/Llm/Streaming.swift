@@ -12,17 +12,30 @@ public final class SseParser {
     }
 
     public func push(_ chunk: String) {
-        for ch in chunk.unicodeScalars {
-            if ch == "\n" && afterCr {
+        let utf8 = chunk.utf8
+        var i = utf8.startIndex
+        let end = utf8.endIndex
+        while i < end {
+            if afterCr {
                 afterCr = false
-                continue
+                if utf8[i] == 10 {
+                    i = utf8.index(after: i)
+                    continue
+                }
             }
-            afterCr = (ch == "\r")
-            if ch == "\r" || ch == "\n" {
-                endLine()
-            } else {
-                line.unicodeScalars.append(ch)
+            var j = i
+            while j < end {
+                let b = utf8[j]
+                if b == 13 || b == 10 { break }
+                j = utf8.index(after: j)
             }
+            if j > i {
+                line += String(decoding: utf8[i..<j], as: UTF8.self)
+            }
+            if j == end { break }
+            afterCr = (utf8[j] == 13)
+            endLine()
+            i = utf8.index(after: j)
         }
     }
 
@@ -121,6 +134,11 @@ public final class ToolBlockFilter {
     }
 
     public func push(_ t: String) {
+        if t.isEmpty { return }
+        if !inside && buf.isEmpty && !t.utf8.contains(96) {
+            output(t)
+            return
+        }
         buf += t
         while true {
             if inside {

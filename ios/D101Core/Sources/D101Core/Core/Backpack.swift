@@ -89,6 +89,16 @@ public enum Backpack {
             fatalError("读取内嵌 items.json 失败：\(error)")
         }
     }()
+    private static let gearExactDnd: [String: GearInfo] = {
+        var map: [String: GearInfo] = [:]
+        for g in gear["dnd5e"] ?? [] where map[g.name] == nil { map[g.name] = g }
+        return map
+    }()
+    private static let gearExactCommon: [String: GearInfo] = {
+        var map: [String: GearInfo] = [:]
+        for g in gear["common"] ?? [] where map[g.name] == nil { map[g.name] = g }
+        return map
+    }()
     private static let stackRx = Rx.make("(.*[^ \\t\\u3000])(?:[ \\t\\u3000]*×[ \\t\\u3000]*|[ \\t\\u3000]+[xX*][ \\t\\u3000]*)([1-9][0-9]{0,3})")
     private static let digitsRx = Rx.make("[0-9.]+")
 
@@ -133,12 +143,21 @@ public enum Backpack {
             }
         }
         var result: [BagItem] = []
+        result.reserveCapacity(items.count)
+        var usedIds = Set<String>(minimumCapacity: items.count * 2)
+        for k in known { if let k { usedIds.insert(k.id) } }
         for i in items.indices where !blank(items[i]) {
             if let x = known[i] {
                 result.append(x)
             } else {
                 let p = parse(items[i])
-                result.append(BagItem(id: unique(known.compactMap { $0 } + result, p.name), name: p.name, count: p.count ?? 1))
+                var id = p.name
+                if !usedIds.insert(id).inserted {
+                    var n = 2
+                    while !usedIds.insert("\(p.name)#\(n)").inserted { n += 1 }
+                    id = "\(p.name)#\(n)"
+                }
+                result.append(BagItem(id: id, name: p.name, count: p.count ?? 1))
             }
         }
         return tidy(result)
@@ -306,9 +325,10 @@ public enum Backpack {
 
     /// 物品表里名称相同的一项；没有时取名称包含的最长一项。
     public static func known(_ system: RuleSystem, _ name: String) -> GearInfo? {
+        let exact = system == .dnd5e ? gearExactDnd : gearExactCommon
+        if let hit = exact[name] { return hit }
         var best: GearInfo?
         for g in gear[system == .dnd5e ? "dnd5e" : "common"] ?? [] {
-            if g.name == name { return g }
             if name.contains(g.name) && g.name.count > (best?.name.count ?? 0) { best = g }
         }
         return best

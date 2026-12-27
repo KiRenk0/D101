@@ -40,7 +40,11 @@ import javax.crypto.spec.GCMParameterSpec
 
 /** 自带的 SQLite。系统数据库单行不能超过 2 MB，放不下长模组。由 Store 负责加锁。 */
 class BundledSql(path: String) : Sql {
-    private val c = BundledSQLiteDriver().open(path)
+    private val c = BundledSQLiteDriver().open(path).also { conn ->
+        for (p in listOf("PRAGMA journal_mode=WAL", "PRAGMA synchronous=NORMAL", "PRAGMA temp_store=MEMORY", "PRAGMA cache_size=-16000")) {
+            conn.prepare(p).use { it.step() }
+        }
+    }
 
     private fun SQLiteStatement.bind(args: Array<out Any>) = args.forEachIndexed { i, a -> if (a is Long) bindLong(i + 1, a) else bindText(i + 1, a as String) }
 
@@ -49,6 +53,9 @@ class BundledSql(path: String) : Sql {
             it.bind(args)
             it.step()
         }
+        val t = sql.trimStart()
+        val needsChanges = t.startsWith("UPDATE", ignoreCase = true) || t.startsWith("DELETE", ignoreCase = true)
+        if (!needsChanges) return 0
         return c.prepare("SELECT changes()").use {
             it.step()
             it.getLong(0).toInt()
@@ -199,10 +206,18 @@ fun makeAvatar(data: ByteArray): String {
     return "data:image/jpeg;base64,${Base64.encodeToString(bytes, Base64.NO_WRAP)}"
 }
 
-fun decodeAvatar(url: String): Bitmap? = try {
-    Base64.decode(url.substringAfter("base64,", ""), Base64.DEFAULT).let { BitmapFactory.decodeByteArray(it, 0, it.size) }
-} catch (_: IllegalArgumentException) {
-    null
+private val avatarCache = android.util.LruCache<String, Bitmap>(64)
+
+fun decodeAvatar(url: String): Bitmap? {
+    if (url.isEmpty()) return null
+    avatarCache.get(url)?.let { return it }
+    val bmp = try {
+        Base64.decode(url.substringAfter("base64,", ""), Base64.DEFAULT).let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+    if (bmp != null) avatarCache.put(url, bmp)
+    return bmp
 }
 
 /** 缩放并压缩手书图片（保持长宽比，长边最多 1600px），返回 data:image/jpeg;base64,... */

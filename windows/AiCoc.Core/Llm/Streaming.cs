@@ -13,17 +13,28 @@ public sealed class SseParser(Action<string> onData)
 
     public void Push(ReadOnlySpan<char> chunk)
     {
-        foreach (var c in chunk)
+        var i = 0;
+        var len = chunk.Length;
+        while (i < len)
         {
-            // \r\n 算一次换行，即使两个字符分在两块里
-            if (c == '\n' && _afterCr)
+            if (_afterCr && chunk[i] == '\n')
             {
                 _afterCr = false;
+                i++;
                 continue;
             }
-            _afterCr = c == '\r';
-            if (c is '\r' or '\n') EndLine();
-            else _line.Append(c);
+            _afterCr = false;
+            var next = chunk[i..].IndexOfAny('\r', '\n');
+            if (next < 0)
+            {
+                _line.Append(chunk[i..]);
+                return;
+            }
+            if (next > 0) _line.Append(chunk.Slice(i, next));
+            var sep = chunk[i + next];
+            _afterCr = sep == '\r';
+            i += next + 1;
+            EndLine();
         }
     }
 
@@ -105,7 +116,14 @@ public sealed class ToolBlockFilter(Action<string> output)
 
     public void Push(string t)
     {
-        _buf += t;
+        if (t.Length == 0) return;
+        // 快速直通：未在代码块内且无缓冲且不含反引号时零分配透传
+        if (!_inside && _buf.Length == 0 && t.IndexOf('`') < 0)
+        {
+            output(t);
+            return;
+        }
+        _buf = _buf.Length == 0 ? t : _buf + t;
         while (true)
         {
             if (_inside)

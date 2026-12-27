@@ -66,20 +66,31 @@ data class MapEvent(
 
 /** 一组格子写成文字：每行每四格一个十六进制字符。空串表示全部。 */
 object CellSet {
+    private val HEX = "0123456789abcdef".toCharArray()
+
     fun encode(width: Int, height: Int, has: (Cell) -> Boolean): String {
-        val sb = StringBuilder()
+        val span = (width + 3) ushr 2
+        val chars = CharArray(height * span)
+        var pos = 0
         for (y in 0 until height) for (x in 0 until width step 4) {
             var v = 0
-            for (i in 0 until 4) v = v * 2 + if (x + i < width && has(Cell(x + i, y))) 1 else 0
-            sb.append("0123456789abcdef"[v])
+            for (i in 0 until 4) v = (v shl 1) or if (x + i < width && has(Cell(x + i, y))) 1 else 0
+            chars[pos++] = HEX[v]
         }
-        return sb.toString()
+        return String(chars)
+    }
+
+    private fun hexVal(c: Char): Int = when (c) {
+        in '0'..'9' -> c - '0'
+        in 'a'..'f' -> c - 'a' + 10
+        in 'A'..'F' -> c - 'A' + 10
+        else -> 0
     }
 
     fun has(set: String, width: Int, x: Int, y: Int): Boolean {
         if (set.isEmpty()) return true
-        val i = y * ((width + 3) / 4) + x / 4
-        return i < set.length && ((set[i].digitToIntOrNull(16) ?: 0) shr (3 - x % 4) and 1) == 1
+        val i = y * ((width + 3) ushr 2) + (x ushr 2)
+        return i in set.indices && ((hexVal(set[i]) shr (3 - (x and 3))) and 1) == 1
     }
 }
 
@@ -171,28 +182,63 @@ data class MapState(
     }
 }
 
-/** 把只给 KP 的地图事件换成玩家能看的版本。全队共享视野，所以每名玩家看到的相同。 */
-object MapFog {
+/** 增量追踪 MapFog.party 状态，避免每次同步从头重放地图。 */
+class MapFogTracker {
     private class Past(val seq: Int, val active: String, val maps: Map<String, MapState>)
 
-    /** 按完整日志（含已撤回的和撤回本身）推算，只返回序号大于 after 的。 */
-    fun party(log: List<GameEvent>, after: Int = 0): List<MapEvent> {
-        val result = mutableListOf<MapEvent>()
-        // 每个仍然有效的地图事件之后的样子。撤回时退回去，之后揭开的格子会重新发送
-        val past = arrayListOf(Past(0, "", emptyMap()))
-        for (e in log) {
-            if (e is RetractEvent) while (past.size > 1 && past.last().seq >= e.fromSeq) past.removeAt(past.size - 1)
-            if (e !is MapEvent) continue
-            val top = past.last()
-            val old = top.maps[e.mapId]
-            val next = if (e.mapId.isEmpty()) null else MapState.apply(old, e)
-            past += Past(e.seq, if (e.mapId.isEmpty()) "" else if (e.active) e.mapId else top.active, if (next == null) top.maps else top.maps + (e.mapId to next))
-            if (e.seq > after) show(e, old, next, top.active)?.let { result += it }
+    private val past = arrayListOf(Past(0, "", emptyMap()))
+    private val party = ArrayList<MapEvent>()
+    private var processed = 0
+
+    fun feed(log: List<GameEvent>) {
+        if (log.size < processed) {
+            past.clear()
+            past += Past(0, "", emptyMap())
+            party.clear()
+            processed = 0
         }
-        return result
+        for (i in processed until log.size) {
+            val ev = log[i]
+            if (ev is RetractEvent) {
+                while (past.size > 1 && past.last().seq >= ev.fromSeq) past.removeAt(past.size - 1)
+                continue
+            }
+            if (ev !is MapEvent) continue
+            val top = past.last()
+            val old = top.maps[ev.mapId]
+            val next = if (ev.mapId.isEmpty()) null else MapState.apply(old, ev)
+            past += Past(ev.seq, if (ev.mapId.isEmpty()) "" else if (ev.active) ev.mapId else top.active, if (next == null) top.maps else top.maps + (ev.mapId to next))
+            MapFog.show(ev, old, next, top.active)?.let { party += it }
+        }
+        processed = log.size
     }
 
-    private fun show(e: MapEvent, old: MapState?, next: MapState?, active: String): MapEvent? {
+    fun after(after: Int): List<MapEvent> {
+        if (party.isEmpty()) return emptyList()
+        var start = 0
+        if (after > 0) {
+            var lo = 0
+            var hi = party.size
+            while (lo < hi) {
+                val mid = (lo + hi) ushr 1
+                if (party[mid].seq <= after) lo = mid + 1 else hi = mid
+            }
+            start = lo
+        }
+        return if (start >= party.size) emptyList() else party.subList(start, party.size).toList()
+    }
+}
+
+/** 把只给 KP 的地图事件换成玩家能看的版本。全队共享视野，所以每名玩家看到的相同。 */
+object MapFog {
+    /** 按完整日志（含已撤回的和撤回本身）推算，只返回序号大于 after 的。 */
+    fun party(log: List<GameEvent>, after: Int = 0): List<MapEvent> {
+        val tracker = MapFogTracker()
+        tracker.feed(log)
+        return tracker.after(after)
+    }
+
+    internal fun show(e: MapEvent, old: MapState?, next: MapState?, active: String): MapEvent? {
         if (next == null) return if (active.isEmpty()) null else e.copy(vis = Visibility.Public, detail = null)
         val now = next.public()
         // 只有新探索的和换过图的格子才带小图

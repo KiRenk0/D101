@@ -68,7 +68,34 @@ internal sealed class MapCanvas : ZoomCanvas
         };
     }
 
-    private static Brush Shade(byte alpha) => new SolidColorBrush(Color.FromArgb(alpha, 12, 12, 16));
+    private static readonly Dictionary<byte, Brush> ShadeCache = [];
+
+    private static Brush Shade(byte alpha)
+    {
+        if (ShadeCache.TryGetValue(alpha, out var cached)) return cached;
+        var b = new SolidColorBrush(Color.FromArgb(alpha, 12, 12, 16));
+        b.Freeze();
+        ShadeCache[alpha] = b;
+        return b;
+    }
+
+    private static void DrawMergedRows(DrawingContext dc, int width, int height, Brush brush, Func<int, int, bool> match)
+    {
+        for (var y = 0; y < height; y++)
+        {
+            var start = -1;
+            for (var x = 0; x <= width; x++)
+            {
+                var on = x < width && match(x, y);
+                if (on && start < 0) start = x;
+                else if (!on && start >= 0)
+                {
+                    dc.DrawRectangle(brush, null, new(start * Unit, y * Unit, (x - start) * Unit, Unit));
+                    start = -1;
+                }
+            }
+        }
+    }
 
     /// <summary>格子中心在画布上的位置，界面测试用。</summary>
     public Point ToScreen(Cell c) => ToOuter(new((c.X + 0.5) * Unit, (c.Y + 0.5) * Unit));
@@ -104,23 +131,20 @@ internal sealed class MapCanvas : ZoomCanvas
         var rough = Fade("Mark", picture ? 0.18 : 0.28);
         var block = Fade("Muted", picture ? 0.25 : 0.5);
         var grid = new Pen(Fade("Line", picture ? 0.6 : 0.9), 1);
+        grid.Freeze();
         for (var x = 0; x <= m.Width; x++) dc.DrawLine(grid, new(x * Unit, 0), new(x * Unit, m.Height * Unit));
         for (var y = 0; y <= m.Height; y++) dc.DrawLine(grid, new(0, y * Unit), new(m.Width * Unit, y * Unit));
+        DrawMergedRows(dc, m.Width, m.Height, solid, (x, y) => m.Rows[y][x] == BattleMap.Solid);
+        DrawMergedRows(dc, m.Width, m.Height, rough, (x, y) => m.Rows[y][x] == BattleMap.Rough);
         for (var y = 0; y < m.Height; y++)
             for (var x = 0; x < m.Width; x++)
-            {
-                var c = new Cell(x, y);
-                switch (m.Rows[y][x])
-                {
-                    case BattleMap.Solid: dc.DrawRectangle(solid, null, RectOf(c)); break;
-                    case BattleMap.Rough: dc.DrawRectangle(rough, null, RectOf(c)); break;
-                    case BattleMap.Obstacle: dc.DrawRoundedRectangle(block, null, Rect.Inflate(RectOf(c), -6, -6), 5, 5); break;
-                }
-            }
+                if (m.Rows[y][x] == BattleMap.Obstacle)
+                    dc.DrawRoundedRectangle(block, null, Rect.Inflate(RectOf(new(x, y)), -6, -6), 5, 5);
         var wall = new Pen(ink, 5) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
-        var door = new Pen(Res("Mark"), 8);
-        var window = new Pen(Res("Accent"), 4) { DashStyle = DashStyles.Dash };
-        var secret = new Pen(Res("Danger"), 6) { DashStyle = DashStyles.Dot };
+        var door = CachedPen("Mark", 8);
+        var window = CachedPen("Accent", 4, DashStyles.Dash);
+        var secret = CachedPen("Danger", 6, DashStyles.Dot);
+        wall.Freeze();
         foreach (var e in m.Edges)
         {
             Point a = new(e.X * Unit, e.Y * Unit), b = e.Side == "n" ? new(a.X + Unit, a.Y) : new(a.X, a.Y + Unit);
@@ -135,13 +159,8 @@ internal sealed class MapCanvas : ZoomCanvas
             else dc.DrawLine(e.Secret ? secret : door, a, b);
         }
         // 迷雾：没探索的地方对玩家全黑，对 KP 半透明；探索过但现在看不见的略暗
-        for (var y = 0; y < m.Height; y++)
-            for (var x = 0; x < m.Width; x++)
-            {
-                var c = new Cell(x, y);
-                var shade = !s.IsExplored(c) ? (byte)(ShowAll ? 130 : 235) : !s.IsVisible(c) ? (byte)(ShowAll ? 40 : 90) : (byte)0;
-                if (shade > 0) dc.DrawRectangle(Shade(shade), null, RectOf(c));
-            }
+        DrawMergedRows(dc, m.Width, m.Height, Shade((byte)(ShowAll ? 130 : 235)), (x, y) => !CellSet.Has(s.Explored, m.Width, x, y));
+        DrawMergedRows(dc, m.Width, m.Height, Shade((byte)(ShowAll ? 40 : 90)), (x, y) => CellSet.Has(s.Explored, m.Width, x, y) && !CellSet.Has(s.Visible, m.Width, x, y));
         foreach (var l in m.Labels) Sign(dc, l.Text, new((l.X + 0.5) * Unit, (l.Y + 0.5) * Unit), l.Secret ? "Danger" : "Ink");
         foreach (var a in m.Areas)
         {

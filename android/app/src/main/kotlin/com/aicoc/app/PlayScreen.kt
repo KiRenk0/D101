@@ -126,8 +126,9 @@ import kotlinx.coroutines.launch
 class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
     val host = t as? HostTable
     private var tick by mutableIntStateOf(0)
+    private var logTick by mutableIntStateOf(0)
 
-    val view by derivedStateOf { tick.let { t.view } }
+    val view by derivedStateOf { logTick.let { t.view } }
     val busy by derivedStateOf { tick.let { t.busy } }
     val draft by derivedStateOf { tick.let { t.draft } }
     val progress by derivedStateOf { tick.let { t.progress } }
@@ -249,6 +250,9 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
                 val prev = io { h.touchOpened() }
                 recapDays = HostTable.daysSince(prev, System.currentTimeMillis())
             }
+        }
+        scope.launch {
+            t.logChanges.collect { logTick++ }
         }
         scope.launch {
             Voice.init(app.getApplication(), services)
@@ -583,8 +587,17 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
 
     private val rows by derivedStateOf {
         val events = view.state.events
-        val checks = events.filterIsInstance<CheckEvent>().groupBy { it.checkId }
-        val ids = events.mapTo(HashSet<String?>()) { it.id }
+        val lucked = HashSet<String>()
+        val lastCheckId = HashMap<String, String>()
+        val ids = HashSet<String>(events.size * 2)
+        for (i in events.indices) {
+            val ev = events[i]
+            ids += ev.id
+            if (ev is CheckEvent) {
+                if ((ev.luckSpent ?: 0) > 0) lucked += ev.checkId
+                lastCheckId[ev.checkId] = ev.id
+            }
+        }
         events.filter { e ->
             when (e) {
                 is SummaryEvent, is AssistantEvent, is SeatEvent -> false
@@ -599,14 +612,14 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
                 is ConsequenceEvent -> false
                 is StandingEvent -> e.note.isNotEmpty()
                 // 花费幸运后会再记一次，只显示后一次
-                is CheckEvent -> (e.luckSpent ?: 0) > 0 || checks.getValue(e.checkId).none { (it.luckSpent ?: 0) > 0 }
+                is CheckEvent -> (e.luckSpent ?: 0) > 0 || e.checkId !in lucked
                 else -> true
             }
         }.map { e ->
             Line(
                 e,
                 e is CheckEvent && !busy && e.seatId != null && e.seatId != Seat.KP && e.seatId in t.mine && !e.final && !e.pushed && e.vis != Visibility.Kp && e.skillName != "幸运" &&
-                    checks.getValue(e.checkId).last().id == e.id && Rules.canPush(e.result),
+                    lastCheckId[e.checkId] == e.id && Rules.canPush(e.result),
             )
         }.asReversed()
     }

@@ -542,12 +542,206 @@ object GameLog {
         )
     }
 
-    /**
-     * 某座位可以收到的日志。AI 队友的上下文和共用屏幕的玩家视图都必须经过这里。
-     * 摘要和 AI 助理对话可能含模组内幕，不论标记为何，一律只给 KP。
-     */
+    /** 某座位可以收到的日志。AI 队友的上下文和共用屏幕的玩家视图都必须经过这里。 */
+    fun isVisible(e: GameEvent, viewer: String): Boolean =
+        viewer == Seat.KP || (e !is SummaryEvent && e !is AssistantEvent && e !is RulingNoteEvent && e !is ConsequenceEvent && e.vis.canSee(viewer))
+
+    /** 利用 seq 单调递增二分定位首个 seq > after 的下标。 */
+    fun firstAfter(log: List<GameEvent>, after: Int): Int {
+        if (after <= 0) return 0
+        var lo = 0
+        var hi = log.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (log[mid].seq <= after) lo = mid + 1 else hi = mid
+        }
+        return lo
+    }
+
     fun visible(log: List<GameEvent>, viewer: String): List<GameEvent> =
-        if (viewer == Seat.KP) log else log.filter { it !is SummaryEvent && it !is AssistantEvent && it !is RulingNoteEvent && it !is ConsequenceEvent && it.vis.canSee(viewer) }
+        if (viewer == Seat.KP) log else log.filter { isVisible(it, viewer) }
+
+    /** 只追加列表的 O(1) 只读快照切片，保证历史 GameState.events 不可变。 */
+    class ListSlice<T>(private val source: List<T>, private val count: Int) : AbstractList<T>(), RandomAccess {
+        override val size: Int get() = count
+        override fun get(index: Int): T {
+            if (index !in 0 until count) throw IndexOutOfBoundsException("index=$index size=$count")
+            return source[index]
+        }
+    }
+
+    /** O(1) Copy-On-Write 增量推进状态。若 added 含撤回事件则返回 null，调用方回退全量重放。 */
+    fun advance(prev: GameState, liveEventsSlice: List<GameEvent>, added: List<GameEvent>, lastSeq: Int, firstId: String? = null): GameState? {
+        if (added.isEmpty()) return prev
+        for (i in added.indices) if (added[i] is RetractEvent) return null
+
+        var touchSeats = false
+        var touchStatus = false
+        var touchClues = false
+        var touchMaps = false
+        var touchClocks = false
+        var touchPins = false
+        var touchLinks = false
+        var touchRulings = false
+        var touchRulingNotes = false
+        var touchHouseRules = false
+        var touchSeatScenes = false
+        var touchMemories = false
+        var touchCons = false
+        var touchStandings = false
+        var touchProps = false
+        var touchBoosts = false
+        var touchPlaces = false
+        var touchRoutes = false
+        var touchProjects = false
+        var touchSpent = false
+        var touchBases = false
+
+        for (i in added.indices) when (val ev = added[i]) {
+            is StatusEvent -> touchStatus = true
+            is SceneEvent -> { touchSeatScenes = true; touchBoosts = true }
+            is ClueEvent -> touchClues = true
+            is MapEvent -> touchMaps = true
+            is ClockEvent -> touchClocks = true
+            is WallEvent -> {
+                if (ev.pin != null) touchPins = true
+                if (ev.link != null) touchLinks = true
+                if (ev.removed != null) { touchPins = true; touchLinks = true }
+            }
+            is RulingEvent, is RulingAnswerEvent -> touchRulings = true
+            is MessageEvent -> if (ev.channel == Channel.Action) touchRulings = true
+            is RulingNoteEvent -> touchRulingNotes = true
+            is MemoryEvent -> touchMemories = true
+            is PropEvent -> touchProps = true
+            is BoostEvent -> touchBoosts = true
+            is PlaceEvent -> touchPlaces = true
+            is RouteEvent -> touchRoutes = true
+            is DowntimeEvent -> {
+                touchSpent = true
+                if (ev.item != null) touchProjects = true
+            }
+            is BaseEvent -> touchBases = true
+            is ConsequenceEvent -> touchCons = true
+            is StandingEvent -> touchStandings = true
+            is HouseRuleEvent -> touchHouseRules = true
+            is SeatEvent -> { touchSeats = true; touchStatus = true; touchRulings = true; touchSpent = true }
+            else -> Unit
+        }
+
+        val seats = if (touchSeats) prev.seats.toMutableList() else prev.seats as? MutableList<Seat> ?: prev.seats.toMutableList()
+        val status = if (touchStatus) LinkedHashMap(prev.status) else prev.status as? MutableMap<String, Status> ?: LinkedHashMap(prev.status)
+        var scene = prev.scene
+        val clues = if (touchClues) prev.clues.toMutableList() else prev.clues as? MutableList<GameEvent> ?: prev.clues.toMutableList()
+        var combat = prev.combat
+        var summary = prev.summary
+        val maps = if (touchMaps) LinkedHashMap(prev.maps) else prev.maps as? MutableMap<String, MapState> ?: LinkedHashMap(prev.maps)
+        var active = prev.activeMap
+        val clocks = if (touchClocks) ArrayList(prev.clocks) else prev.clocks as? MutableList<ClockEvent> ?: ArrayList(prev.clocks)
+        val pins = if (touchPins) ArrayList(prev.pins) else prev.pins as? MutableList<WallEvent> ?: ArrayList(prev.pins)
+        val links = if (touchLinks) ArrayList(prev.links) else prev.links as? MutableList<WallEvent> ?: ArrayList(prev.links)
+        var paused = prev.paused
+        var vote = prev.vote
+        val rulings = if (touchRulings) ArrayList(prev.rulings) else prev.rulings as? MutableList<RulingEvent> ?: ArrayList(prev.rulings)
+        val rulingNotes = if (touchRulingNotes) HashMap(prev.rulingNotes) else prev.rulingNotes as? MutableMap<String, RulingNoteEvent> ?: HashMap(prev.rulingNotes)
+        val houseRules = if (touchHouseRules) ArrayList(prev.houseRules) else prev.houseRules as? MutableList<HouseRuleEvent> ?: ArrayList(prev.houseRules)
+        var split = prev.split
+        val seatScenes = if (touchSeatScenes) HashMap(prev.seatScenes) else prev.seatScenes as? MutableMap<String, Scene> ?: HashMap(prev.seatScenes)
+        var hours = prev.hours
+        var here = prev.here
+        val places = if (touchPlaces) ArrayList(prev.places) else prev.places as? MutableList<PlaceEvent> ?: ArrayList(prev.places)
+        val routes = if (touchRoutes) ArrayList(prev.routes) else prev.routes as? MutableList<RouteEvent> ?: ArrayList(prev.routes)
+        val bases = if (touchBases) ArrayList(prev.bases) else prev.bases as? MutableList<BaseEvent> ?: ArrayList(prev.bases)
+        val projects = if (touchProjects) ArrayList(prev.projects) else prev.projects as? MutableList<Project> ?: ArrayList(prev.projects)
+        val spent = if (touchSpent) HashMap(prev.spent) else prev.spent as? MutableMap<String, Int> ?: HashMap(prev.spent)
+        val memories = if (touchMemories) ArrayList(prev.memories) else prev.memories as? MutableList<MemoryEvent> ?: ArrayList(prev.memories)
+        val consequences = if (touchCons) ArrayList(prev.consequences) else prev.consequences as? MutableList<ConsequenceEvent> ?: ArrayList(prev.consequences)
+        val standings = if (touchStandings) ArrayList(prev.standings) else prev.standings as? MutableList<StandingEvent> ?: ArrayList(prev.standings)
+        val props = if (touchProps) ArrayList(prev.props) else prev.props as? MutableList<PropEvent> ?: ArrayList(prev.props)
+        val boosts = if (touchBoosts) LinkedHashMap(prev.boosts) else prev.boosts as? MutableMap<String, BoostEvent> ?: LinkedHashMap(prev.boosts)
+
+        @Suppress("UNCHECKED_CAST")
+        val clueList = clues as MutableList<ClueEvent>
+        for (idx in added.indices) when (val e = added[idx]) {
+            is StatusEvent -> status[e.seatId]?.let { status[e.seatId] = e.set.applyTo(it) }
+            is SceneEvent -> {
+                val now = Scene(e.title, e.description, e.time)
+                scene = now
+                val there = when (val v = e.vis) {
+                    Visibility.Public -> seats.map { it.id }
+                    Visibility.Kp -> emptyList()
+                    is Visibility.Seats -> v.seats
+                }
+                for (id in there) {
+                    seatScenes[id] = now
+                    boosts.remove(BoostEvent.keyOf(id, false))
+                    boosts.remove(BoostEvent.keyOf(id, true))
+                }
+            }
+            is ClueEvent -> {
+                clueList.removeAll { it.clueId == e.clueId }
+                clueList += e
+            }
+            is CombatEvent -> combat = e.combat
+            is MapEvent -> {
+                if (e.mapId.isNotEmpty()) maps[e.mapId] = MapState.apply(maps[e.mapId], e)
+                if (e.active || e.mapId.isEmpty()) active = e.mapId
+            }
+            is ClockEvent -> if (e.removed) clocks.removeAll { it.clock.id == e.clock.id } else put(clocks, e) { it.clock.id == e.clock.id }
+            is WallEvent -> {
+                e.pin?.let { p -> put(pins, e) { it.pin!!.id == p.id } }
+                e.link?.let { l -> put(links, e) { it.link!!.id == l.id } }
+                e.removed?.let { id ->
+                    pins.removeAll { it.pin!!.id == id }
+                    links.removeAll { it.link!!.id == id || it.link.from == id || it.link.to == id }
+                }
+            }
+            is SafetyEvent -> if (e.kind == SafetyKind.Pause) paused = true else if (e.kind == SafetyKind.Resume) paused = false
+            is VoteEvent -> if (e.open) vote = e else if (vote?.voteId == e.voteId) vote = null
+            is RulingEvent -> put(rulings, e) { it.seatId == e.seatId }
+            is RulingNoteEvent -> rulingNotes[e.rulingId] = e
+            is RulingAnswerEvent -> rulings.removeAll { it.rulingId == e.rulingId }
+            is MessageEvent -> if (e.channel == Channel.Action) rulings.removeAll { it.seatId == e.by }
+            is SplitEvent -> split = e.takeIf { it.groups.isNotEmpty() }
+            is TimeEvent -> hours = e.hours
+            is TravelEvent -> here = e.placeId
+            is PlaceEvent -> if (e.removed) places.removeAll { it.item.id == e.item.id } else put(places, e) { it.item.id == e.item.id }
+            is RouteEvent -> if (e.removed) routes.removeAll { it.item.id == e.item.id } else put(routes, e) { it.item.id == e.item.id }
+            is BaseEvent -> if (e.removed) bases.removeAll { it.item.id == e.item.id } else put(bases, e) { it.item.id == e.item.id }
+            is DowntimeEvent -> {
+                spent[e.seatId] = e.until
+                e.item?.let { p -> if (p.need == 0) projects.removeAll { it.id == p.id } else put(projects, p) { it.id == p.id } }
+            }
+            is MemoryEvent -> if (e.removed) memories.removeAll { it.memory.id == e.memory.id } else put(memories, e) { it.memory.id == e.memory.id }
+            is ConsequenceEvent -> if (e.removed) consequences.removeAll { it.item.id == e.item.id } else put(consequences, e) { it.item.id == e.item.id }
+            is StandingEvent -> if (e.removed) standings.removeAll { it.item.id == e.item.id } else put(standings, e) { it.item.id == e.item.id }
+            is PropEvent -> if (e.removed) props.removeAll { it.prop.id == e.prop.id } else put(props, e) { it.prop.id == e.prop.id }
+            is BoostEvent -> if (e.used) boosts.remove(e.key) else boosts[e.key] = e
+            is HouseRuleEvent -> if (e.removed) houseRules.removeAll { it.ruleId == e.ruleId } else put(houseRules, e) { it.ruleId == e.ruleId }
+            is SummaryEvent -> summary = Summary(e.upToSeq, e.text)
+            is SeatEvent -> {
+                val i = seats.indexOfFirst { it.id == e.seat.id }
+                if (e.removed) {
+                    if (i >= 0) seats.removeAt(i)
+                    rulings.removeAll { it.seatId == e.seat.id }
+                } else {
+                    val old = seats.getOrNull(i)
+                    if (i >= 0) seats[i] = e.seat else seats += e.seat
+                    e.seat.character?.takeIf { old?.character?.id != it.id }?.let {
+                        status[e.seat.id] = Status.initial(it)
+                        spent[e.seat.id] = hours
+                    }
+                }
+            }
+            else -> Unit
+        }
+        return GameState(
+            liveEventsSlice, seats, status, scene, clueList, combat, summary, lastSeq, maps, active,
+            clocks, pins, links, paused, vote, rulings, rulingNotes, houseRules, split, seatScenes,
+            memories, consequences, standings, props, boosts, branchOf = prev.branchOf,
+            first = prev.first ?: firstId ?: added.firstOrNull()?.id, hours = hours, here = here,
+            places = places, routes = routes, bases = bases, projects = projects, spent = spent,
+        )
+    }
 
     /** 某座位能看的日志，地图换成玩家能看的版本。原始的地图事件只有 KP 能看到，已经被 visible 挡下。 */
     fun withMaps(log: List<GameEvent>, viewer: String, after: Int = 0): List<GameEvent> {

@@ -40,6 +40,15 @@ public static partial class Backpack
     public const int MaxEntries = 100, MaxCount = 9999;
 
     private static readonly Dictionary<string, GearInfo[]> Gear = Json.Read<Dictionary<string, GearInfo[]>>(GameData.Text("items.json"));
+    private static readonly Dictionary<string, GearInfo> GearExactDnd = BuildExact("dnd5e");
+    private static readonly Dictionary<string, GearInfo> GearExactCommon = BuildExact("common");
+
+    private static Dictionary<string, GearInfo> BuildExact(string key)
+    {
+        var dict = new Dictionary<string, GearInfo>(StringComparer.Ordinal);
+        foreach (var g in Gear.GetValueOrDefault(key) ?? []) dict.TryAdd(g.Name, g);
+        return dict;
+    }
 
     [GeneratedRegex(@"^(.*[^ \t\u3000])(?:[ \t\u3000]*×[ \t\u3000]*|[ \t\u3000]+[xX*][ \t\u3000]*)([1-9][0-9]{0,3})$")] private static partial Regex Stack();
     [GeneratedRegex(@"^[0-9.]+$")] private static partial Regex Digits();
@@ -92,10 +101,25 @@ public static partial class Backpack
             known[i] = near with { Count = count ?? 1 };
             left.Remove(near);
         }
+        var usedIds = new HashSet<string>(items.Count);
+        for (var i = 0; i < items.Count; i++)
+            if (known[i] is { } k) usedIds.Add(k.Id);
         for (var i = 0; i < items.Count; i++)
         {
             if (items[i].Trim().Length == 0) continue;
-            result.Add(known[i] ?? Create(known.OfType<BagItem>().Concat(result), items[i]));
+            if (known[i] is { } k) result.Add(k);
+            else
+            {
+                var (name, count) = Parse(items[i]);
+                var id = name;
+                if (!usedIds.Add(id))
+                {
+                    var n = 2;
+                    while (!usedIds.Add($"{name}#{n}")) n++;
+                    id = $"{name}#{n}";
+                }
+                result.Add(new() { Id = id, Name = name, Count = count ?? 1 });
+            }
         }
         return Tidy(result);
     }
@@ -237,10 +261,12 @@ public static partial class Backpack
     /// <summary>物品表里名称相同的一项；没有时取名称包含的最长一项。</summary>
     public static GearInfo? Known(RuleSystem system, string name)
     {
+        var key = system == RuleSystem.Dnd5e ? "dnd5e" : "common";
+        var exact = system == RuleSystem.Dnd5e ? GearExactDnd : GearExactCommon;
+        if (exact.TryGetValue(name, out var hit)) return hit;
         GearInfo? best = null;
-        foreach (var g in Gear.GetValueOrDefault(system == RuleSystem.Dnd5e ? "dnd5e" : "common") ?? [])
+        foreach (var g in Gear.GetValueOrDefault(key) ?? [])
         {
-            if (g.Name == name) return g;
             if (name.Contains(g.Name) && (best is null || g.Name.Length > best.Name.Length)) best = g;
         }
         return best;

@@ -73,6 +73,7 @@ class RoomHost(private val o: RoomHostOptions) {
     private val clients = linkedMapOf<String, Client>()
     private val gates = linkedMapOf<String, Gate>()
     private val wrong = linkedMapOf<String, Int>()
+    private val fog = com.aicoc.core.MapFogTracker()
 
     val seatedCount: Int get() = clients.values.count { it.stage == Stage.Seated && it.seatId != Seat.SPECTATOR }
     val spectatorCount: Int get() = clients.values.count { it.stage == Stage.Seated && it.seatId == Seat.SPECTATOR }
@@ -263,7 +264,7 @@ class RoomHost(private val o: RoomHostOptions) {
             id,
             WelcomeMsg(
                 o.title(), seatId, c.token, o.baseSeats().map { it.publicFor(seatId) },
-                from, logForDevice(log, seatId, from), o.busy(), o.system, o.check(), o.ready(),
+                from, logForDevice(log, seatId, from, fog), o.busy(), o.system, o.check(), o.ready(),
             ),
         )
         if (seatId != Seat.SPECTATOR) {
@@ -277,24 +278,37 @@ class RoomHost(private val o: RoomHostOptions) {
     fun sync() {
         val log = o.log()
         val top = log.lastOrNull()?.seq ?: 0
+        var any = false
+        for (c in clients.values) if (c.stage == Stage.Seated && c.sent < top) { any = true; break }
+        if (!any) return
+        fog.feed(log)
         for ((id, c) in clients) {
             if (c.stage != Stage.Seated || c.sent >= top) continue
-            val events = logForDevice(log, c.seatId, c.sent)
+            val events = logForDevice(log, c.seatId, c.sent, fog)
             c.sent = top
             if (events.isNotEmpty()) send(id, EventsMsg(events))
         }
     }
 
     private fun broadcast(m: HostMsg) {
+        var raw: String? = null
         for ((id, c) in clients) {
-            if (c.stage == Stage.Seated) send(id, m)
+            if (c.stage != Stage.Seated) continue
+            val s = raw ?: json.encodeToString<HostMsg>(m).also { raw = it }
+            o.send(id, s)
         }
     }
 
     fun draftChanged(d: Draft?) {
         if (d?.private == true) return
         val to = d?.to
-        if (to == null) broadcast(DraftMsg(d)) else for (seat in to) toSeat(seat, DraftMsg(d.copy(to = null)))
+        if (to == null) broadcast(DraftMsg(d))
+        else {
+            val raw = json.encodeToString<HostMsg>(DraftMsg(d.copy(to = null)))
+            for ((id, c) in clients) {
+                if (c.stage == Stage.Seated && c.seatId in to) o.send(id, raw)
+            }
+        }
     }
 
     fun deskChanged(m: HostMsg) = broadcast(m)

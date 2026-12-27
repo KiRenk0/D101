@@ -14,13 +14,30 @@ data class Cell(val x: Int, val y: Int) {
     override fun toString(): String = "${if (x >= 26) "${'A' + x / 26 - 1}" else ""}${'A' + x % 26}${y + 1}"
 
     companion object {
-        private val pattern = Regex("([A-Za-z]{1,2})([1-9][0-9]?)")
-
         fun parse(text: String): Cell {
-            val m = pattern.matchEntire(text.trim()) ?: throw CocException("“$text”不是格子坐标，写法例如 C5")
+            val s = text.trim()
+            if (s.length !in 2..4) throw CocException("“$text”不是格子坐标，写法例如 C5")
+            var i = 0
             var x = 0
-            for (c in m.groupValues[1]) x = x * 26 + ((if (c in 'a'..'z') c - 32 else c) - 'A' + 1)
-            return Cell(x - 1, m.groupValues[2].toInt() - 1)
+            while (i < s.length && i < 2) {
+                val c = s[i]
+                val d = when (c) {
+                    in 'A'..'Z' -> c - 'A' + 1
+                    in 'a'..'z' -> c - 'a' + 1
+                    else -> break
+                }
+                x = x * 26 + d
+                i++
+            }
+            if (i == 0 || i >= s.length) throw CocException("“$text”不是格子坐标，写法例如 C5")
+            val digits = s.length - i
+            if (digits !in 1..2 || s[i] !in '1'..'9') throw CocException("“$text”不是格子坐标，写法例如 C5")
+            var y = s[i] - '0'
+            if (digits == 2) {
+                if (s[i + 1] !in '0'..'9') throw CocException("“$text”不是格子坐标，写法例如 C5")
+                y = y * 10 + (s[i + 1] - '0')
+            }
+            return Cell(x - 1, y - 1)
         }
     }
 }
@@ -101,12 +118,18 @@ class MapGrid(private val map: BattleMap) {
     val height: Int = map.height
 
     // 多一行一列，最外侧的下边和右边也有位置
+    private val cells = ByteArray(width * height)
     private val moveN = BooleanArray((width + 1) * (height + 1))
     private val moveW = BooleanArray(moveN.size)
     private val sightN = BooleanArray(moveN.size)
     private val sightW = BooleanArray(moveN.size)
 
     init {
+        for (y in 0 until height) {
+            val row = map.rows[y]
+            val off = y * width
+            for (x in 0 until width) cells[off + x] = row[x].code.toByte()
+        }
         for (e in map.edges) {
             if (e.x < 0 || e.y < 0 || e.x > width || e.y > height) continue
             val i = edge(e.x, e.y)
@@ -121,9 +144,14 @@ class MapGrid(private val map: BattleMap) {
     private fun edge(x: Int, y: Int) = y * (width + 1) + x
     private fun inside(x: Int, y: Int) = x >= 0 && y >= 0 && x < width && y < height
     fun inside(c: Cell): Boolean = inside(c.x, c.y)
-    fun at(c: Cell): Char = map.rows[c.y][c.x]
-    private fun at(x: Int, y: Int) = map.rows[y][x]
-    private fun passable(c: Cell) = inside(c) && at(c).let { it != BattleMap.SOLID && it != BattleMap.OBSTACLE && it != BattleMap.UNKNOWN }
+    fun at(c: Cell): Char = cells[c.y * width + c.x].toInt().toChar()
+    private fun atByte(x: Int, y: Int): Byte = cells[y * width + x]
+    private fun passable(x: Int, y: Int): Boolean {
+        if (!inside(x, y)) return false
+        val b = cells[y * width + x]
+        return b != SOLID_B && b != OBSTACLE_B && b != UNKNOWN_B
+    }
+    private fun passable(c: Cell) = passable(c.x, c.y)
 
     /** 相邻两格之间的边是否挡住。只用于上下左右。 */
     private fun shut(sight: Boolean, x: Int, y: Int, dx: Int, dy: Int): Boolean =
@@ -132,40 +160,118 @@ class MapGrid(private val map: BattleMap) {
 
     // ---------- 移动 ----------
 
-    private fun step(c: Cell, dx: Int, dy: Int, blocked: Set<Cell>): Boolean {
-        val to = Cell(c.x + dx, c.y + dy)
-        if (!passable(to) || to in blocked) return false
-        if (dx == 0 || dy == 0) return !shut(false, c.x, c.y, dx, dy)
+    private fun stepOne(cx: Int, cy: Int, dx: Int, dy: Int, blockedMask: BooleanArray?): Boolean {
+        val tx = cx + dx
+        val ty = cy + dy
+        if (!passable(tx, ty)) return false
+        if (blockedMask != null && blockedMask[ty * width + tx]) return false
+        if (dx == 0 || dy == 0) return !shut(false, cx, cy, dx, dy)
         // 斜走不能擦过墙角
-        fun corner(x: Int, y: Int) = inside(x, y) && at(x, y).let { it != BattleMap.SOLID && it != BattleMap.UNKNOWN }
-        return corner(c.x + dx, c.y) && corner(c.x, c.y + dy) && !shut(false, c.x, c.y, dx, 0) && !shut(false, c.x, c.y, 0, dy) &&
-            !shut(false, c.x + dx, c.y, 0, dy) && !shut(false, c.x, c.y + dy, dx, 0)
+        fun corner(x: Int, y: Int): Boolean {
+            if (!inside(x, y)) return false
+            val b = atByte(x, y)
+            return b != SOLID_B && b != UNKNOWN_B
+        }
+        return corner(tx, cy) && corner(cx, ty) && !shut(false, cx, cy, dx, 0) && !shut(false, cx, cy, 0, dy) &&
+            !shut(false, tx, cy, 0, dy) && !shut(false, cx, ty, dx, 0)
     }
 
-    /** 从起点出发的最短路。goal 为空时走遍 budget 以内的格子。 */
-    private fun walk(start: Cell, size: Int, blocked: Set<Cell>, budget: Int, goal: Cell?): Pair<Map<Cell, Int>, Map<Cell, Cell>> {
-        val best = hashMapOf(start to 0)
-        val from = HashMap<Cell, Cell>()
-        val done = HashSet<Cell>()
-        val queue = PriorityQueue<Triple<Int, Int, Cell>>(64) { a, b -> if (a.first != b.first) a.first.compareTo(b.first) else a.second.compareTo(b.second) }
-        queue.add(Triple(0, 0, start))
-        while (true) {
-            val c = (queue.poll() ?: break).third
-            if (!done.add(c)) continue
-            if (c == goal) break
-            for ((dx, dy) in steps) {
-                if (!footprint(c, size).all { step(it, dx, dy, blocked) }) continue
-                val to = Cell(c.x + dx, c.y + dy)
-                val rough = footprint(to, size).any { at(it) == BattleMap.ROUGH }
-                // 低位记斜走次数，同样长时少走斜线
-                val cost = best.getValue(c) + (if (rough) 2 else 1) * STEP + if (dx != 0 && dy != 0) 1 else 0
-                if (cost / STEP > budget || best[to].let { it != null && it <= cost }) continue
-                best[to] = cost
-                from[to] = c
-                queue.add(Triple(cost, to.y * width + to.x, to))
+    private fun stepSize(cx: Int, cy: Int, size: Int, dx: Int, dy: Int, blockedMask: BooleanArray?): Boolean {
+        if (size == 1) return stepOne(cx, cy, dx, dy, blockedMask)
+        for (oy in 0 until size) for (ox in 0 until size) if (!stepOne(cx + ox, cy + oy, dx, dy, blockedMask)) return false
+        return true
+    }
+
+    private fun isRough(cx: Int, cy: Int, size: Int): Boolean {
+        if (size == 1) return atByte(cx, cy) == ROUGH_B
+        for (oy in 0 until size) for (ox in 0 until size) if (inside(cx + ox, cy + oy) && atByte(cx + ox, cy + oy) == ROUGH_B) return true
+        return false
+    }
+
+    private fun buildMask(set: Set<Cell>): BooleanArray? {
+        if (set.isEmpty()) return null
+        val mask = BooleanArray(width * height)
+        for (c in set) if (inside(c.x, c.y)) mask[c.y * width + c.x] = true
+        return mask
+    }
+
+    /** 扁平数组 + 最小堆 Dijkstra，零装箱且严格保持同代价平局顺序。 */
+    private fun walkFlat(start: Cell, size: Int, blockedMask: BooleanArray?, budget: Int, goal: Cell?): Triple<IntArray, IntArray, BooleanArray> {
+        val total = width * height
+        val best = IntArray(total) { Int.MAX_VALUE }
+        val from = IntArray(total) { -1 }
+        val done = BooleanArray(total)
+        val startIdx = start.y * width + start.x
+        val goalIdx = goal?.let { it.y * width + it.x } ?: -1
+        best[startIdx] = 0
+
+        var heapKey = IntArray(max(16, min(total, 256)))
+        var heapIdx = IntArray(heapKey.size)
+        var heapLen = 0
+        fun push(key: Int, idx: Int) {
+            if (heapLen == heapKey.size) {
+                heapKey = heapKey.copyOf(heapKey.size * 2)
+                heapIdx = heapIdx.copyOf(heapIdx.size * 2)
+            }
+            var i = heapLen++
+            while (i > 0) {
+                val p = (i - 1) ushr 1
+                if (heapKey[p] < key || (heapKey[p] == key && heapIdx[p] <= idx)) break
+                heapKey[i] = heapKey[p]
+                heapIdx[i] = heapIdx[p]
+                i = p
+            }
+            heapKey[i] = key
+            heapIdx[i] = idx
+        }
+        fun pop(): Int {
+            val res = heapIdx[0]
+            val last = --heapLen
+            if (last > 0) {
+                val key = heapKey[last]
+                val idx = heapIdx[last]
+                var i = 0
+                while (true) {
+                    val l = (i shl 1) + 1
+                    if (l >= last) break
+                    val r = l + 1
+                    val c = if (r < last && (heapKey[r] < heapKey[l] || (heapKey[r] == heapKey[l] && heapIdx[r] < heapIdx[l]))) r else l
+                    if (heapKey[c] > key || (heapKey[c] == key && heapIdx[c] >= idx)) break
+                    heapKey[i] = heapKey[c]
+                    heapIdx[i] = heapIdx[c]
+                    i = c
+                }
+                heapKey[i] = key
+                heapIdx[i] = idx
+            }
+            return res
+        }
+
+        push(0, startIdx)
+        while (heapLen > 0) {
+            val idx = pop()
+            if (done[idx]) continue
+            done[idx] = true
+            if (idx == goalIdx) break
+            val cx = idx % width
+            val cy = idx / width
+            val curCost = best[idx]
+            for (s in 0 until 8) {
+                val dx = STEP_DX[s]
+                val dy = STEP_DY[s]
+                if (!stepSize(cx, cy, size, dx, dy, blockedMask)) continue
+                val tx = cx + dx
+                val ty = cy + dy
+                val toIdx = ty * width + tx
+                if (done[toIdx]) continue
+                val cost = curCost + (if (isRough(tx, ty, size)) 2 else 1) * STEP + if (dx != 0 && dy != 0) 1 else 0
+                if (cost / STEP > budget || cost >= best[toIdx]) continue
+                best[toIdx] = cost
+                from[toIdx] = idx
+                push(cost, toIdx)
             }
         }
-        return best.filterKeys { it in done }.mapValues { it.value / STEP } to from
+        return Triple(best, from, done)
     }
 
     /**
@@ -174,41 +280,67 @@ class MapGrid(private val map: BattleMap) {
      * @return 走不到时为空
      */
     fun path(start: Cell, goal: Cell, size: Int = 1, blocked: Set<Cell> = emptySet(), occupied: Set<Cell> = emptySet()): MapPath? {
-        if (!footprint(goal, size).all { passable(it) && it !in occupied }) return null
-        val (cost, from) = walk(start, size, blocked, ANY, goal)
-        val total = cost[goal] ?: return null
+        for (oy in 0 until size) for (ox in 0 until size) {
+            val c = Cell(goal.x + ox, goal.y + oy)
+            if (!passable(c.x, c.y) || c in occupied) return null
+        }
+        val (best, from, done) = walkFlat(start, size, buildMask(blocked), ANY, goal)
+        val goalIdx = goal.y * width + goal.x
+        if (!done[goalIdx]) return null
         val cells = ArrayList<Cell>()
-        var c = goal
-        while (c != start) {
-            cells += c
-            c = from.getValue(c)
+        val startIdx = start.y * width + start.x
+        var idx = goalIdx
+        while (idx != startIdx) {
+            cells += Cell(idx % width, idx / width)
+            idx = from[idx]
         }
         cells.reverse()
-        return MapPath(total, cells)
+        return MapPath(best[goalIdx] / STEP, cells)
     }
 
     /** 移动力以内能停下的格子，不含起点，按行列排序。 */
-    fun reach(start: Cell, budget: Int, size: Int = 1, blocked: Set<Cell> = emptySet(), occupied: Set<Cell> = emptySet()): List<Cell> =
-        walk(start, size, blocked, budget, null).first.keys.filter { c -> c != start && footprint(c, size).none { it in occupied } }.sortedWith(compareBy({ it.y }, { it.x }))
+    fun reach(start: Cell, budget: Int, size: Int = 1, blocked: Set<Cell> = emptySet(), occupied: Set<Cell> = emptySet()): List<Cell> {
+        val (_, _, done) = walkFlat(start, size, buildMask(blocked), budget, null)
+        val occMask = buildMask(occupied)
+        val startIdx = start.y * width + start.x
+        val out = ArrayList<Cell>()
+        for (y in 0 until height) for (x in 0 until width) {
+            val idx = y * width + x
+            if (!done[idx] || idx == startIdx) continue
+            if (occMask != null) {
+                var hit = false
+                for (oy in 0 until size) {
+                    if (hit) break
+                    for (ox in 0 until size) if (inside(x + ox, y + oy) && occMask[(y + oy) * width + (x + ox)]) { hit = true; break }
+                }
+                if (hit) continue
+            }
+            out += Cell(x, y)
+        }
+        return out
+    }
 
     // ---------- 视线 ----------
 
     /** 两格中心的连线是否畅通。正好经过格角时，两侧有一侧通就算看得见。来回结果相同。 */
-    fun sees(a: Cell, b: Cell): Boolean {
-        val nx = abs(b.x - a.x)
-        val ny = abs(b.y - a.y)
-        val sx = (b.x - a.x).sign
-        val sy = (b.y - a.y).sign
+    fun sees(a: Cell, b: Cell): Boolean = sees(a.x, a.y, b.x, b.y)
+
+    private fun sees(ax: Int, ay: Int, bx: Int, by: Int): Boolean {
+        val nx = abs(bx - ax)
+        val ny = abs(by - ay)
+        val sx = (bx - ax).sign
+        val sy = (by - ay).sign
         var ix = 0
         var iy = 0
-        var x = a.x
-        var y = a.y
-        fun clear(x: Int, y: Int) = (x == b.x && y == b.y) || at(x, y) != BattleMap.SOLID
+        var x = ax
+        var y = ay
         while (ix < nx || iy < ny) {
             val side = (1 + 2 * ix) * ny - (1 + 2 * iy) * nx
             if (side == 0) {
-                val one = !shut(true, x, y, sx, 0) && clear(x + sx, y) && !shut(true, x + sx, y, 0, sy)
-                val two = !shut(true, x, y, 0, sy) && clear(x, y + sy) && !shut(true, x, y + sy, sx, 0)
+                val clearH = (x + sx == bx && y == by) || atByte(x + sx, y) != SOLID_B
+                val clearV = (x == bx && y + sy == by) || atByte(x, y + sy) != SOLID_B
+                val one = !shut(true, x, y, sx, 0) && clearH && !shut(true, x + sx, y, 0, sy)
+                val two = !shut(true, x, y, 0, sy) && clearV && !shut(true, x, y + sy, sx, 0)
                 if (!one && !two) return false
                 x += sx
                 y += sy
@@ -223,17 +355,31 @@ class MapGrid(private val map: BattleMap) {
                 y += sy
                 iy++
             }
-            if (!clear(x, y)) return false
+            if ((x != bx || y != by) && atByte(x, y) == SOLID_B) return false
         }
         return true
     }
 
-    private fun all(): List<Cell> = (0 until height).flatMap { y -> (0 until width).map { x -> Cell(x, y) } }
-
     /** 从 at 看得见的格子，range 为视野格数，空表示不限。 */
     fun view(at: Cell, size: Int = 1, range: Int? = null): List<Cell> {
+        val minX = if (range != null) max(0, at.x - range) else 0
+        val maxX = if (range != null) min(width - 1, at.x + size - 1 + range) else width - 1
+        val minY = if (range != null) max(0, at.y - range) else 0
+        val maxY = if (range != null) min(height - 1, at.y + size - 1 + range) else height - 1
+        val out = ArrayList<Cell>()
+        if (size == 1) {
+            if (!inside(at.x, at.y)) return out
+            for (y in minY..maxY) for (x in minX..maxX) if (sees(at.x, at.y, x, y)) out += Cell(x, y)
+            return out
+        }
         val eyes = footprint(at, size).filter(::inside)
-        return all().filter { c -> (range == null || distance(at, c, size) <= range) && eyes.any { sees(it, c) } }
+        if (eyes.isEmpty()) return out
+        for (y in minY..maxY) for (x in minX..maxX) {
+            val c = Cell(x, y)
+            if (range != null && distance(at, c, size) > range) continue
+            for (i in eyes.indices) if (sees(eyes[i].x, eyes[i].y, x, y)) { out += c; break }
+        }
+        return out
     }
 
     // ---------- 范围 ----------
@@ -249,29 +395,52 @@ class MapGrid(private val map: BattleMap) {
         if (length < 0) throw CocException("范围不能是负数")
         val directed = shape == "cone" || shape == "line"
         if (directed && (toward == null || toward == origin)) throw CocException("锥形和直线需要指明朝向哪一格")
+        val mode = when (shape) {
+            "circle" -> 0
+            "square" -> 1
+            "cone" -> 2
+            "line" -> 3
+            else -> throw CocException("范围形状只能是 circle、square、cone 或 line")
+        }
         val ux = if (directed) toward!!.x - origin.x else 0
         val uy = if (directed) toward!!.y - origin.y else 0
-        fun hit(c: Cell): Boolean {
-            val dx = c.x - origin.x
-            val dy = c.y - origin.y
-            val near = 4 * (dx * dx + dy * dy) <= (2 * length + 1) * (2 * length + 1)
-            val along = dx * ux + dy * uy
-            val off = abs(dx * uy - dy * ux)
-            return when (shape) {
-                "circle" -> near
-                "square" -> max(abs(dx), abs(dy)) <= length
-                // 锥形的宽度等于所在处到顶点的距离
-                "cone" -> near && along > 0 && 2 * off <= along
-                "line" -> near && along > 0 && 4 * off * off <= ux * ux + uy * uy
-                else -> throw CocException("范围形状只能是 circle、square、cone 或 line")
+        val ulen2 = ux * ux + uy * uy
+        val rad2 = (2 * length + 1) * (2 * length + 1)
+        val minX = max(0, origin.x - length)
+        val maxX = min(width - 1, origin.x + length)
+        val minY = max(0, origin.y - length)
+        val maxY = min(height - 1, origin.y + length)
+        val out = ArrayList<Cell>()
+        for (y in minY..maxY) for (x in minX..maxX) {
+            val dx = x - origin.x
+            val dy = y - origin.y
+            val hit = when (mode) {
+                0 -> 4 * (dx * dx + dy * dy) <= rad2
+                1 -> true
+                2 -> {
+                    val along = dx * ux + dy * uy
+                    4 * (dx * dx + dy * dy) <= rad2 && along > 0 && 2 * abs(dx * uy - dy * ux) <= along
+                }
+                else -> {
+                    val along = dx * ux + dy * uy
+                    val off = abs(dx * uy - dy * ux).toLong()
+                    4 * (dx * dx + dy * dy) <= rad2 && along > 0 && 4 * off * off <= ulen2
+                }
             }
+            if (hit && sees(origin.x, origin.y, x, y)) out += Cell(x, y)
         }
-        return all().filter { hit(it) && sees(origin, it) }
+        return out
     }
 
     companion object {
         private const val STEP = 4096
         internal const val ANY = 100_000
+        private const val SOLID_B = BattleMap.SOLID.code.toByte()
+        private const val OBSTACLE_B = BattleMap.OBSTACLE.code.toByte()
+        private const val UNKNOWN_B = BattleMap.UNKNOWN.code.toByte()
+        private const val ROUGH_B = BattleMap.ROUGH.code.toByte()
+        private val STEP_DX = intArrayOf(0, 1, 0, -1, 1, 1, -1, -1)
+        private val STEP_DY = intArrayOf(-1, 0, 1, 0, -1, 1, 1, -1)
 
         // 先直后斜，同样长的路优先走直线
         private val steps = listOf(0 to -1, 1 to 0, 0 to 1, -1 to 0, 1 to -1, 1 to 1, -1 to 1, -1 to -1)

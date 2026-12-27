@@ -159,14 +159,36 @@ class Store(private val db: Sql) : AutoCloseable {
     private val lock = Any()
     private var depth = 0
     private val version = MutableStateFlow(0)
+    private val settingRaw = HashMap<String, String?>()
+    private val docRaw = HashMap<String, Pair<String, Long>?>()
+    private val docListRaw = HashMap<String, List<Pair<String, Long>>>()
+    private val logCache = LinkedHashMap<String, ArrayList<GameEvent>>()
+    private val maxLogCache = 8
 
     /** 角色卡、资料、存档或接口有增删改时变化，不含游戏内的事件追加。 */
     val changes: StateFlow<Int> = version
 
     init {
         db.exec("CREATE TABLE IF NOT EXISTS docs (kind TEXT NOT NULL, id TEXT NOT NULL, updated INTEGER NOT NULL, json TEXT NOT NULL, UNIQUE (kind, id))")
+        db.exec("CREATE INDEX IF NOT EXISTS idx_docs_kind_updated ON docs(kind, updated DESC)")
         db.exec("CREATE TABLE IF NOT EXISTS events (game TEXT NOT NULL, seq INTEGER NOT NULL, json TEXT NOT NULL, PRIMARY KEY (game, seq)) WITHOUT ROWID")
         db.exec("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, json TEXT NOT NULL)")
+    }
+
+    private fun clearCaches() {
+        settingRaw.clear()
+        docRaw.clear()
+        docListRaw.clear()
+        logCache.clear()
+    }
+
+    private fun invalidateKind(kind: String, id: String? = null) {
+        docListRaw.remove(kind)
+        if (id != null) docRaw.remove("$kind:$id")
+        else {
+            val prefix = "$kind:"
+            docRaw.keys.removeAll { it.startsWith(prefix) }
+        }
     }
 
     override fun close() = synchronized(lock) { db.close() }
@@ -182,6 +204,7 @@ class Store(private val db: Sql) : AutoCloseable {
             run().also { db.exec("COMMIT") }
         } catch (e: Throwable) {
             db.exec("ROLLBACK")
+            clearCaches()
             throw e
         } finally {
             depth--
@@ -195,20 +218,28 @@ class Store(private val db: Sql) : AutoCloseable {
         transaction {
             if (db.exec("UPDATE docs SET updated = ?, json = ? WHERE kind = ? AND id = ?", updated, value, kind, id) == 0)
                 db.exec("INSERT INTO docs (kind, id, updated, json) VALUES (?, ?, ?, ?)", kind, id, updated, value)
+            invalidateKind(kind, id)
+            docRaw["$kind:$id"] = value to updated
         }
         version.update { it + 1 }
     }
 
     private inline fun <reified T> all(kind: String, order: String): List<Stamped<T>> = synchronized(lock) {
-        db.query("SELECT json, updated FROM docs WHERE kind = ? ORDER BY $order", kind) { it.string(0) to it.long(1) }
-    }.map { Stamped(json.decodeFromString<T>(it.first), it.second) }
+        val raw = docListRaw[kind] ?: db.query("SELECT json, updated FROM docs WHERE kind = ? ORDER BY $order", kind) { it.string(0) to it.long(1) }.also { docListRaw[kind] = it }
+        raw.map { Stamped(json.decodeFromString<T>(it.first), it.second) }
+    }
 
     private inline fun <reified T> one(kind: String, id: String): Stamped<T>? = synchronized(lock) {
-        db.query("SELECT json, updated FROM docs WHERE kind = ? AND id = ?", kind, id) { it.string(0) to it.long(1) }
-    }.firstOrNull()?.let { Stamped(json.decodeFromString<T>(it.first), it.second) }
+        val key = "$kind:$id"
+        val raw = if (docRaw.containsKey(key)) docRaw[key] else db.query("SELECT json, updated FROM docs WHERE kind = ? AND id = ?", kind, id) { it.string(0) to it.long(1) }.firstOrNull().also { docRaw[key] = it }
+        raw?.let { Stamped(json.decodeFromString<T>(it.first), it.second) }
+    }
 
     private fun remove(kind: String, id: String) {
-        exec("DELETE FROM docs WHERE kind = ? AND id = ?", kind, id)
+        synchronized(lock) {
+            exec("DELETE FROM docs WHERE kind = ? AND id = ?", kind, id)
+            invalidateKind(kind, id)
+        }
         version.update { it + 1 }
     }
 
@@ -255,6 +286,9 @@ class Store(private val db: Sql) : AutoCloseable {
         removeSetting("world:$id")
         removeSetting("opened:$id")
         exec("DELETE FROM settings WHERE key LIKE ?", "recap:$id:%")
+        val prefix = "recap:$id:"
+        settingRaw.keys.removeAll { it.startsWith(prefix) }
+        logCache.remove(id)
         remove(GAME, id)
     }
 
@@ -288,30 +322,52 @@ class Store(private val db: Sql) : AutoCloseable {
 
     // ---------- 事件 ----------
 
-    fun log(gameId: String): List<GameEvent> = synchronized(lock) { db.query("SELECT json FROM events WHERE game = ? ORDER BY seq", gameId) { it.string(0) } }.map { json.decodeFromString(it) }
+    fun log(gameId: String): List<GameEvent> = synchronized(lock) {
+        logCache[gameId]?.let { return it.toList() }
+        val loaded = ArrayList<GameEvent>()
+        db.query("SELECT json FROM events WHERE game = ? ORDER BY seq", gameId) { loaded += json.decodeFromString<GameEvent>(it.string(0)) }
+        if (logCache.size >= maxLogCache) logCache.entries.firstOrNull()?.key?.let { logCache.remove(it) }
+        logCache[gameId] = loaded
+        loaded.toList()
+    }
 
     /** 追加事件。序号在事务内分配，同时追加也不会重号。 */
     fun append(gameId: String, items: List<GameEvent>, by: String): List<GameEvent> = transaction {
-        var last = db.query("SELECT COALESCE(MAX(seq), 0) FROM events WHERE game = ?", gameId) { it.long(0).toInt() }.first()
+        val cached = logCache[gameId]
+        var last = if (cached != null && cached.isNotEmpty()) cached.last().seq else db.query("SELECT COALESCE(MAX(seq), 0) FROM events WHERE game = ?", gameId) { it.long(0).toInt() }.first()
         val added = items.map { GameLog.stamp(last++, it, by) }
         addRaw(gameId, added)
         exec("UPDATE docs SET updated = ? WHERE kind = ? AND id = ?", now(), GAME, gameId)
+        invalidateKind(GAME, gameId)
         added
     }
 
     internal fun addRaw(gameId: String, events: List<GameEvent>) {
-        for (e in events) exec("INSERT INTO events (game, seq, json) VALUES (?, ?, ?)", gameId, e.seq.toLong(), json.encodeToString<GameEvent>(e))
+        val cached = logCache[gameId]
+        for (e in events) {
+            exec("INSERT INTO events (game, seq, json) VALUES (?, ?, ?)", gameId, e.seq.toLong(), json.encodeToString<GameEvent>(e))
+            cached?.add(e)
+        }
     }
 
     // ---------- 设置 ----------
 
-    fun rawSetting(key: String): String? = synchronized(lock) { db.query("SELECT json FROM settings WHERE key = ?", key) { it.string(0) } }.firstOrNull()
+    fun rawSetting(key: String): String? = synchronized(lock) {
+        if (settingRaw.containsKey(key)) return settingRaw[key]
+        db.query("SELECT json FROM settings WHERE key = ?", key) { it.string(0) }.firstOrNull().also { settingRaw[key] = it }
+    }
     fun setRawSetting(key: String, value: String) {
-        exec("INSERT OR REPLACE INTO settings (key, json) VALUES (?, ?)", key, value)
+        synchronized(lock) {
+            exec("INSERT OR REPLACE INTO settings (key, json) VALUES (?, ?)", key, value)
+            settingRaw[key] = value
+        }
     }
 
     fun removeSetting(key: String) {
-        exec("DELETE FROM settings WHERE key = ?", key)
+        synchronized(lock) {
+            exec("DELETE FROM settings WHERE key = ?", key)
+            settingRaw[key] = null
+        }
     }
 
     inline fun <reified T> setting(key: String): T? = rawSetting(key)?.let { json.decodeFromString<T>(it) }

@@ -52,7 +52,8 @@ public sealed class PlayPage : PageView
     private TextBlock? _draftText, _waitText;
     private string? _pushing;
     private int _count = PageSize;
-    private string _tailSig = "", _stateSig = "", _headSig = "", _bannerSig = "";
+    private string _tailSig = "", _stateSig = "", _headSig = "", _bannerSig = "", _logSig = "", _draftFastSig = "";
+    private GameState? _lastStateRef;
     private bool _stick = true, _pending, _closed, _wasBusy;
     private HashSet<string> _lastGates = [];
     private readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromSeconds(1) };
@@ -392,6 +393,17 @@ public sealed class PlayPage : PageView
         _pending = false;
         if (_closed) return;
         var v = _t.View;
+        // 纯流式草稿快路径：仅 Draft.Text 变化时只更新末尾草稿文本，零日志/面板/地图重算
+        var draft = _t.Draft is { Private: false } d ? d : null;
+        var fastSig = $"{_t.Busy}|{_t.IsKp}|{_t.Holder}|{_t.Offline}|{_t.IsSpectator}|{_reader}|{_highlightedId}|{_count}|{_pushing}|{_opened.Count}|{_t.Gates.Count}|{_t.LastError?.Message}|{_t.Progress?.Phase}|{_t.Progress?.Step}|{_t.Timer?.EndsAt}|{_t.View.State.ActiveMap}|{draft?.SeatId}|{string.Join(',', _t.Stances)}";
+        if (draft is not null && _draftText is not null && ReferenceEquals(v.State, _lastStateRef) && fastSig == _draftFastSig)
+        {
+            Ui.SetRich(_draftText, draft.Text);
+            if (_t.Busy && !_clock.IsEnabled) _clock.Start();
+            return;
+        }
+        _lastStateRef = v.State;
+        _draftFastSig = fastSig;
         _voice.Update(_t);
         var myGates = _t.Gates.Where(g => _t.Mine.Contains(g.SeatId)).Select(g => g.Id).ToHashSet();
         if ((_wasBusy && !_t.Busy) || myGates.Any(id => !_lastGates.Contains(id))) Shell.FlashIfInactive();
@@ -542,7 +554,25 @@ public sealed class PlayPage : PageView
     private void UpdateLog(View v)
     {
         var events = v.State.Events;
-        var checks = events.OfType<CheckEvent>().ToLookup(e => e.CheckId);
+        var logSig = $"{events.Count}|{(events.Count > 0 ? events[^1].Id : "")}|{_t.Busy}|{_pushing}|{_opened.Count}|{_reader}|{_t.IsKp}|{_highlightedId}|{_count}";
+        if (logSig == _logSig) return;
+        _logSig = logSig;
+        var lucked = new HashSet<string>();
+        var lastCheckId = new Dictionary<string, string>();
+        var eventIds = new HashSet<string>(events.Count);
+        for (var i = 0; i < events.Count; i++)
+        {
+            var ev = events[i];
+            eventIds.Add(ev.Id);
+            if (ev is CheckEvent ce)
+            {
+                if (ce.LuckSpent is > 0) lucked.Add(ce.CheckId);
+                lastCheckId[ce.CheckId] = ce.Id;
+            }
+        }
+        var seatNames = new Dictionary<string, string>(v.State.Seats.Count);
+        for (var i = 0; i < v.State.Seats.Count; i++) seatNames[v.State.Seats[i].Id] = v.State.Seats[i].DisplayName;
+        var sys = v.State.Seats.FirstOrDefault(x => x.Character is not null)?.Character!.System ?? default;
         bool Shown(GameEvent e) => e switch
         {
             SummaryEvent or AssistantEvent or SeatEvent => false,
@@ -552,20 +582,22 @@ public sealed class PlayPage : PageView
             ClockEvent c => c.Note.Length > 0,
             WallEvent => false,
             // 旧事重新带进来时不逐条显示
-            MemoryEvent m => !m.Removed && m.Memory.EventId is { } from && events.Any(x => x.Id == from),
+            MemoryEvent m => !m.Removed && m.Memory.EventId is { } from && eventIds.Contains(from),
             ConsequenceEvent => false,
             StandingEvent t => t.Note.Length > 0,
             PlaceEvent or RouteEvent => false,
-            TimeEvent or TravelEvent or DowntimeEvent or BaseEvent => AiCoc.Core.Data.Transcript.Plain(e, v.State.Seats).Length > 0,
+            TimeEvent or TravelEvent or DowntimeEvent or BaseEvent => AiCoc.Core.Data.Transcript.Plain(e, seatNames, sys).Length > 0,
             RulingNoteEvent n => n.Fail.Length > 0,
             // 花费幸运后会再记一次，只显示后一次
-            CheckEvent c => c.LuckSpent is > 0 || !checks[c.CheckId].Any(x => x.LuckSpent is > 0),
+            CheckEvent c => c.LuckSpent is > 0 || !lucked.Contains(c.CheckId),
             _ => true,
         };
-        var items = events.Where(Shown).ToList();
+        var items = new List<GameEvent>(Math.Min(events.Count, _count + 32));
+        for (var i = 0; i < events.Count; i++)
+            if (Shown(events[i])) items.Add(events[i]);
         var more = items.Count > _count;
         if (more) items = items[^_count..];
-        bool CanPush(CheckEvent c) => c.SeatId is { } id && id != Seat.KpId && _t.Mine.Contains(id) && !c.Final && !c.Pushed && !c.Vis.IsKp && c.SkillName != "幸运" && checks[c.CheckId].Last().Id == c.Id && Rules.CanPush(c.Result) && !_t.Busy;
+        bool CanPush(CheckEvent c) => c.SeatId is { } id && id != Seat.KpId && _t.Mine.Contains(id) && !c.Final && !c.Pushed && !c.Vis.IsKp && c.SkillName != "幸运" && lastCheckId.TryGetValue(c.CheckId, out var lid) && lid == c.Id && Rules.CanPush(c.Result) && !_t.Busy;
         var next = items.Select(e => ($"{e.Id}|{(e is CheckEvent c && CanPush(c) ? _pushing == c.Id ? 2 : 1 : 0)}|{(e is RulingEvent r && v.State.Rulings.Contains(r) ? _t.Busy ? 2 : 1 : 0)}|{_opened.Contains(e.Id)}|{_reader}|{_t.IsKp}|{_highlightedId == e.Id}", Event: (GameEvent?)e)).ToList();
         if (more) next.Insert(0, ("more", null));
 
@@ -965,7 +997,9 @@ internal sealed class Composer
         var s = v.State;
         var me = Me(s);
         var aiKp = s.Seats.Find(x => x.Id == Seat.KpId)?.Control == SeatControl.Ai;
-        var last = s.Events.OfType<MessageEvent>().LastOrDefault();
+        MessageEvent? last = null;
+        for (var i = s.Events.Count - 1; i >= 0; i--)
+            if (s.Events[i] is MessageEvent msg) { last = msg; break; }
         var mates = _host?.Mates.Count ?? 0;
         var combatAi = _host?.CurrentCombatAiMate(s);
         var pinList = me?.Character is { } mc ? _t.PinnedSkills(mc.Id) : [];

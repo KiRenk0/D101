@@ -14,7 +14,11 @@ public static partial class Transcript
     private static string Quoted(string s) => $"“{s.Trim('“', '”', '"', '「', '」')}”";
 
     /// <summary>单条记录的可复制文字。</summary>
-    public static string Plain(GameEvent ev, IReadOnlyList<Seat> seats) => ev switch
+    public static string Plain(GameEvent ev, IReadOnlyList<Seat> seats) => Plain(ev, id => seats.FirstOrDefault(x => x.Id == id)?.DisplayName ?? id, seats.FirstOrDefault(x => x.Character is not null)?.Character!.System ?? default);
+
+    public static string Plain(GameEvent ev, IReadOnlyDictionary<string, string> seatNames, RuleSystem sys) => Plain(ev, id => seatNames.TryGetValue(id, out var n) ? n : id, sys);
+
+    private static string Plain(GameEvent ev, Func<string, string> who, RuleSystem sys) => ev switch
     {
         MessageEvent { Channel: Channel.Narration } e => e.Text,
         MessageEvent { Channel: Channel.Npc } e => $"{e.Speaker}：{Quoted(e.Text)}",
@@ -24,17 +28,17 @@ public static partial class Transcript
         RollEvent e => $"{e.Label}：{e.Result.Expr} = {e.Result.Total}",
         CheckEvent e => $"{e.Name} {(e.Pushed ? "孤注一掷 " : "")}{e.SkillName}：{Actions.Describe(e.Result)}{(e.LuckSpent is > 0 ? $"（花费 {e.LuckSpent} 点幸运）" : "")}",
         TestEvent e => $"{e.Name} {e.SkillName}{(string.IsNullOrEmpty(e.Reason) ? "" : $"（{e.Reason}）")}：{RpgRules.Describe(e.Result)}",
-        SanEvent e => $"{Who(seats, e.SeatId)} 理智检定：掷出 {e.Result.Roll.Value} / {e.Result.Before}，损失 {e.Result.Loss} 点{(e.Reason.Length > 0 ? $"（{e.Reason}）" : "")}",
-        StatusEvent e => $"{Who(seats, e.SeatId)}：{e.Note}",
+        SanEvent e => $"{who(e.SeatId)} 理智检定：掷出 {e.Result.Roll.Value} / {e.Result.Before}，损失 {e.Result.Loss} 点{(e.Reason.Length > 0 ? $"（{e.Reason}）" : "")}",
+        StatusEvent e => $"{who(e.SeatId)}：{e.Note}",
         StashEvent e => e.Note.Length > 0 ? $"公共物品：{e.Note}" : "",
         MapEvent e => e.Note ?? "",
         ClockEvent e => e.Note,
         DrawEvent e => Desk.Text(e),
         SafetyEvent e => $"安全牌：{Desk.Name(e.Kind)}",
         VoteEvent e => Desk.Text(e),
-        RulingEvent e => $"{Who(seats, e.SeatId)}的打算：{e.Goal}{(e.Check.Length > 0 ? $"\n检定：{e.Check}" : "")}{(e.Risk.Length > 0 ? $"\n可能的代价：{e.Risk}" : "")}",
+        RulingEvent e => $"{who(e.SeatId)}的打算：{e.Goal}{(e.Check.Length > 0 ? $"\n检定：{e.Check}" : "")}{(e.Risk.Length > 0 ? $"\n可能的代价：{e.Risk}" : "")}",
         RulingNoteEvent e => e.Fail.Length > 0 ? $"失败的后果：{e.Fail}" : "",
-        RulingAnswerEvent e => $"{Who(seats, e.SeatId)}{Rulings.Text(e, id => Who(seats, id))}",
+        RulingAnswerEvent e => $"{who(e.SeatId)}{Rulings.Text(e, who)}",
         SplitEvent e => e.Note,
         ConsequenceEvent e => e.Removed ? "" : $"{(e.Item.Done ? "已兑现" : "后果")}：{Ledger.Line(e.Item)}",
         StandingEvent e => e.Note,
@@ -43,7 +47,7 @@ public static partial class Transcript
         DowntimeEvent e => e.Note,
         BaseEvent e => e.Note,
         PropEvent e => $"{e.Prop.Name}{(e.Removed ? "没有了" : e.Prop.State.Length > 0 ? $"：{e.Prop.State}" : "")}",
-        BoostEvent e => e.Text(id => Who(seats, id), seats.FirstOrDefault(x => x.Character is not null)?.Character!.System ?? default),
+        BoostEvent e => e.Text(who, sys),
         MemoryEvent e => e.Removed ? "" : $"记住了：{e.Memory.Text}",
         HouseRuleEvent e => e.Removed ? $"不再使用的桌规：{e.Text}" : $"桌规：{e.Text}",
         ClueEvent e => $"线索 · {e.Title}\n{e.Text}",
@@ -56,10 +60,25 @@ public static partial class Transcript
     private static string VisLabel(GameEvent ev, IReadOnlyList<Seat> seats) =>
         ev.Vis.IsPublic || ev is MapEvent ? "" : ev.Vis.IsKp ? "仅 KP 可见" : $"仅 {string.Join('、', ev.Vis.Seats.Select(id => Who(seats, id)))} 可见";
 
+    private static Dictionary<string, string> SeatMap(IReadOnlyList<Seat> seats)
+    {
+        var map = new Dictionary<string, string>(seats.Count);
+        for (var i = 0; i < seats.Count; i++) map[seats[i].Id] = seats[i].DisplayName;
+        return map;
+    }
+
+    private static HashSet<string> LuckCheckIds(IReadOnlyList<GameEvent> live)
+    {
+        var set = new HashSet<string>();
+        for (var i = 0; i < live.Count; i++)
+            if (live[i] is CheckEvent { LuckSpent: > 0 } c) set.Add(c.CheckId);
+        return set;
+    }
+
     private static List<GameEvent> Filter(IReadOnlyList<GameEvent> log, bool includePrivate)
     {
         var live = GameLog.Live(log);
-        var checks = live.OfType<CheckEvent>().ToLookup(e => e.CheckId);
+        var lucked = LuckCheckIds(live);
         return [.. live.Where(e =>
         {
             if (e is SummaryEvent or AssistantEvent or SeatEvent or WallEvent or ClockEvent { Note: "" } or RulingNoteEvent { Fail: "" } or MemoryEvent or ConsequenceEvent or StandingEvent { Note: "" } or PlaceEvent or RouteEvent or TimeEvent { Note: "" } or TravelEvent { Note: "" } or DowntimeEvent { Note: "" } or BaseEvent { Note: "" }) return false;
@@ -67,7 +86,7 @@ public static partial class Transcript
             if (e is MapEvent { Note: null }) return false;
             if (!includePrivate && !e.Vis.IsPublic && e is not MapEvent) return false;
             if (e is StatusEvent s && s.Note.Length == 0) return false;
-            if (e is CheckEvent c && !(c.LuckSpent is > 0) && checks[c.CheckId].Any(x => x.LuckSpent is > 0)) return false;
+            if (e is CheckEvent c && !(c.LuckSpent is > 0) && lucked.Contains(c.CheckId)) return false;
             return true;
         })];
     }
@@ -80,9 +99,10 @@ public static partial class Transcript
         sb.AppendLine($"规则：{RpgSystem.Label(system)}　导出时间：{DateTimeOffset.Now:yyyy-MM-dd HH:mm}");
         if (includePrivate) sb.AppendLine("范围：含私密内容");
         sb.AppendLine();
+        var seatNames = SeatMap(seats);
         foreach (var ev in Filter(log, includePrivate))
         {
-            var vis = VisLabel(ev, seats);
+            var vis = ev.Vis.IsPublic || ev is MapEvent ? "" : ev.Vis.IsKp ? "仅 KP 可见" : $"仅 {string.Join('、', ev.Vis.Seats.Select(id => seatNames.TryGetValue(id, out var n) ? n : id))} 可见";
             var tag = vis.Length > 0 ? $" *（{vis}）*" : "";
             switch (ev)
             {
@@ -117,7 +137,7 @@ public static partial class Transcript
                     sb.AppendLine();
                     break;
                 default:
-                    var line = Plain(ev, seats);
+                    var line = Plain(ev, seatNames, system);
                     if (line.Length > 0) sb.AppendLine($"`{line}`{tag}").AppendLine();
                     break;
             }
@@ -175,9 +195,10 @@ public static partial class Transcript
             <header><h1>__TITLE__</h1><div class="meta">规则：__SYSTEM__　导出时间：__TIME____PRIV__</div></header>
 
             """.Replace("__TITLE__", escTitle).Replace("__SYSTEM__", escSystem).Replace("__TIME__", nowText).Replace("__PRIV__", privText));
+        var seatNames = SeatMap(seats);
         foreach (var ev in Filter(log, includePrivate))
         {
-            var vis = VisLabel(ev, seats);
+            var vis = ev.Vis.IsPublic || ev is MapEvent ? "" : ev.Vis.IsKp ? "仅 KP 可见" : $"仅 {string.Join('、', ev.Vis.Seats.Select(id => seatNames.TryGetValue(id, out var n) ? n : id))} 可见";
             var visHtml = vis.Length > 0 ? $"<div class=\"vis\">{WebUtility.HtmlEncode(vis)}</div>" : "";
             switch (ev)
             {
@@ -223,7 +244,7 @@ public static partial class Transcript
                         .Append(WebUtility.HtmlEncode(e.Result.Outcome == Outcome.None ? e.Result.Total.ToString() : RpgRules.Name(e.Result.Outcome))).AppendLine("</span></div>");
                     break;
                 default:
-                    var line = Plain(ev, seats);
+                    var line = Plain(ev, seatNames, system);
                     if (line.Length > 0) sb.Append("<div class=\"item small\">").Append(WebUtility.HtmlEncode(line)).Append(visHtml).AppendLine("</div>");
                     break;
             }
@@ -238,16 +259,18 @@ public static partial class Transcript
         var q = query.Trim();
         if (q.Length == 0) return [];
         var live = GameLog.Live(events);
-        var checks = live.OfType<CheckEvent>().ToLookup(e => e.CheckId);
+        var lucked = LuckCheckIds(live);
+        var seatNames = SeatMap(seats);
+        var sys = seats.FirstOrDefault(x => x.Character is not null)?.Character!.System ?? default;
         var hits = new List<SearchHit>();
         for (var i = live.Count - 1; i >= 0; i--)
         {
             var ev = live[i];
             if (ev is SummaryEvent or AssistantEvent or SeatEvent) continue;
             if (ev is StatusEvent { Note.Length: 0 }) continue;
-            if (ev is CheckEvent c && !(c.LuckSpent is > 0) && checks[c.CheckId].Any(x => x.LuckSpent is > 0)) continue;
+            if (ev is CheckEvent c && !(c.LuckSpent is > 0) && lucked.Contains(c.CheckId)) continue;
             if (hidePrivate && !ev.Vis.IsPublic && !ev.Vis.IsKp && (opened is null || !opened.Contains(ev.Id))) continue;
-            var text = Plain(ev, seats);
+            var text = Plain(ev, seatNames, sys);
             if (text.Length == 0) continue;
             var idx = text.IndexOf(q, StringComparison.OrdinalIgnoreCase);
             if (idx < 0) continue;

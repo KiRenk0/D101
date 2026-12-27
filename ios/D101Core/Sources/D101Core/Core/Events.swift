@@ -1026,179 +1026,168 @@ public enum GameLog {
 
     public static func replay(base: [Seat], log: [GameEvent]) -> GameState {
         let events = live(log)
-        var seats = base
         var status: [String: Status] = [:]
-        var scene: Scene? = nil
-        var clues: [GameEvent] = []
-        var combat: Combat? = nil
-        var summary: Summary? = nil
-        var maps: [MapState] = []
-        var active = ""
-        var clocks: [Posted<GameClock>] = []
-        var pins: [Posted<WallPin>] = []
-        var links: [Posted<WallLink>] = []
-        var paused = false
-        var vote: VoteBody? = nil
-        var rulings: [PendingRuling] = []
-        var rulingNotes: [String: RulingNoteBody] = [:]
-        var houseRules: [HouseRuleBody] = []
-        var split: SplitBody? = nil
-        var seatScenes: [String: Scene] = [:]
-        var memories: [Posted<Memory>] = []
-        var consequences: [Posted<Consequence>] = []
-        var standings: [Posted<Standing>] = []
-        var props: [Posted<SceneProp>] = []
-        var boosts: [Posted<BoostBody>] = []
-        var hours = 0
-        var places: [Posted<RegionPlace>] = []
-        var routes: [Posted<RegionRoute>] = []
-        var hereId: String? = nil
-        var projects: [Project] = []
-        var spent: [String: Int] = [:]
-        var bases: [Posted<HomeBase>] = []
-        for s in seats {
+        for s in base {
             if let ch = s.character { status[s.id] = Status.initial(ch) }
         }
+        var state = GameState(events: events, seats: base, status: status, scene: nil, clues: [], combat: nil, summary: nil, lastSeq: log.last?.seq ?? 0)
+        state.firstId = log.first?.id
+        applyEvents(events, to: &state)
+        return state
+    }
+
+    /// O(1) Copy-On-Write 增量推进状态；若 added 含撤回事件则返回 nil，调用方回退全量重放。
+    public static func advance(_ prev: GameState, added: [GameEvent], lastSeq: Int, firstId: String? = nil) -> GameState? {
+        if added.isEmpty { return prev }
+        for e in added {
+            if case .retract = e.kind { return nil }
+        }
+        var next = prev
+        next.events.append(contentsOf: added)
+        applyEvents(added, to: &next)
+        next.lastSeq = lastSeq
+        if next.firstId == nil { next.firstId = firstId ?? added.first?.id }
+        return next
+    }
+
+    private static func applyEvents(_ events: [GameEvent], to state: inout GameState) {
         for e in events {
             switch e.kind {
             case .status(let b):
-                if let cur = status[b.seatId] { status[b.seatId] = b.set.applyTo(cur) }
+                if let cur = state.status[b.seatId] { state.status[b.seatId] = b.set.applyTo(cur) }
             case .scene(let sc):
-                scene = sc
+                state.scene = sc
                 let there: [String]
                 switch e.vis {
-                case .public: there = seats.map(\.id)
+                case .public: there = state.seats.map(\.id)
                 case .kp: there = []
                 case .seats(let list): there = list
                 }
-                for id in there { seatScenes[id] = sc }
+                for id in there { state.seatScenes[id] = sc }
                 // 换了地方，之前的配合就不算了
-                boosts.removeAll { there.contains($0.value.seatId) }
+                state.boosts.removeAll { there.contains($0.value.seatId) }
             case .clue(let cl):
-                clues.removeAll {
+                state.clues.removeAll {
                     if case .clue(let old) = $0.kind { return old.clueId == cl.clueId }
                     return false
                 }
-                clues.append(e)
+                state.clues.append(e)
             case .combat(let cb):
-                combat = cb.combat
+                state.combat = cb.combat
             case .map(let b):
-                let i = maps.firstIndex { $0.map.id == b.mapId }
-                if let i { maps[i] = MapState.apply(maps[i], b) } else if b.map != nil { maps.append(MapState.apply(nil, b)) }
-                if b.active || b.mapId.isEmpty { active = b.mapId }
+                let i = state.maps.firstIndex { $0.map.id == b.mapId }
+                if let i { state.maps[i] = MapState.apply(state.maps[i], b) } else if b.map != nil { state.maps.append(MapState.apply(nil, b)) }
+                if b.active || b.mapId.isEmpty { state.activeMap = b.mapId }
             case .clock(let b):
-                if b.removed { clocks.removeAll { $0.value.id == b.clock.id } } else { put(&clocks, b.clock, e) }
+                if b.removed { state.clocks.removeAll { $0.value.id == b.clock.id } } else { put(&state.clocks, b.clock, e) }
             case .wall(let b):
-                if let p = b.pin { put(&pins, p, e) }
-                if let l = b.link { put(&links, l, e) }
+                if let p = b.pin { put(&state.pins, p, e) }
+                if let l = b.link { put(&state.links, l, e) }
                 if let id = b.removed {
-                    pins.removeAll { $0.value.id == id }
-                    links.removeAll { $0.value.id == id || $0.value.touches(id) }
+                    state.pins.removeAll { $0.value.id == id }
+                    state.links.removeAll { $0.value.id == id || $0.value.touches(id) }
                 }
             case .safety(let k):
-                if k == .pause { paused = true } else if k == .resume { paused = false }
+                if k == .pause { state.paused = true } else if k == .resume { state.paused = false }
             case .vote(let b):
-                if b.open { vote = b } else if vote?.voteId == b.voteId { vote = nil }
+                if b.open { state.vote = b } else if state.vote?.voteId == b.voteId { state.vote = nil }
             case .ruling(let b):
                 let item = PendingRuling(seq: e.seq, body: b)
-                if let i = rulings.firstIndex(where: { $0.body.seatId == b.seatId }) { rulings[i] = item } else { rulings.append(item) }
+                if let i = state.rulings.firstIndex(where: { $0.body.seatId == b.seatId }) { state.rulings[i] = item } else { state.rulings.append(item) }
             case .rulingNote(let b):
-                rulingNotes[b.rulingId] = b
+                state.rulingNotes[b.rulingId] = b
             case .rulingAnswer(let b):
-                rulings.removeAll { $0.body.rulingId == b.rulingId }
+                state.rulings.removeAll { $0.body.rulingId == b.rulingId }
             // 重新写了行动，就是改了主意
             case .message(let m) where m.channel == .action:
-                rulings.removeAll { $0.body.seatId == e.by }
+                state.rulings.removeAll { $0.body.seatId == e.by }
             case .split(let b):
-                split = b.groups.isEmpty ? nil : b
+                state.split = b.groups.isEmpty ? nil : b
             case .memory(let b):
-                if b.removed { memories.removeAll { $0.value.id == b.memory.id } } else { put(&memories, b.memory, e) }
+                if b.removed { state.memories.removeAll { $0.value.id == b.memory.id } } else { put(&state.memories, b.memory, e) }
             case .consequence(let b):
-                if b.removed { consequences.removeAll { $0.value.id == b.item.id } } else { put(&consequences, b.item, e) }
+                if b.removed { state.consequences.removeAll { $0.value.id == b.item.id } } else { put(&state.consequences, b.item, e) }
             case .standing(let b):
-                if b.removed { standings.removeAll { $0.value.id == b.item.id } } else { put(&standings, b.item, e) }
+                if b.removed { state.standings.removeAll { $0.value.id == b.item.id } } else { put(&state.standings, b.item, e) }
             case .prop(let b):
-                if b.removed { props.removeAll { $0.value.id == b.prop.id } } else { put(&props, b.prop, e) }
+                if b.removed { state.props.removeAll { $0.value.id == b.prop.id } } else { put(&state.props, b.prop, e) }
             case .boost(let b):
-                if b.used { boosts.removeAll { $0.value.id == b.id } } else { put(&boosts, b, e) }
+                if b.used { state.boosts.removeAll { $0.value.id == b.id } } else { put(&state.boosts, b, e) }
             case .time(let b):
-                hours = b.hours
+                state.hours = b.hours
             case .place(let b):
-                if b.removed { places.removeAll { $0.value.id == b.item.id } } else { put(&places, b.item, e) }
+                if b.removed { state.places.removeAll { $0.value.id == b.item.id } } else { put(&state.places, b.item, e) }
             case .route(let b):
-                if b.removed { routes.removeAll { $0.value.id == b.item.id } } else { put(&routes, b.item, e) }
+                if b.removed { state.routes.removeAll { $0.value.id == b.item.id } } else { put(&state.routes, b.item, e) }
             case .travel(let b):
-                hereId = b.placeId
+                state.hereId = b.placeId
             case .downtime(let b):
-                spent[b.seatId] = b.until
+                state.spent[b.seatId] = b.until
                 if let p = b.item {
-                    let i = projects.firstIndex { $0.id == p.id }
+                    let i = state.projects.firstIndex { $0.id == p.id }
                     if p.need == 0 {
-                        if let i { projects.remove(at: i) }
-                    } else if let i { projects[i] = p } else { projects.append(p) }
+                        if let i { state.projects.remove(at: i) }
+                    } else if let i { state.projects[i] = p } else { state.projects.append(p) }
                 }
             case .base(let b):
-                if b.removed { bases.removeAll { $0.value.id == b.item.id } } else { put(&bases, b.item, e) }
+                if b.removed { state.bases.removeAll { $0.value.id == b.item.id } } else { put(&state.bases, b.item, e) }
             case .houseRule(let b):
-                let i = houseRules.firstIndex { $0.ruleId == b.ruleId }
+                let i = state.houseRules.firstIndex { $0.ruleId == b.ruleId }
                 if b.removed {
-                    if let i { houseRules.remove(at: i) }
-                } else if let i { houseRules[i] = b } else { houseRules.append(b) }
+                    if let i { state.houseRules.remove(at: i) }
+                } else if let i { state.houseRules[i] = b } else { state.houseRules.append(b) }
             case .summary(let sm):
-                summary = sm
+                state.summary = sm
             case .seat(let sb):
-                let idx = seats.firstIndex(where: { $0.id == sb.seat.id })
+                let idx = state.seats.firstIndex(where: { $0.id == sb.seat.id })
                 if sb.removed {
-                    if let idx { seats.remove(at: idx) }
-                    rulings.removeAll { $0.body.seatId == sb.seat.id }
+                    if let idx { state.seats.remove(at: idx) }
+                    state.rulings.removeAll { $0.body.seatId == sb.seat.id }
                 } else {
-                    let old = idx.map { seats[$0] }
-                    if let idx { seats[idx] = sb.seat } else { seats.append(sb.seat) }
+                    let old = idx.map { state.seats[$0] }
+                    if let idx { state.seats[idx] = sb.seat } else { state.seats.append(sb.seat) }
                     if let ch = sb.seat.character, old?.character?.id != ch.id {
-                        status[sb.seat.id] = Status.initial(ch)
+                        state.status[sb.seat.id] = Status.initial(ch)
                         // 之前的空闲时间不属于新来的人
-                        spent[sb.seat.id] = hours
+                        state.spent[sb.seat.id] = state.hours
                     }
                 }
             default:
                 break
             }
         }
-        var state = GameState(events: events, seats: seats, status: status, scene: scene, clues: clues, combat: combat, summary: summary, lastSeq: log.last?.seq ?? 0, maps: maps, activeMap: active)
-        state.clocks = clocks
-        state.pins = pins
-        state.links = links
-        state.paused = paused
-        state.vote = vote
-        state.rulings = rulings
-        state.rulingNotes = rulingNotes
-        state.houseRules = houseRules
-        state.split = split
-        state.seatScenes = seatScenes
-        state.memories = memories
-        state.consequences = consequences
-        state.standings = standings
-        state.props = props
-        state.boosts = boosts
-        state.hours = hours
-        state.places = places
-        state.routes = routes
-        state.hereId = hereId
-        state.projects = projects
-        state.spent = spent
-        state.bases = bases
-        state.firstId = log.first?.id
-        return state
+    }
+
+    public static func isVisible(_ e: GameEvent, viewer: String) -> Bool {
+        viewer == Seat.kp || (!e.isSummary && !e.isAssistant && !e.isRulingNote && !e.isConsequence && e.vis.canSee(viewer))
+    }
+
+    public static func firstAfter(_ log: [GameEvent], after: Int) -> Int {
+        if after <= 0 { return 0 }
+        var lo = 0, hi = log.count
+        while lo < hi {
+            let mid = (lo + hi) >> 1
+            if log[mid].seq <= after { lo = mid + 1 } else { hi = mid }
+        }
+        return lo
     }
 
     public static func visible(_ log: [GameEvent], viewer: String) -> [GameEvent] {
         if viewer == Seat.kp { return log }
-        return log.filter { !$0.isSummary && !$0.isAssistant && !$0.isRulingNote && !$0.isConsequence && $0.vis.canSee(viewer) }
+        return log.filter { isVisible($0, viewer: viewer) }
     }
 
     /// 某座位能看的日志，地图换成玩家能看的版本。原始的地图事件只有 KP 能看到，已经被 visible 挡下。
     public static func withMaps(_ log: [GameEvent], viewer: String, after: Int = 0) -> [GameEvent] {
-        let seen = visible(log, viewer: viewer).filter { $0.seq > after }
+        let start = firstAfter(log, after: after)
+        var seen: [GameEvent] = []
+        if start < log.count {
+            seen.reserveCapacity(log.count - start)
+            for i in start..<log.count {
+                let e = log[i]
+                if isVisible(e, viewer: viewer) { seen.append(e) }
+            }
+        }
         if viewer == Seat.kp { return seen }
         let maps = MapFog.party(log, after: after)
         if maps.isEmpty { return seen }

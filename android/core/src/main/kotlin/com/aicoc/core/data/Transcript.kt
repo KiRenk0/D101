@@ -62,9 +62,18 @@ object Transcript {
         is Visibility.Seats -> "仅 ${v.seats.joinToString("、") { who(seats, it) }} 可见"
     }
 
+    private fun luckCheckIds(live: List<GameEvent>): Set<String> {
+        val set = HashSet<String>()
+        for (i in live.indices) {
+            val ev = live[i]
+            if (ev is CheckEvent && (ev.luckSpent ?: 0) > 0) set += ev.checkId
+        }
+        return set
+    }
+
     private fun filter(log: List<GameEvent>, includePrivate: Boolean): List<GameEvent> {
         val live = GameLog.live(log)
-        val checks = live.filterIsInstance<CheckEvent>().groupBy { it.checkId }
+        val lucked = luckCheckIds(live)
         return live.filter { e ->
             when {
                 e is SummaryEvent || e is AssistantEvent || e is SeatEvent || e is WallEvent || (e is ClockEvent && e.note.isEmpty()) || (e is RulingNoteEvent && e.fail.isEmpty()) || e is MemoryEvent || e is ConsequenceEvent || (e is StandingEvent && e.note.isEmpty()) -> false
@@ -73,7 +82,7 @@ object Transcript {
                 e is MapEvent -> e.note != null
                 !includePrivate && e.vis != Visibility.Public -> false
                 e is StatusEvent && e.note.isEmpty() -> false
-                e is CheckEvent && (e.luckSpent ?: 0) <= 0 && checks.getValue(e.checkId).any { (it.luckSpent ?: 0) > 0 } -> false
+                e is CheckEvent && (e.luckSpent ?: 0) <= 0 && e.checkId in lucked -> false
                 else -> true
             }
         }

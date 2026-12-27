@@ -13,7 +13,7 @@ internal sealed class MapPane
     private readonly Flow _tools = new() { Spacing = 6 }, _more = new() { Spacing = 6 };
     private readonly TextBlock _hint = Ui.Muted("", 12);
     private readonly Grid _empty = new();
-    private string _mode = "move", _shape = "circle", _sig = "";
+    private string _mode = "move", _shape = "circle", _sig = "", _topSig = "";
     private int _length = 2;
     private bool _hide;
     private string? _drag;
@@ -78,7 +78,14 @@ internal sealed class MapPane
         var b = Board;
         _map.ShowAll = _t.IsKp;
         _map.State = b;
-        _map.DrawTop();
+        var combat = State.Combat;
+        var combatSig = combat is null ? "" : $"{combat.Round}:{combat.Turn}:{string.Join(',', combat.Order.Select(o => $"{o.Name}:{o.Hp}:{o.Injury}"))}";
+        var topSig = $"{b?.Map.Id}|{b?.Tokens.Count}|{string.Join(',', b?.Tokens.Select(t => $"{t.Id}:{t.X},{t.Y}:{t.Hidden}:{t.Moved}") ?? [])}|{combatSig}|{_map.Selected}|{_map.Highlight?.Color}:{_map.Highlight?.Cells.Count}|{_map.Route?.Text}|{_map.Box?.A}:{_map.Box?.B}|{_t.IsKp}";
+        if (topSig != _topSig)
+        {
+            _topSig = topSig;
+            _map.DrawTop();
+        }
         var sig = $"{b?.Map.Id}|{b?.Map.Title}|{b?.Map.Fog}|{_t.IsKp}|{_t.Busy}|{_mode}|{_shape}|{_length}|{_hide}|{_map.Selected}|{Selected?.Hidden}|{b?.Map.Dark}|{State.Maps.Count}|{string.Join(',', b?.Tokens.Select(t => t.Name) ?? [])}|{_t.IsSpectator}";
         if (sig == _sig) return;
         _sig = sig;

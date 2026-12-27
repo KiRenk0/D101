@@ -24,6 +24,11 @@ internal abstract class ZoomCanvas : FrameworkElement
     /// <summary>返回 true 表示这次按下由使用者处理，否则用来平移画面</summary>
     public Func<Point, bool>? Grab { get; set; }
 
+    private static readonly Dictionary<(string Key, double Opacity), Brush> FadeCache = [];
+    private static readonly Dictionary<(string Key, double Width, DashStyle? Dash), Pen> PenCache = [];
+    private static int _cacheThemeGen;
+    private static int _themeGen;
+
     protected ZoomCanvas()
     {
         _layers = new(this) { Base, Top };
@@ -35,8 +40,22 @@ internal abstract class ZoomCanvas : FrameworkElement
         {
             if (_auto) Fit();
         };
-        Theme.Changed += Redraw;
-        Unloaded += (_, _) => Theme.Changed -= Redraw;
+        Theme.Changed += OnThemeChanged;
+        Unloaded += (_, _) => Theme.Changed -= OnThemeChanged;
+    }
+
+    private void OnThemeChanged()
+    {
+        _themeGen++;
+        Redraw();
+    }
+
+    private static void SyncThemeCache()
+    {
+        if (_cacheThemeGen == _themeGen) return;
+        FadeCache.Clear();
+        PenCache.Clear();
+        _cacheThemeGen = _themeGen;
     }
 
     protected abstract void DrawBase();
@@ -50,9 +69,23 @@ internal abstract class ZoomCanvas : FrameworkElement
     protected static Brush Res(string key) => (Brush)Application.Current.Resources[$"Coc.{key}"];
     protected static Brush Fade(string key, double opacity)
     {
+        SyncThemeCache();
+        if (FadeCache.TryGetValue((key, opacity), out var cached)) return cached;
         var b = Res(key).Clone();
         b.Opacity = opacity;
+        b.Freeze();
+        FadeCache[(key, opacity)] = b;
         return b;
+    }
+
+    protected static Pen CachedPen(string key, double width, DashStyle? dash = null)
+    {
+        SyncThemeCache();
+        if (PenCache.TryGetValue((key, width, dash), out var cached)) return cached;
+        var p = new Pen(Res(key), width) { DashStyle = dash ?? DashStyles.Solid };
+        p.Freeze();
+        PenCache[(key, width, dash)] = p;
+        return p;
     }
 
     protected void Redraw()

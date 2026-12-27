@@ -135,6 +135,12 @@ public sealed record RecapCache(int LastSeq, string Text, long CreatedAt);
 public abstract class Table : IDisposable
 {
     private View? _view;
+    private View? _publicView;
+    private bool _publicDirty = true;
+    private int _publicBaseCount = -1, _publicLastSeq = -1;
+    private List<GameEvent> _publicLog = [];
+    private List<GameEvent> _publicLive = [];
+    private readonly MapFogTracker _publicFog = new();
 
     public event Action? Changed;
     /// <summary>需要提示用户的消息</summary>
@@ -188,12 +194,93 @@ public abstract class Table : IDisposable
     public View View => _view ??= MakeView();
     protected abstract View MakeView();
 
-    protected void Bump()
+    protected void Bump() => Bump(true);
+    protected void Bump(bool logChanged)
     {
-        _view = null;
+        if (logChanged)
+        {
+            _view = null;
+            _publicDirty = true;
+        }
         Changed?.Invoke();
     }
     protected void Notify(string text) => Notice?.Invoke(text);
+
+    /// <summary>增量或缓存构建公开视角，避免 UI 每帧重放。</summary>
+    protected View BuildPublicView(IReadOnlyList<Seat> baseSeats, IReadOnlyList<GameEvent> rawLog, bool isGuest)
+    {
+        var top = rawLog.Count > 0 ? rawLog[^1].Seq : 0;
+        if (!_publicDirty && _publicView is not null && _publicBaseCount == rawLog.Count && _publicLastSeq == top) return _publicView;
+
+        var canInc = _publicView is not null && rawLog.Count >= _publicBaseCount && _publicBaseCount >= 0 && top >= _publicLastSeq;
+        if (canInc)
+        {
+            if (rawLog.Count == _publicBaseCount && top == _publicLastSeq)
+            {
+                _publicDirty = false;
+                return _publicView!;
+            }
+            var addedRaw = new List<GameEvent>(rawLog.Count - _publicBaseCount);
+            for (var i = _publicBaseCount; i < rawLog.Count; i++)
+            {
+                if (rawLog[i] is RetractEvent) { canInc = false; break; }
+                addedRaw.Add(rawLog[i]);
+            }
+            if (canInc)
+            {
+                List<GameEvent> addedPub;
+                if (isGuest)
+                {
+                    addedPub = [];
+                    foreach (var e in addedRaw)
+                        if (e.Vis.IsPublic) addedPub.Add(e);
+                }
+                else addedPub = GameLog.ForDevice(rawLog, Seat.SpectatorId, _publicLastSeq, _publicFog);
+                if (addedPub.Count > 0)
+                {
+                    _publicLog.AddRange(addedPub);
+                    _publicLive.AddRange(addedPub);
+                    var pubTop = _publicLog.Count > 0 ? _publicLog[^1].Seq : 0;
+                    var firstId = _publicLog.Count > 0 ? _publicLog[0].Id : null;
+                    var nextState = GameLog.Advance(_publicView!.State, new ListSlice<GameEvent>(_publicLive, _publicLive.Count), addedPub, pubTop, firstId);
+                    if (nextState is not null)
+                    {
+                        _publicBaseCount = rawLog.Count;
+                        _publicLastSeq = top;
+                        _publicDirty = false;
+                        return _publicView = new(new ListSlice<GameEvent>(_publicLog, _publicLog.Count), nextState);
+                    }
+                }
+                else
+                {
+                    _publicBaseCount = rawLog.Count;
+                    _publicLastSeq = top;
+                    _publicDirty = false;
+                    return _publicView!;
+                }
+            }
+        }
+
+        List<GameEvent> full;
+        if (isGuest)
+        {
+            full = [];
+            foreach (var e in rawLog)
+                if (e.Vis.IsPublic || e is RetractEvent) full.Add(e);
+        }
+        else
+        {
+            full = GameLog.ForDevice(rawLog, Seat.SpectatorId, 0, _publicFog);
+        }
+        _publicLog = [.. full];
+        _publicLive = GameLog.Live(full);
+        var pubSeats = baseSeats.Select(s => s.PublicFor(Seat.SpectatorId)).ToList();
+        var state = GameLog.Replay(pubSeats, full);
+        _publicBaseCount = rawLog.Count;
+        _publicLastSeq = top;
+        _publicDirty = false;
+        return _publicView = new(new ListSlice<GameEvent>(_publicLog, _publicLog.Count), state);
+    }
 
     /// <param name="to">只说给这些座位听</param>
     public abstract Task Say(string seatId, Channel channel, string text, bool secret, IReadOnlyList<string>? to = null);
@@ -255,7 +342,7 @@ public abstract class Table : IDisposable
     protected void SetTimer(string title, int seconds)
     {
         Timer = seconds > 0 ? new(title, seconds, Environment.TickCount64 + seconds * 1000L) : null;
-        Bump();
+        Bump(false);
     }
     public abstract void Answer(string gateId, bool ok);
     public abstract void Dispose();
@@ -300,6 +387,12 @@ public sealed class HostTable : Table, IGates
     /// <summary>每名加入者这次开桌已经请求了几次</summary>
     private readonly Dictionary<string, int> _asked = [];
     private readonly List<(string Role, LlmProfile Profile, TokenUsage Tokens)> _pendingUsage = [];
+    private readonly MapFogTracker _viewFog = new();
+    private View? _playerViewCache;
+    private List<GameEvent> _playerVisRaw = [];
+    private List<GameEvent> _playerVisLive = [];
+    private int _playerBaseCount = -1, _playerLastSeq = -1;
+    private string _playerMineKey = "";
 
     public Game Game { get; private set; }
     public Session Session { get; }
@@ -315,14 +408,14 @@ public sealed class HostTable : Table, IGates
     public void ClearUsage()
     {
         _s.Store.RemoveSetting($"usage:{Game.Id}");
-        Bump();
+        Bump(false);
     }
 
     public void DismissError()
     {
         _lastError = null;
         _retry = null;
-        Bump();
+        Bump(false);
     }
 
     public Task Retry() => _retry is { } fn ? fn() : Task.CompletedTask;
@@ -412,7 +505,7 @@ public sealed class HostTable : Table, IGates
     {
         if (p is not null && !Session.Busy) return;
         _progress = p;
-        Bump();
+        Bump(false);
     }
 
     private Library BuildLibrary(Game g) => new(g.ModuleId is { } m ? _s.Store.Book(m) : null, [.. g.BookIds.Select(_s.Store.Book).OfType<Book>()], [.. (g.TableIds ?? []).Select(_s.Store.Table).OfType<RandomTable>()]);
@@ -443,7 +536,7 @@ public sealed class HostTable : Table, IGates
         Session.UpdateConfig(Library, next.House, next.CampaignId is { } cid ? _s.Store.Campaign(cid) : null, next.Limits, next.Pace);
         foreach (var seat in Session.State.Seats.Where(s => s.Control == Control.Remote)) SendIdeas(seat.Id);
         _lastError = null;
-        Bump();
+        Bump(false);
     }
 
     private void SetDraft(Draft? d)
@@ -454,7 +547,7 @@ public sealed class HostTable : Table, IGates
         var mine = Mine;
         Draft = d?.To is { } to && !IsKp && (mine.Count == 0 || !mine.All(to.Contains)) ? null : d;
         Room?.DraftChanged(d);
-        Bump();
+        Bump(false);
     }
 
     public override string Title => Game.Title;
@@ -498,7 +591,7 @@ public sealed class HostTable : Table, IGates
         if (changed)
         {
             Room?.ReadyChanged(_ready);
-            Bump();
+            Bump(false);
         }
         if (AiKp && !Busy && !Session.State.Paused && _holder is null)
         {
@@ -515,7 +608,7 @@ public sealed class HostTable : Table, IGates
         if (_holder == seatId) return;
         _holder = seatId;
         Room?.DeskChanged(new HeldMsg(seatId));
-        Bump();
+        Bump(false);
     }
 
     private string NameOf(string seatId) => Session.State.Seats.Find(s => s.Id == seatId)?.DisplayName ?? "";
@@ -573,7 +666,7 @@ public sealed class HostTable : Table, IGates
         {
             if (value.Npcs.Count == 0 && value.Places.Count == 0) _s.Store.RemoveSetting($"world:{Game.Id}");
             else _s.Store.SetSetting($"world:{Game.Id}", value);
-            Bump();
+            Bump(false);
         }
     }
 
@@ -618,7 +711,7 @@ public sealed class HostTable : Table, IGates
     public override void ClearIdeas()
     {
         foreach (var id in Mine) _ideas.Remove(id);
-        Bump();
+        Bump(false);
     }
 
     private int IdeasLeft(string seatId) => Math.Max(0, (Game.GuestIdeas ?? Game.DefaultGuestIdeas) - _asked.GetValueOrDefault(seatId));
@@ -661,7 +754,7 @@ public sealed class HostTable : Table, IGates
         var req = Prompts.Ideas(state.Seats, Session.Log.ToArray(), seatId, new(p.ContextTokens, Math.Min(p.MaxTokens, p.ContextTokens / 3)), Game.System, seat.Control == Control.Local && Mine.Count > 1, IdeasFor(seatId), Game.Limits);
         using var cts = new CancellationTokenSource();
         _ponders[seatId] = cts;
-        Bump();
+        Bump(false);
         try
         {
             var res = await _s.ChatTracked(Role.Player, req, null, null, null, (profile, usage) =>
@@ -683,7 +776,7 @@ public sealed class HostTable : Table, IGates
         {
             _ponders.Remove(seatId);
             FlushUsage();
-            Bump();
+            Bump(false);
         }
     }
     public override void StopPondering()
@@ -766,20 +859,93 @@ public sealed class HostTable : Table, IGates
         }
         if (list.Count == 0) _s.Store.RemoveSetting($"pins:{characterId}");
         else _s.Store.SetSetting($"pins:{characterId}", list);
-        Bump();
+        Bump(false);
     }
 
     protected override View MakeView()
     {
-        var log = Session.Log.ToArray();
+        var log = Session.Log;
         var mine = Mine;
         if (mine.Contains(Seat.KpId)) return new(log, Session.State);
+        var mineKey = string.Join(',', mine);
+        var top = log.Count > 0 ? log[^1].Seq : 0;
+        var viewer = mine.Count > 0 ? mine[0] : "viewer";
+        _viewFog.Feed(log);
+        if (_playerViewCache is not null && _playerMineKey == mineKey && log.Count >= _playerBaseCount && _playerBaseCount >= 0 && top >= _playerLastSeq)
+        {
+            if (log.Count == _playerBaseCount && top == _playerLastSeq) return _playerViewCache;
+            var canInc = true;
+            var added = new List<GameEvent>();
+            for (var i = _playerBaseCount; i < log.Count; i++)
+            {
+                var ev = log[i];
+                if (ev is RetractEvent) { canInc = false; break; }
+                var vis = false;
+                if (mine.Count == 0) vis = GameLog.IsVisible(ev, "-");
+                else
+                {
+                    for (var m = 0; m < mine.Count; m++)
+                        if (GameLog.IsVisible(ev, mine[m])) { vis = true; break; }
+                }
+                if (vis) added.Add(ev is CombatEvent { Combat: { } c } ce ? ce with { Combat = c.PublicFor(viewer) } : ev);
+            }
+            if (canInc)
+            {
+                var maps = _viewFog.After(_playerLastSeq);
+                if (maps.Count > 0)
+                {
+                    added.AddRange(maps);
+                    added.Sort(static (a, b) => a.Seq.CompareTo(b.Seq));
+                }
+                if (added.Count > 0)
+                {
+                    _playerVisRaw.AddRange(added);
+                    _playerVisLive.AddRange(added);
+                    var visTop = _playerVisRaw.Count > 0 ? _playerVisRaw[^1].Seq : 0;
+                    var firstId = _playerVisRaw.Count > 0 ? _playerVisRaw[0].Id : null;
+                    var nextState = GameLog.Advance(_playerViewCache.State, new ListSlice<GameEvent>(_playerVisLive, _playerVisLive.Count), added, visTop, firstId);
+                    if (nextState is not null)
+                    {
+                        _playerBaseCount = log.Count;
+                        _playerLastSeq = top;
+                        return _playerViewCache = new(new ListSlice<GameEvent>(_playerVisRaw, _playerVisRaw.Count), nextState);
+                    }
+                }
+                else
+                {
+                    _playerBaseCount = log.Count;
+                    _playerLastSeq = top;
+                    return _playerViewCache;
+                }
+            }
+        }
         // 多名本机玩家共用屏幕：合并各自可见的事件，私密内容由界面再遮一层；敌人精确数值对玩家隐藏
-        var seen = mine.DefaultIfEmpty("-").SelectMany(id => GameLog.Visible(log, id)).Select(e => e.Seq).ToHashSet();
-        var maps = MapFog.Party(log);
-        var viewer = mine.FirstOrDefault() ?? "viewer";
-        GameEvent[] visible = [.. log.Where(e => seen.Contains(e.Seq)).Select(e => e is CombatEvent { Combat: { } c } ce ? ce with { Combat = c.PublicFor(viewer) } : e).Concat(maps).OrderBy(e => e.Seq)];
-        return new(visible, GameLog.Replay(Game.Seats, visible));
+        var visible = new List<GameEvent>(log.Count);
+        for (var i = 0; i < log.Count; i++)
+        {
+            var e = log[i];
+            var see = false;
+            if (mine.Count == 0) see = GameLog.IsVisible(e, "-");
+            else
+            {
+                for (var m = 0; m < mine.Count; m++)
+                    if (GameLog.IsVisible(e, mine[m])) { see = true; break; }
+            }
+            if (see) visible.Add(e is CombatEvent { Combat: { } c } ce ? ce with { Combat = c.PublicFor(viewer) } : e);
+        }
+        var allMaps = _viewFog.After(0);
+        if (allMaps.Count > 0)
+        {
+            visible.AddRange(allMaps);
+            visible.Sort(static (a, b) => a.Seq.CompareTo(b.Seq));
+        }
+        _playerVisRaw = visible;
+        var replayed = GameLog.Replay(Game.Seats, visible);
+        _playerVisLive = [.. replayed.Events];
+        _playerBaseCount = log.Count;
+        _playerLastSeq = top;
+        _playerMineKey = mineKey;
+        return _playerViewCache = new(new ListSlice<GameEvent>(_playerVisRaw, _playerVisRaw.Count), replayed);
     }
 
     // ---------- 掷骰等待 ----------
@@ -790,7 +956,7 @@ public sealed class HostTable : Table, IGates
         if (!_s.Prefs.ManualRoll) return info.Kind == GateKind.Roll;
         var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         _gates.Add((info, tcs));
-        Bump();
+        Bump(false);
         try
         {
             return await tcs.Task.WaitAsync(ct);
@@ -798,7 +964,7 @@ public sealed class HostTable : Table, IGates
         finally
         {
             _gates.RemoveAll(g => g.Info.Id == info.Id);
-            Bump();
+            Bump(false);
         }
     }
     Task IGates.ConfirmRoll(Seat seat, string what, CancellationToken ct) => Gate(seat, new(Guid.NewGuid().ToString(), seat.Id, GateKind.Roll, what), ct);
@@ -826,7 +992,7 @@ public sealed class HostTable : Table, IGates
         _retry = null;
         _lastModel = null;
         Room?.BusyChanged(true);
-        Bump();
+        Bump(false);
         try
         {
             foreach (var role in Enum.GetValues<Role>())
@@ -848,7 +1014,7 @@ public sealed class HostTable : Table, IGates
             _progress = null;
             _working = false;
             Room?.BusyChanged(false);
-            Bump();
+            Bump(false);
         }
     }
 
@@ -1043,10 +1209,25 @@ public sealed class HostTable : Table, IGates
     public void Stop() => Session.Stop();
 
     /// <summary>当前末尾有连续的 KP 叙述，可以“换个说法”而不重掷骰子。</summary>
-    public bool CanRewrite => !Busy && AiKp && Session.State.Events.LastOrDefault(e => !Desk.Aside(e)) is MessageEvent { By: Seat.KpId, Channel: not Channel.Ooc };
+    public bool CanRewrite
+    {
+        get
+        {
+            if (Busy || !AiKp) return false;
+            var events = Session.State.Events;
+            for (var i = events.Count - 1; i >= 0; i--)
+                if (!Desk.Aside(events[i])) return events[i] is MessageEvent { By: Seat.KpId, Channel: not Channel.Ooc };
+            return false;
+        }
+    }
 
     /// <summary>玩家最后一次发言。整理物品不算发言，否则“整轮重来”会找不到要重来的内容。</summary>
-    private static int LastSpoken(IReadOnlyList<GameEvent> events) => events.LastOrDefault(e => e is MessageEvent && e.By != Seat.KpId)?.Seq ?? 0;
+    private static int LastSpoken(IReadOnlyList<GameEvent> events)
+    {
+        for (var i = events.Count - 1; i >= 0; i--)
+            if (events[i] is MessageEvent && events[i].By != Seat.KpId) return events[i].Seq;
+        return 0;
+    }
 
     /// <summary>KP 最近一轮是否包含骰子、检定、理智、状态、线索、场景或战斗变动。</summary>
     public bool TurnHasMechanics
@@ -1055,7 +1236,9 @@ public sealed class HostTable : Table, IGates
         {
             var events = Session.State.Events;
             var last = LastSpoken(events);
-            return events.Any(e => e.Seq > last && e is RollEvent or CheckEvent or TestEvent or SanEvent or StatusEvent or StashEvent or MapEvent or ClockEvent or DrawEvent or ClueEvent or SceneEvent or CombatEvent);
+            for (var i = events.Count - 1; i >= 0 && events[i].Seq > last; i--)
+                if (events[i] is RollEvent or CheckEvent or TestEvent or SanEvent or StatusEvent or StashEvent or MapEvent or ClockEvent or DrawEvent or ClueEvent or SceneEvent or CombatEvent) return true;
+            return false;
         }
     }
 
@@ -1110,11 +1293,7 @@ public sealed class HostTable : Table, IGates
         await Session.Say(seatId, Channel.Say, text);
         await Work(() => Session.PlayerTurn(mateId, talk: NameOf(seatId)), keepReady: true);
     }
-    public override View PublicView()
-    {
-        var log = GameLog.ForDevice(Session.Log.ToArray(), Seat.SpectatorId);
-        return new(log, GameLog.Replay(Game.Seats.Select(s => s.PublicFor(Seat.SpectatorId)), log));
-    }
+    public override View PublicView() => BuildPublicView(Game.Seats, Session.Log, false);
     public override async Task Push(string checkId, string how)
     {
         await Session.Push(checkId, how);
@@ -1224,7 +1403,7 @@ public sealed class HostTable : Table, IGates
     private void BallotsChanged()
     {
         if (Ballots is { } b) Room?.DeskChanged(b);
-        Bump();
+        Bump(false);
     }
 
     // ---------- 房间 ----------
@@ -1406,6 +1585,10 @@ public sealed class GuestTable : Table
     private const string UnsentKey = "unsent:guest";
     private readonly Store _store;
     private readonly string _room;
+    private View? _guestViewCache;
+    private List<GameEvent> _guestLive = [];
+    private int _guestBaseCount = -1, _guestLastSeq = -1;
+    private List<Seat>? _guestSeatsRef;
 
     public RoomGuest Guest { get; }
 
@@ -1490,12 +1673,41 @@ public sealed class GuestTable : Table
         }
         if (list.Count == 0) _store.RemoveSetting($"pins:{characterId}");
         else _store.SetSetting($"pins:{characterId}", list);
-        Bump();
+        Bump(false);
     }
     protected override View MakeView()
     {
-        var log = Guest.Log.ToArray();
-        return new(log, GameLog.Replay(Guest.Seats, log));
+        var log = Guest.Log;
+        var seats = Guest.Seats;
+        var top = log.Count > 0 ? log[^1].Seq : 0;
+        if (_guestViewCache is not null && ReferenceEquals(_guestSeatsRef, seats) && log.Count >= _guestBaseCount && _guestBaseCount >= 0 && top >= _guestLastSeq)
+        {
+            if (log.Count == _guestBaseCount && top == _guestLastSeq) return _guestViewCache;
+            var added = new List<GameEvent>(log.Count - _guestBaseCount);
+            var canInc = true;
+            for (var i = _guestBaseCount; i < log.Count; i++)
+            {
+                if (log[i] is RetractEvent) { canInc = false; break; }
+                added.Add(log[i]);
+            }
+            if (canInc)
+            {
+                _guestLive.AddRange(added);
+                var next = GameLog.Advance(_guestViewCache.State, new ListSlice<GameEvent>(_guestLive, _guestLive.Count), added, top);
+                if (next is not null)
+                {
+                    _guestBaseCount = log.Count;
+                    _guestLastSeq = top;
+                    return _guestViewCache = new(new ListSlice<GameEvent>(_guestLive, _guestLive.Count), next);
+                }
+            }
+        }
+        var state = GameLog.Replay(seats, log);
+        _guestLive = [.. state.Events];
+        _guestBaseCount = log.Count;
+        _guestLastSeq = top;
+        _guestSeatsRef = seats;
+        return _guestViewCache = new(log, state);
     }
 
     private Task Act(GuestMsg m)
@@ -1508,11 +1720,7 @@ public sealed class GuestTable : Table
     public override Task Memory(string seatId, MemoryMsg m) => Act(m);
     public override Task BaseItem(string seatId, BaseMsg m) => Act(m);
     public override Task Talk(string seatId, string mateId, string text) => Act(new TalkMsg(mateId, text));
-    public override View PublicView()
-    {
-        var log = Guest.Log.Where(e => e.Vis.IsPublic || e is RetractEvent).ToArray();
-        return new(log, GameLog.Replay(Guest.Seats.Select(s => s.PublicFor(Seat.SpectatorId)), log));
-    }
+    public override View PublicView() => BuildPublicView(Guest.Seats, Guest.Log, true);
     public override Task Check(string seatId, string skill, CheckExtra? extra = null) => Act(new CheckMsg(skill, extra));
     public override Task Roll(string expr, string? seatId = null) => Act(new RollMsg(expr));
     public override Task Push(string checkId, string how) => Act(new PushMsg(checkId, how));

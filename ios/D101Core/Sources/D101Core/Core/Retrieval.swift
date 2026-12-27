@@ -27,7 +27,6 @@ public enum Retrieval {
     )
     private static let hashesRx = Rx.make("\\A#+[\(CocChars.wsClass)]*")
     private static let sentencesRx = Rx.make("[^。！？!?]+[。！？!?”」]*")
-    private static let wordsRx = Rx.make("[a-z0-9]+|[\\u3400-\\u9fff]+")
 
     public static func splitChunks(_ text: String, size: Int = 700) -> [Chunk] {
         var out: [Chunk] = []
@@ -74,19 +73,43 @@ public enum Retrieval {
     }
 
     public static func tokenize(_ s: String) -> [String] {
-        let lower = s.lowercased()
         var tokens: [String] = []
-        for m in Rx.allMatches(wordsRx, lower) {
-            guard let r = Rx.range(m, in: lower) else { continue }
-            let w = String(lower[r])
-            guard let first = w.unicodeScalars.first else { continue }
-            if first.value < 0x80 || w.count == 1 {
-                tokens.append(w)
-            } else {
-                let chars = Array(w)
-                for i in 0..<(chars.count - 1) {
-                    tokens.append(String(chars[i...(i + 1)]))
+        let scalars = Array(s.unicodeScalars)
+        var i = 0
+        let n = scalars.count
+        while i < n {
+            let v = scalars[i].value
+            if (v >= 0x61 && v <= 0x7A) || (v >= 0x41 && v <= 0x5A) || (v >= 0x30 && v <= 0x39) {
+                let start = i
+                var word: [UInt8] = []
+                while i < n {
+                    let c = scalars[i].value
+                    if (c >= 0x61 && c <= 0x7A) || (c >= 0x30 && c <= 0x39) {
+                        word.append(UInt8(c))
+                    } else if c >= 0x41 && c <= 0x5A {
+                        word.append(UInt8(c + 32))
+                    } else {
+                        break
+                    }
+                    i += 1
                 }
+                if i > start { tokens.append(String(decoding: word, as: UTF8.self)) }
+            } else if v >= 0x3400 && v <= 0x9FFF {
+                let start = i
+                i += 1
+                while i < n && scalars[i].value >= 0x3400 && scalars[i].value <= 0x9FFF { i += 1 }
+                if i - start == 1 {
+                    tokens.append(String(scalars[start]))
+                } else {
+                    for k in start..<(i - 1) {
+                        var str = String()
+                        str.unicodeScalars.append(scalars[k])
+                        str.unicodeScalars.append(scalars[k + 1])
+                        tokens.append(str)
+                    }
+                }
+            } else {
+                i += 1
             }
         }
         return tokens
@@ -106,56 +129,65 @@ public enum Retrieval {
 
 public final class Bm25 {
     private let chunks: [Chunk]
-    private let tf: [[String: Int]]
-    private let len: [Int]
-    private var df: [String: Int] = [:]
-    private let avg: Double
+    private var index: [String: (idf: Double, postings: [(doc: Int, tf: Int)])] = [:]
+    private let docNorm: [Double]
 
     public init(_ chunks: [Chunk]) {
         self.chunks = chunks
-        var tfList: [[String: Int]] = []
-        var lenList: [Int] = []
-        tfList.reserveCapacity(chunks.count)
-        lenList.reserveCapacity(chunks.count)
-        for c in chunks {
-            let toks = Retrieval.tokenize("\(c.heading) \(c.heading) \(c.text)")
-            var counts: [String: Int] = [:]
-            for t in toks { counts[t, default: 0] += 1 }
-            tfList.append(counts)
-            lenList.append(toks.count)
-            for t in counts.keys { df[t, default: 0] += 1 }
+        let n = chunks.count
+        var docLen: [Int] = []
+        docLen.reserveCapacity(n)
+        var totalLen = 0
+        var counts: [String: Int] = [:]
+        var postings: [String: [(doc: Int, tf: Int)]] = [:]
+        for (i, c) in chunks.enumerated() {
+            counts.removeAll(keepingCapacity: true)
+            let hToks = Retrieval.tokenize(c.heading)
+            for t in hToks { counts[t, default: 0] += 2 }
+            let bToks = Retrieval.tokenize(c.text)
+            for t in bToks { counts[t, default: 0] += 1 }
+            let len = hToks.count * 2 + bToks.count
+            docLen.append(len)
+            totalLen += len
+            for (t, tf) in counts {
+                postings[t, default: []].append((i, tf))
+            }
         }
-        self.tf = tfList
-        self.len = lenList
-        if lenList.isEmpty {
-            self.avg = 1.0
-        } else {
-            let mean = Double(lenList.reduce(0, +)) / Double(lenList.count)
-            self.avg = mean > 0 ? mean : 1.0
+        let avg = n > 0 && totalLen > 0 ? Double(totalLen) / Double(n) : 1.0
+        self.docNorm = docLen.map { 1.2 * (0.25 + 0.75 * Double($0) / avg) }
+        let nd = Double(n)
+        for (term, list) in postings {
+            let df = Double(list.count)
+            let idf = log(1.0 + (nd - df + 0.5) / (df + 0.5))
+            index[term] = (idf, list)
         }
     }
 
     public func search(_ query: String, limit: Int = 5) -> [Hit] {
+        let n = chunks.count
+        guard n > 0, limit > 0, !query.isEmpty else { return [] }
+        let rawTerms = Retrieval.tokenize(query)
+        guard !rawTerms.isEmpty else { return [] }
         var seen = Set<String>()
-        let terms = Retrieval.tokenize(query).filter { seen.insert($0).inserted }
-        let n = Double(chunks.count)
-        var hits: [Hit] = []
-        for i in 0..<chunks.count {
-            var score = 0.0
-            let rowTf = tf[i]
-            let docLen = Double(len[i])
-            for t in terms {
-                guard let f = rowTf[t] else { continue }
-                let d = Double(df[t] ?? 0)
-                let fd = Double(f)
-                score += log(1.0 + (n - d + 0.5) / (d + 0.5)) * fd * 2.2 / (fd + 1.2 * (0.25 + 0.75 * docLen / avg))
-            }
-            if score > 0 {
-                hits.append(Hit(chunk: chunks[i], score: score))
+        var scores = [Double](repeating: 0.0, count: n)
+        var touched: [Int] = []
+        for t in rawTerms where seen.insert(t).inserted {
+            guard let entry = index[t] else { continue }
+            for (doc, tf) in entry.postings {
+                if scores[doc] == 0.0 { touched.append(doc) }
+                let fd = Double(tf)
+                scores[doc] += entry.idf * fd * 2.2 / (fd + docNorm[doc])
             }
         }
-        hits.sort { $0.score > $1.score }
-        if hits.count > limit { hits.removeLast(hits.count - limit) }
+        guard !touched.isEmpty else { return [] }
+        touched.sort { a, b in scores[a] != scores[b] ? scores[a] > scores[b] : a < b }
+        let take = min(limit, touched.count)
+        var hits: [Hit] = []
+        hits.reserveCapacity(take)
+        for i in 0..<take {
+            let doc = touched[i]
+            hits.append(Hit(chunk: chunks[doc], score: scores[doc]))
+        }
         return hits
     }
 }

@@ -5,7 +5,7 @@ import D101Core
 
 @MainActor
 final class AppState: ObservableObject {
-    static let appVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
+    static let appVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.1"
 
     let services: Services
     let updater: UpdateChecker

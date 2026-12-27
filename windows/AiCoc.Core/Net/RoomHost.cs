@@ -55,6 +55,7 @@ public sealed class RoomHost(RoomHostOptions o)
     private readonly Dictionary<string, Client> _clients = [];
     private readonly Dictionary<string, Gate> _gates = [];
     private readonly Dictionary<string, int> _wrong = [];
+    private readonly MapFogTracker _fog = new();
 
     public int SeatedCount => _clients.Values.Count(c => c.Stage == Stage.Seated && c.SeatId != Seat.SpectatorId);
     public int SpectatorCount => _clients.Values.Count(c => c.Stage == Stage.Seated && c.SeatId == Seat.SpectatorId);
@@ -217,7 +218,7 @@ public sealed class RoomHost(RoomHostOptions o)
         var from = lastSeq <= top ? lastSeq : 0;
         (c.Stage, c.SeatId, c.Sent) = (Stage.Seated, seatId, top);
         var ready = o.Ready?.Invoke();
-        Send(id, new WelcomeMsg(o.Title(), seatId, c.Token, [.. o.BaseSeats().Select(s => s.PublicFor(seatId))], from, GameLog.ForDevice(log, seatId, from), o.Busy(), o.System, o.Check?.Invoke(), ready is null ? null : new(ready)));
+        Send(id, new WelcomeMsg(o.Title(), seatId, c.Token, [.. o.BaseSeats().Select(s => s.PublicFor(seatId))], from, GameLog.ForDevice(log, seatId, from, _fog), o.Busy(), o.System, o.Check?.Invoke(), ready is null ? null : new(ready)));
         if (seatId != Seat.SpectatorId)
             foreach (var g in _gates.Values.Where(g => g.Info.SeatId == seatId)) Send(id, new GateMsg(g.Info));
         foreach (var m in o.Desk?.Invoke(seatId) ?? []) Send(id, m);
@@ -229,10 +230,15 @@ public sealed class RoomHost(RoomHostOptions o)
     {
         var log = o.Log();
         var top = log.Count > 0 ? log[^1].Seq : 0;
+        var hasWaiting = false;
+        foreach (var c in _clients.Values)
+            if (c.Stage == Stage.Seated && c.Sent < top) { hasWaiting = true; break; }
+        if (!hasWaiting) return;
+        _fog.Feed(log);
         foreach (var (id, c) in _clients)
         {
             if (c.Stage != Stage.Seated || c.Sent >= top) continue;
-            var events = GameLog.ForDevice(log, c.SeatId, c.Sent);
+            var events = GameLog.ForDevice(log, c.SeatId, c.Sent, _fog);
             c.Sent = top;
             if (events.Count > 0) Send(id, new EventsMsg(events));
         }
@@ -240,15 +246,24 @@ public sealed class RoomHost(RoomHostOptions o)
 
     private void Broadcast(HostMsg m)
     {
+        string? raw = null;
         foreach (var (id, c) in _clients)
-            if (c.Stage == Stage.Seated) Send(id, m);
+        {
+            if (c.Stage != Stage.Seated) continue;
+            raw ??= Json.Write(m);
+            o.Send(id, raw);
+        }
     }
     public void DraftChanged(Draft? d)
     {
         if (d is { Private: true }) return;
         if (d?.To is not { } to) Broadcast(new DraftMsg(d));
         else
-            foreach (var seat in to) ToSeat(seat, new DraftMsg(d with { To = null }));
+        {
+            var raw = Json.Write<HostMsg>(new DraftMsg(d with { To = null }));
+            foreach (var (id, c) in _clients)
+                if (c.Stage == Stage.Seated && to.Contains(c.SeatId)) o.Send(id, raw);
+        }
     }
     public void Point(string name, string at) => Broadcast(new PointedMsg(name, at));
     public void DeskChanged(HostMsg m) => Broadcast(m);

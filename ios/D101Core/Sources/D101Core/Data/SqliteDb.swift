@@ -32,7 +32,9 @@ public final class SqliteError: Error, LocalizedError {
 }
 
 public final class SqliteDb {
+    private static let maxCachedStmts = 64
     private var db: OpaquePointer?
+    private var stmtCache: [String: OpaquePointer] = [:]
     private let lock = NSRecursiveLock()
 
     public init(path: String) throws {
@@ -48,6 +50,9 @@ public final class SqliteDb {
         sqlite3_busy_timeout(handle, 5000)
         _ = try? exec("PRAGMA journal_mode = WAL")
         _ = try? exec("PRAGMA synchronous = NORMAL")
+        _ = try? exec("PRAGMA temp_store = MEMORY")
+        _ = try? exec("PRAGMA cache_size = -16000")
+        _ = try? exec("PRAGMA mmap_size = 67108864")
     }
 
     deinit {
@@ -57,10 +62,47 @@ public final class SqliteDb {
     public func close() {
         lock.lock()
         defer { lock.unlock() }
+        for stmt in stmtCache.values {
+            sqlite3_finalize(stmt)
+        }
+        stmtCache.removeAll()
         if let db {
             sqlite3_close(db)
             self.db = nil
         }
+    }
+
+    private func withStmt<T>(_ sql: String, _ body: (OpaquePointer) throws -> T) throws -> T {
+        guard let db else { throw SqliteError(code: SQLITE_MISUSE, message: "数据库已关闭") }
+        let cached = stmtCache[sql]
+        let stmt: OpaquePointer
+        let shouldCache: Bool
+        if let cached {
+            stmt = cached
+            shouldCache = true
+        } else {
+            var created: OpaquePointer?
+            let rc = sqlite3_prepare_v2(db, sql, -1, &created, nil)
+            guard rc == SQLITE_OK, let created else {
+                throw SqliteError(code: rc, message: String(cString: sqlite3_errmsg(db)))
+            }
+            stmt = created
+            if stmtCache.count < Self.maxCachedStmts && !sql.hasPrefix("PRAGMA ") {
+                stmtCache[sql] = stmt
+                shouldCache = true
+            } else {
+                shouldCache = false
+            }
+        }
+        defer {
+            if shouldCache {
+                sqlite3_reset(stmt)
+                sqlite3_clear_bindings(stmt)
+            } else {
+                sqlite3_finalize(stmt)
+            }
+        }
+        return try body(stmt)
     }
 
     private func bind(_ stmt: OpaquePointer, args: [Any]) throws {
@@ -91,19 +133,14 @@ public final class SqliteDb {
     public func exec(_ sql: String, args: [Any]) throws -> Int {
         lock.lock()
         defer { lock.unlock() }
-        guard let db else { throw SqliteError(code: SQLITE_MISUSE, message: "数据库已关闭") }
-        var stmt: OpaquePointer?
-        var rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nil)
-        guard rc == SQLITE_OK, let stmt else {
-            throw SqliteError(code: rc, message: String(cString: sqlite3_errmsg(db)))
+        return try withStmt(sql) { stmt in
+            try bind(stmt, args: args)
+            let rc = sqlite3_step(stmt)
+            if rc != SQLITE_DONE && rc != SQLITE_ROW {
+                throw SqliteError(code: rc, message: String(cString: sqlite3_errmsg(db!)))
+            }
+            return Int(sqlite3_changes(db!))
         }
-        defer { sqlite3_finalize(stmt) }
-        try bind(stmt, args: args)
-        rc = sqlite3_step(stmt)
-        if rc != SQLITE_DONE && rc != SQLITE_ROW {
-            throw SqliteError(code: rc, message: String(cString: sqlite3_errmsg(db)))
-        }
-        return Int(sqlite3_changes(db))
     }
 
     public func query<T>(_ sql: String, _ args: Any..., map: (SqlRow) -> T) throws -> [T] {
@@ -113,25 +150,20 @@ public final class SqliteDb {
     public func query<T>(_ sql: String, args: [Any], map: (SqlRow) -> T) throws -> [T] {
         lock.lock()
         defer { lock.unlock() }
-        guard let db else { throw SqliteError(code: SQLITE_MISUSE, message: "数据库已关闭") }
-        var stmt: OpaquePointer?
-        var rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nil)
-        guard rc == SQLITE_OK, let stmt else {
-            throw SqliteError(code: rc, message: String(cString: sqlite3_errmsg(db)))
-        }
-        defer { sqlite3_finalize(stmt) }
-        try bind(stmt, args: args)
-        var out: [T] = []
-        while true {
-            rc = sqlite3_step(stmt)
-            if rc == SQLITE_ROW {
-                out.append(map(SqlRow(stmt: stmt)))
-            } else if rc == SQLITE_DONE {
-                break
-            } else {
-                throw SqliteError(code: rc, message: String(cString: sqlite3_errmsg(db)))
+        return try withStmt(sql) { stmt in
+            try bind(stmt, args: args)
+            var out: [T] = []
+            while true {
+                let rc = sqlite3_step(stmt)
+                if rc == SQLITE_ROW {
+                    out.append(map(SqlRow(stmt: stmt)))
+                } else if rc == SQLITE_DONE {
+                    break
+                } else {
+                    throw SqliteError(code: rc, message: String(cString: sqlite3_errmsg(db!)))
+                }
             }
+            return out
         }
-        return out
     }
 }

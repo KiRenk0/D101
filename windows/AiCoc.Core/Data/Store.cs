@@ -115,6 +115,15 @@ public sealed class Store : IDisposable
     private readonly SqliteConnection _db;
     private readonly Lock _lock = new();
     private int _depth;
+    private readonly Dictionary<string, string?> _settingRaw = [];
+    private readonly Dictionary<(string Key, Type Type), object?> _settingObj = [];
+    private readonly Dictionary<(string Kind, string Id), (string Json, long Updated)?> _docRaw = [];
+    private readonly Dictionary<string, List<(string Json, long Updated)>> _docListRaw = [];
+    private readonly Dictionary<string, object> _docListObj = [];
+    private readonly Dictionary<string, object?> _docObj = [];
+    private readonly Dictionary<string, List<GameEvent>> _logCache = [];
+    private readonly List<string> _logOrder = [];
+    private const int MaxLogCache = 8;
 
     /// <summary>角色卡、资料、存档或接口有增删改时触发，不含游戏内的事件追加。</summary>
     public event Action? Changed;
@@ -126,9 +135,10 @@ public sealed class Store : IDisposable
         try
         {
             _db.Open();
-            Exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;");
+            Exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-16000; PRAGMA mmap_size=67108864;");
             Exec("""
                 CREATE TABLE IF NOT EXISTS docs (kind TEXT NOT NULL, id TEXT NOT NULL, updated INTEGER NOT NULL, json TEXT NOT NULL, UNIQUE (kind, id));
+                CREATE INDEX IF NOT EXISTS idx_docs_kind_updated ON docs(kind, updated DESC);
                 CREATE TABLE IF NOT EXISTS events (game TEXT NOT NULL, seq INTEGER NOT NULL, json TEXT NOT NULL, PRIMARY KEY (game, seq)) WITHOUT ROWID;
                 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, json TEXT NOT NULL);
                 """);
@@ -138,6 +148,35 @@ public sealed class Store : IDisposable
             // 不放开文件，就没法把损坏的数据库移走
             _db.Dispose();
             throw;
+        }
+    }
+
+    private void ClearCaches()
+    {
+        _settingRaw.Clear();
+        _settingObj.Clear();
+        _docRaw.Clear();
+        _docListRaw.Clear();
+        _docListObj.Clear();
+        _docObj.Clear();
+        _logCache.Clear();
+        _logOrder.Clear();
+    }
+
+    private void InvalidateDocKind(string kind, string? id = null)
+    {
+        _docListRaw.Remove(kind);
+        _docListObj.Remove(kind);
+        if (id is not null)
+        {
+            _docRaw.Remove((kind, id));
+            _docObj.Remove($"{kind}:{id}");
+        }
+        else
+        {
+            foreach (var k in _docRaw.Keys.Where(x => x.Kind == kind).ToList()) _docRaw.Remove(k);
+            var prefix = $"{kind}:";
+            foreach (var k in _docObj.Keys.Where(x => x.StartsWith(prefix, StringComparison.Ordinal)).ToList()) _docObj.Remove(k);
         }
     }
 
@@ -192,6 +231,7 @@ public sealed class Store : IDisposable
             catch
             {
                 Exec("ROLLBACK");
+                ClearCaches();
                 throw;
             }
             finally
@@ -205,17 +245,66 @@ public sealed class Store : IDisposable
 
     private void Put<T>(string kind, string id, T value, long? updated = null)
     {
-        Exec("INSERT INTO docs (kind, id, updated, json) VALUES ($k, $i, $u, $j) ON CONFLICT (kind, id) DO UPDATE SET updated = $u, json = $j",
-            ("$k", kind), ("$i", id), ("$u", updated ?? Now), ("$j", Json.Write(value)));
+        var ts = updated ?? Now;
+        var json = Json.Write(value);
+        lock (_lock)
+        {
+            Exec("INSERT INTO docs (kind, id, updated, json) VALUES ($k, $i, $u, $j) ON CONFLICT (kind, id) DO UPDATE SET updated = $u, json = $j",
+                ("$k", kind), ("$i", id), ("$u", ts), ("$j", json));
+            InvalidateDocKind(kind, id);
+            _docRaw[(kind, id)] = (json, ts);
+            if (value is LlmProfile) _docObj[$"{kind}:{id}"] = value;
+        }
         Changed?.Invoke();
     }
-    private List<(T Value, long Updated)> All<T>(string kind, string order) =>
-        Query($"SELECT json, updated FROM docs WHERE kind = $k ORDER BY {order}", r => (Json.Read<T>(r.GetString(0)), r.GetInt64(1)), ("$k", kind));
-    private (T Value, long Updated)? One<T>(string kind, string id) where T : class =>
-        Query("SELECT json, updated FROM docs WHERE kind = $k AND id = $i", r => (Json.Read<T>(r.GetString(0)), r.GetInt64(1)), ("$k", kind), ("$i", id)) is [var x] ? x : null;
+
+    private List<(T Value, long Updated)> All<T>(string kind, string order)
+    {
+        lock (_lock)
+        {
+            if ((typeof(T) == typeof(Game) || typeof(T) == typeof(LlmProfile)) && _docListObj.TryGetValue(kind, out var cachedList))
+                return [.. (List<(T Value, long Updated)>)cachedList];
+            if (!_docListRaw.TryGetValue(kind, out var raw))
+            {
+                raw = Query($"SELECT json, updated FROM docs WHERE kind = $k ORDER BY {order}", r => (r.GetString(0), r.GetInt64(1)), ("$k", kind));
+                _docListRaw[kind] = raw;
+            }
+            var parsed = new List<(T Value, long Updated)>(raw.Count);
+            for (var i = 0; i < raw.Count; i++) parsed.Add((Json.Read<T>(raw[i].Json), raw[i].Updated));
+            if (typeof(T) == typeof(Game) || typeof(T) == typeof(LlmProfile)) _docListObj[kind] = parsed;
+            return parsed;
+        }
+    }
+
+    private (T Value, long Updated)? One<T>(string kind, string id) where T : class
+    {
+        lock (_lock)
+        {
+            if (typeof(T) == typeof(LlmProfile) && _docObj.TryGetValue($"{kind}:{id}", out var cachedObj))
+                return cachedObj is null ? null : ((T)cachedObj, 0L);
+            if (!_docRaw.TryGetValue((kind, id), out var raw))
+            {
+                raw = Query("SELECT json, updated FROM docs WHERE kind = $k AND id = $i", r => (r.GetString(0), r.GetInt64(1)), ("$k", kind), ("$i", id)) is [var x] ? x : null;
+                _docRaw[(kind, id)] = raw;
+            }
+            if (raw is null)
+            {
+                if (typeof(T) == typeof(LlmProfile)) _docObj[$"{kind}:{id}"] = null;
+                return null;
+            }
+            var val = Json.Read<T>(raw.Value.Json);
+            if (typeof(T) == typeof(LlmProfile)) _docObj[$"{kind}:{id}"] = val;
+            return (val, raw.Value.Updated);
+        }
+    }
+
     private void Remove(string kind, string id)
     {
-        Exec("DELETE FROM docs WHERE kind = $k AND id = $i", ("$k", kind), ("$i", id));
+        lock (_lock)
+        {
+            Exec("DELETE FROM docs WHERE kind = $k AND id = $i", ("$k", kind), ("$i", id));
+            InvalidateDocKind(kind, id);
+        }
         Changed?.Invoke();
     }
 
@@ -253,7 +342,16 @@ public sealed class Store : IDisposable
         return 0;
     });
 
-    public List<Game> Games() => [.. All<Game>(GameKind, "updated DESC, rowid DESC").Select(x => x.Value with { UpdatedAt = x.Updated })];
+    public List<Game> Games()
+    {
+        lock (_lock)
+        {
+            var rows = All<Game>(GameKind, "updated DESC, rowid DESC");
+            var res = new List<Game>(rows.Count);
+            for (var i = 0; i < rows.Count; i++) res.Add(rows[i].Value with { UpdatedAt = rows[i].Updated });
+            return res;
+        }
+    }
     public Game? Game(string id) => One<Game>(GameKind, id) is { } x ? x.Value with { UpdatedAt = x.Updated } : null;
     public void Save(Game g, long? updated = null) => Put(GameKind, g.Id, g, updated);
     public void DeleteGame(string id) => Transaction(() =>
@@ -266,6 +364,14 @@ public sealed class Store : IDisposable
         RemoveSetting($"world:{id}");
         RemoveSetting($"opened:{id}");
         Exec("DELETE FROM settings WHERE key LIKE $p", ("$p", $"recap:{id}:%"));
+        _logCache.Remove(id);
+        _logOrder.Remove(id);
+        var prefix = $"recap:{id}:";
+        foreach (var k in _settingRaw.Keys.Where(x => x.StartsWith(prefix, StringComparison.Ordinal)).ToList())
+        {
+            _settingRaw.Remove(k);
+            foreach (var sk in _settingObj.Keys.Where(x => x.Key == k).ToList()) _settingObj.Remove(sk);
+        }
         Remove(GameKind, id);
         return 0;
     });
@@ -299,30 +405,114 @@ public sealed class Store : IDisposable
 
     // ---------- 事件 ----------
 
-    public List<GameEvent> Log(string gameId) => Query("SELECT json FROM events WHERE game = $g ORDER BY seq", r => Json.Read<GameEvent>(r.GetString(0)), ("$g", gameId));
+    public List<GameEvent> Log(string gameId)
+    {
+        lock (_lock)
+        {
+            if (_logCache.TryGetValue(gameId, out var cached)) return [.. cached];
+            var loaded = Query("SELECT json FROM events WHERE game = $g ORDER BY seq", r => Json.Read<GameEvent>(r.GetString(0)), ("$g", gameId));
+            CacheLog(gameId, loaded);
+            return [.. loaded];
+        }
+    }
+
+    private void CacheLog(string gameId, List<GameEvent> events)
+    {
+        _logOrder.Remove(gameId);
+        if (_logCache.Count >= MaxLogCache && !_logCache.ContainsKey(gameId) && _logOrder.Count > 0)
+        {
+            var oldest = _logOrder[0];
+            _logOrder.RemoveAt(0);
+            _logCache.Remove(oldest);
+        }
+        _logCache[gameId] = events;
+        _logOrder.Add(gameId);
+    }
 
     /// <summary>追加事件。序号在事务内分配，同时追加也不会重号。</summary>
     public List<GameEvent> Append(string gameId, IReadOnlyList<GameEvent> items, string by) => Transaction(() =>
     {
-        var last = Query("SELECT COALESCE(MAX(seq), 0) FROM events WHERE game = $g", r => r.GetInt32(0), ("$g", gameId))[0];
+        var last = _logCache.TryGetValue(gameId, out var cached) && cached.Count > 0 ? cached[^1].Seq
+            : Query("SELECT COALESCE(MAX(seq), 0) FROM events WHERE game = $g", r => r.GetInt32(0), ("$g", gameId))[0];
         var added = items.Select(e => GameLog.Stamp(last++, e, by, e.Vis)).ToList();
         AddRaw(gameId, added);
-        Exec("UPDATE docs SET updated = $u WHERE kind = $k AND id = $i", ("$u", Now), ("$k", GameKind), ("$i", gameId));
+        var ts = Now;
+        Exec("UPDATE docs SET updated = $u WHERE kind = $k AND id = $i", ("$u", ts), ("$k", GameKind), ("$i", gameId));
+        InvalidateDocKind(GameKind, gameId);
         return added;
     });
 
     internal void AddRaw(string gameId, IEnumerable<GameEvent> events)
     {
-        foreach (var e in events) Exec("INSERT INTO events (game, seq, json) VALUES ($g, $s, $j)", ("$g", gameId), ("$s", e.Seq), ("$j", Json.Write(e)));
+        lock (_lock)
+        {
+            using var cmd = _db.CreateCommand();
+            cmd.CommandText = "INSERT INTO events (game, seq, json) VALUES ($g, $s, $j)";
+            var pg = cmd.Parameters.Add("$g", SqliteType.Text);
+            var ps = cmd.Parameters.Add("$s", SqliteType.Integer);
+            var pj = cmd.Parameters.Add("$j", SqliteType.Text);
+            pg.Value = gameId;
+            cmd.Prepare();
+            _logCache.TryGetValue(gameId, out var cached);
+            foreach (var e in events)
+            {
+                ps.Value = e.Seq;
+                pj.Value = Json.Write(e);
+                cmd.ExecuteNonQuery();
+                cached?.Add(e);
+            }
+        }
     }
 
     // ---------- 设置 ----------
 
-    public T? Setting<T>(string key) => Query("SELECT json FROM settings WHERE key = $k", r => r.GetString(0), ("$k", key)) is [var j] ? Json.Read<T>(j) : default;
-    public void SetSetting<T>(string key, T value) =>
-        Exec("INSERT INTO settings (key, json) VALUES ($k, $j) ON CONFLICT (key) DO UPDATE SET json = $j", ("$k", key), ("$j", Json.Write(value)));
+    private static bool IsImmutableSetting<T>() =>
+        typeof(T) == typeof(string) || typeof(T) == typeof(AiCoc.Core.Play.Prefs) || typeof(T) == typeof(AiCoc.Core.Play.GameUsage) || typeof(T) == typeof(long);
 
-    public void RemoveSetting(string key) => Exec("DELETE FROM settings WHERE key = $k", ("$k", key));
+    public T? Setting<T>(string key)
+    {
+        lock (_lock)
+        {
+            var typedKey = (key, typeof(T));
+            if (IsImmutableSetting<T>() && _settingObj.TryGetValue(typedKey, out var cached))
+                return cached is null ? default : (T)cached;
+            if (!_settingRaw.TryGetValue(key, out var raw))
+            {
+                raw = Query("SELECT json FROM settings WHERE key = $k", r => r.GetString(0), ("$k", key)) is [var j] ? j : null;
+                _settingRaw[key] = raw;
+            }
+            if (raw is null)
+            {
+                if (IsImmutableSetting<T>()) _settingObj[typedKey] = null;
+                return default;
+            }
+            var val = Json.Read<T>(raw);
+            if (IsImmutableSetting<T>()) _settingObj[typedKey] = val;
+            return val;
+        }
+    }
+
+    public void SetSetting<T>(string key, T value)
+    {
+        var json = Json.Write(value);
+        lock (_lock)
+        {
+            Exec("INSERT INTO settings (key, json) VALUES ($k, $j) ON CONFLICT (key) DO UPDATE SET json = $j", ("$k", key), ("$j", json));
+            _settingRaw[key] = json;
+            foreach (var sk in _settingObj.Keys.Where(x => x.Key == key).ToList()) _settingObj.Remove(sk);
+            if (IsImmutableSetting<T>()) _settingObj[(key, typeof(T))] = value;
+        }
+    }
+
+    public void RemoveSetting(string key)
+    {
+        lock (_lock)
+        {
+            Exec("DELETE FROM settings WHERE key = $k", ("$k", key));
+            _settingRaw[key] = null;
+            foreach (var sk in _settingObj.Keys.Where(x => x.Key == key).ToList()) _settingObj.Remove(sk);
+        }
+    }
 
     /// <summary>列出所有符合前缀的设置键与原始 JSON。</summary>
     public List<(string Key, string Json)> SettingsWithPrefix(string prefix) =>

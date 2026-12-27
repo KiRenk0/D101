@@ -145,17 +145,28 @@ public enum CellSet {
         return String(decoding: out, as: UTF8.self)
     }
 
-    /// 展开成每格一个真假值，反复查询时用
+    private static func hexVal(_ b: UInt8) -> Int {
+        if b >= 48 && b <= 57 { return Int(b - 48) }
+        if b >= 97 && b <= 102 { return Int(b - 87) }
+        if b >= 65 && b <= 70 { return Int(b - 55) }
+        return -1
+    }
+
     public static func flags(_ set: String, _ width: Int, _ height: Int) -> [Bool] {
         if set.isEmpty { return Array(repeating: true, count: width * height) }
-        let codes = Array(set.utf8)
         let span = (width + 3) / 4
         var out = Array(repeating: false, count: width * height)
-        for y in 0..<height {
-            for x in 0..<width {
-                let i = y * span + x / 4
-                guard i < codes.count, let v = digits.firstIndex(of: codes[i]) else { continue }
-                out[y * width + x] = (v >> (3 - x % 4)) & 1 == 1
+        var s = set
+        s.withUTF8 { buf in
+            for y in 0..<height {
+                let rowOff = y * span
+                let outOff = y * width
+                for x in 0..<width {
+                    let i = rowOff + (x >> 2)
+                    guard i < buf.count else { continue }
+                    let v = hexVal(buf[i])
+                    if v >= 0 { out[outOff + x] = ((v >> (3 - (x & 3))) & 1) == 1 }
+                }
             }
         }
         return out
@@ -163,10 +174,14 @@ public enum CellSet {
 
     public static func has(_ set: String, _ width: Int, _ c: Cell) -> Bool {
         if set.isEmpty { return true }
-        let i = c.y * ((width + 3) / 4) + c.x / 4
-        let codes = set.utf8
-        guard i >= 0, i < codes.count, let v = digits.firstIndex(of: codes[codes.index(codes.startIndex, offsetBy: i)]) else { return false }
-        return (v >> (3 - c.x % 4)) & 1 == 1
+        let i = c.y * ((width + 3) >> 2) + (c.x >> 2)
+        guard i >= 0 else { return false }
+        var s = set
+        return s.withUTF8 { buf in
+            guard i < buf.count else { return false }
+            let v = hexVal(buf[i])
+            return v >= 0 && ((v >> (3 - (c.x & 3))) & 1) == 1
+        }
     }
 }
 
@@ -278,7 +293,9 @@ public struct MapState: Equatable, Sendable {
     public func publicView() -> MapState {
         let w = map.width, h = map.height
         let flags = CellSet.flags(explored, w, h)
+        let visFlags = CellSet.flags(visible, w, h)
         func known(_ x: Int, _ y: Int) -> Bool { x >= 0 && y >= 0 && x < w && y < h && flags[y * w + x] }
+        func seeCell(_ c: Cell) -> Bool { c.x >= 0 && c.y >= 0 && c.x < w && c.y < h && visFlags[c.y * w + c.x] }
         var next = self
         next.tiles = [:]
         next.map.rows = map.rows.enumerated().map { y, r in
@@ -297,7 +314,7 @@ public struct MapState: Equatable, Sendable {
             }
             return true
         }
-        next.tokens = tokens.filter { t in !t.hidden && (t.seatId != nil || t.cells.contains { isVisible($0) }) }.map { t in
+        next.tokens = tokens.filter { t in !t.hidden && (t.seatId != nil || t.cells.contains { seeCell($0) }) }.map { t in
             if t.seatId != nil { return t }
             var shown = t
             shown.sight = nil
@@ -310,20 +327,28 @@ public struct MapState: Equatable, Sendable {
     }
 }
 
-/// 把只给 KP 的地图事件换成玩家能看的版本。全队共享视野，所以每名玩家看到的相同。
-public enum MapFog {
+/// 增量追踪 MapFog.party 状态，避免每次同步从头重放地图。
+public final class MapFogTracker {
     private struct Past {
         var seq: Int
         var active: String
         var maps: [String: MapState]
     }
 
-    /// 按完整日志（含已撤回的和撤回本身）推算，只返回序号大于 after 的。
-    public static func party(_ log: [GameEvent], after: Int = 0) -> [GameEvent] {
-        var result: [GameEvent] = []
-        // 每个仍然有效的地图事件之后的样子。撤回时退回去，之后揭开的格子会重新发送
-        var past = [Past(seq: 0, active: "", maps: [:])]
-        for e in log {
+    private var past = [Past(seq: 0, active: "", maps: [:])]
+    private var partyEvents: [GameEvent] = []
+    private var processed = 0
+
+    public init() {}
+
+    public func feed(_ log: [GameEvent]) {
+        if log.count < processed {
+            past = [Past(seq: 0, active: "", maps: [:])]
+            partyEvents.removeAll(keepingCapacity: true)
+            processed = 0
+        }
+        for i in processed..<log.count {
+            let e = log[i]
             if case .retract(let fromSeq) = e.kind {
                 while past.count > 1 && past[past.count - 1].seq >= fromSeq { past.removeLast() }
                 continue
@@ -334,12 +359,38 @@ public enum MapFog {
             var next = Past(seq: e.seq, active: b.mapId.isEmpty ? "" : (b.active ? b.mapId : top.active), maps: top.maps)
             if !b.mapId.isEmpty { next.maps[b.mapId] = MapState.apply(old, b) }
             past.append(next)
-            if e.seq > after, let shown = show(e, b, old, next.maps[b.mapId], top.active) { result.append(shown) }
+            if let shown = MapFog.show(e, b, old, next.maps[b.mapId], top.active) {
+                partyEvents.append(shown)
+            }
         }
-        return result
+        processed = log.count
     }
 
-    private static func show(_ e: GameEvent, _ b: MapBody, _ old: MapState?, _ next: MapState?, _ active: String) -> GameEvent? {
+    public func after(_ after: Int) -> [GameEvent] {
+        guard !partyEvents.isEmpty else { return [] }
+        var start = 0
+        if after > 0 {
+            var lo = 0, hi = partyEvents.count
+            while lo < hi {
+                let mid = (lo + hi) >> 1
+                if partyEvents[mid].seq <= after { lo = mid + 1 } else { hi = mid }
+            }
+            start = lo
+        }
+        return start >= partyEvents.count ? [] : Array(partyEvents[start..<partyEvents.count])
+    }
+}
+
+/// 把只给 KP 的地图事件换成玩家能看的版本。全队共享视野，所以每名玩家看到的相同。
+public enum MapFog {
+    /// 按完整日志（含已撤回的和撤回本身）推算，只返回序号大于 after 的。
+    public static func party(_ log: [GameEvent], after: Int = 0) -> [GameEvent] {
+        let tracker = MapFogTracker()
+        tracker.feed(log)
+        return tracker.after(after)
+    }
+
+    fileprivate static func show(_ e: GameEvent, _ b: MapBody, _ old: MapState?, _ next: MapState?, _ active: String) -> GameEvent? {
         var out = e
         out.meta.vis = .public
         guard let next, !b.mapId.isEmpty else {

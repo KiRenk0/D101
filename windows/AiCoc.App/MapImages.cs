@@ -123,6 +123,9 @@ internal static class MapImages
 
     public static string? Picture(MapState s) => s.Tiles.Count == 0 ? null : WithGrid(Compose(s), s.Map.Width, s.Map.Height);
 
+    private static readonly Typeface RegularFace = new(new FontFamily("Microsoft YaHei UI"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
+    private static readonly Typeface BoldFace = new(new FontFamily("Microsoft YaHei UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+
     public static FormattedText Text(string s, double size, Brush brush, bool bold = false) =>
-        new(s, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, new(new FontFamily("Microsoft YaHei UI"), FontStyles.Normal, bold ? FontWeights.SemiBold : FontWeights.Normal, FontStretches.Normal), size, brush, 1);
+        new(s, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, bold ? BoldFace : RegularFace, size, brush, 1);
 }

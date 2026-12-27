@@ -10,12 +10,33 @@ public readonly partial record struct Cell(int X, int Y)
 
     public override string ToString() => $"{(X >= 26 ? ((char)('A' + X / 26 - 1)).ToString() : "")}{(char)('A' + X % 26)}{Y + 1}";
 
+    /// <summary>无正则 ASCII 解析格子坐标。</summary>
     public static Cell Parse(string text)
     {
-        if (Pattern().Match(text.Trim()) is not { Success: true } m) throw new CocException($"“{text}”不是格子坐标，写法例如 C5");
+        var s = text.AsSpan().Trim();
+        if (s.Length is < 2 or > 4) throw new CocException($"“{text}”不是格子坐标，写法例如 C5");
+        var i = 0;
         var x = 0;
-        foreach (var c in m.Groups[1].Value.ToUpperInvariant()) x = x * 26 + (c - 'A' + 1);
-        return new(x - 1, int.Parse(m.Groups[2].Value) - 1);
+        while (i < s.Length && i < 2)
+        {
+            var c = s[i];
+            int d;
+            if ((uint)(c - 'A') < 26) d = c - 'A' + 1;
+            else if ((uint)(c - 'a') < 26) d = c - 'a' + 1;
+            else break;
+            x = x * 26 + d;
+            i++;
+        }
+        if (i == 0 || i >= s.Length) throw new CocException($"“{text}”不是格子坐标，写法例如 C5");
+        var digits = s.Length - i;
+        if (digits is < 1 or > 2 || s[i] is < '1' or > '9') throw new CocException($"“{text}”不是格子坐标，写法例如 C5");
+        var y = s[i] - '0';
+        if (digits == 2)
+        {
+            if (s[i + 1] is < '0' or > '9') throw new CocException($"“{text}”不是格子坐标，写法例如 C5");
+            y = y * 10 + (s[i + 1] - '0');
+        }
+        return new(x - 1, y - 1);
     }
 }
 
@@ -77,6 +98,7 @@ public sealed class MapGrid
     private static readonly (int X, int Y)[] Steps = [(0, -1), (1, 0), (0, 1), (-1, 0), (1, -1), (1, 1), (-1, 1), (-1, -1)];
 
     private readonly BattleMap _map;
+    private readonly byte[] _cells;
     private readonly bool[] _moveN, _moveW, _sightN, _sightW;
 
     public int Width => _map.Width;
@@ -85,12 +107,21 @@ public sealed class MapGrid
     public MapGrid(BattleMap map)
     {
         _map = map;
+        var w = map.Width;
+        var h = map.Height;
+        _cells = new byte[w * h];
+        for (var y = 0; y < h; y++)
+        {
+            var row = map.Rows[y];
+            var off = y * w;
+            for (var x = 0; x < w; x++) _cells[off + x] = (byte)row[x];
+        }
         // 多一行一列，最外侧的下边和右边也有位置
-        var size = (map.Width + 1) * (map.Height + 1);
+        var size = (w + 1) * (h + 1);
         (_moveN, _moveW, _sightN, _sightW) = (new bool[size], new bool[size], new bool[size], new bool[size]);
         foreach (var e in map.Edges)
         {
-            if (e.X < 0 || e.Y < 0 || e.X > map.Width || e.Y > map.Height) continue;
+            if (e.X < 0 || e.Y < 0 || e.X > w || e.Y > h) continue;
             var i = Edge(e.X, e.Y);
             var shut = e.Kind != EdgeKind.Door || !e.Open;
             (e.Side == "n" ? _moveN : _moveW)[i] |= shut;
@@ -99,15 +130,18 @@ public sealed class MapGrid
     }
 
     private int Edge(int x, int y) => y * (Width + 1) + x;
-    public bool Inside(Cell c) => c.X >= 0 && c.Y >= 0 && c.X < Width && c.Y < Height;
-    public char At(Cell c) => _map.Rows[c.Y][c.X];
-    private bool Passable(Cell c) => Inside(c) && At(c) is not (BattleMap.Solid or BattleMap.Obstacle or BattleMap.Unknown);
+    public bool Inside(Cell c) => (uint)c.X < (uint)Width && (uint)c.Y < (uint)Height;
+    private bool Inside(int x, int y) => (uint)x < (uint)Width && (uint)y < (uint)Height;
+    public char At(Cell c) => (char)_cells[c.Y * Width + c.X];
+    private byte AtByte(int x, int y) => _cells[y * Width + x];
+    private bool Passable(int x, int y) => Inside(x, y) && _cells[y * Width + x] is not ((byte)BattleMap.Solid or (byte)BattleMap.Obstacle or (byte)BattleMap.Unknown);
+    private bool Passable(Cell c) => Passable(c.X, c.Y);
 
     /// <summary>相邻两格之间的边是否挡住。只用于上下左右。</summary>
-    private bool Shut(bool sight, Cell c, int dx, int dy)
+    private bool Shut(bool sight, int cx, int cy, int dx, int dy)
     {
         var (n, w) = sight ? (_sightN, _sightW) : (_moveN, _moveW);
-        return dx != 0 ? w[Edge(dx > 0 ? c.X + 1 : c.X, c.Y)] : n[Edge(c.X, dy > 0 ? c.Y + 1 : c.Y)];
+        return dx != 0 ? w[Edge(dx > 0 ? cx + 1 : cx, cy)] : n[Edge(cx, dy > 0 ? cy + 1 : cy)];
     }
 
     // ---------- 距离 ----------
@@ -127,43 +161,140 @@ public sealed class MapGrid
 
     // ---------- 移动 ----------
 
-    private bool Step(Cell c, int dx, int dy, IReadOnlySet<Cell> blocked)
+    private bool StepOne(int cx, int cy, int dx, int dy, bool[]? blockedMask)
     {
-        var to = new Cell(c.X + dx, c.Y + dy);
-        if (!Passable(to) || blocked.Contains(to)) return false;
-        if (dx == 0 || dy == 0) return !Shut(false, c, dx, dy);
+        var tx = cx + dx;
+        var ty = cy + dy;
+        if (!Passable(tx, ty)) return false;
+        if (blockedMask is not null && blockedMask[ty * Width + tx]) return false;
+        if (dx == 0 || dy == 0) return !Shut(false, cx, cy, dx, dy);
         // 斜走不能擦过墙角
-        Cell h = new(c.X + dx, c.Y), v = new(c.X, c.Y + dy);
-        bool Corner(Cell x) => Inside(x) && At(x) is not (BattleMap.Solid or BattleMap.Unknown);
-        return Corner(h) && Corner(v) && !Shut(false, c, dx, 0) && !Shut(false, c, 0, dy) && !Shut(false, h, 0, dy) && !Shut(false, v, dx, 0);
+        bool Corner(int x, int y) => Inside(x, y) && AtByte(x, y) is not ((byte)BattleMap.Solid or (byte)BattleMap.Unknown);
+        return Corner(tx, cy) && Corner(cx, ty) && !Shut(false, cx, cy, dx, 0) && !Shut(false, cx, cy, 0, dy) && !Shut(false, tx, cy, 0, dy) && !Shut(false, cx, ty, dx, 0);
     }
 
-    /// <summary>从起点出发的最短路。goal 为空时走遍 budget 以内的格子。</summary>
-    private (Dictionary<Cell, int> Cost, Dictionary<Cell, Cell> From) Walk(Cell start, int size, IReadOnlySet<Cell> blocked, int budget, Cell? goal)
+    private bool StepSize(int cx, int cy, int size, int dx, int dy, bool[]? blockedMask)
+    {
+        if (size == 1) return StepOne(cx, cy, dx, dy, blockedMask);
+        for (var oy = 0; oy < size; oy++)
+            for (var ox = 0; ox < size; ox++)
+                if (!StepOne(cx + ox, cy + oy, dx, dy, blockedMask)) return false;
+        return true;
+    }
+
+    private bool IsRough(int cx, int cy, int size)
+    {
+        if (size == 1) return AtByte(cx, cy) == (byte)BattleMap.Rough;
+        for (var oy = 0; oy < size; oy++)
+            for (var ox = 0; ox < size; ox++)
+                if (Inside(cx + ox, cy + oy) && AtByte(cx + ox, cy + oy) == (byte)BattleMap.Rough) return true;
+        return false;
+    }
+
+    private bool[]? BuildMask(IReadOnlySet<Cell>? set)
+    {
+        if (set is null || set.Count == 0) return null;
+        var mask = new bool[Width * Height];
+        foreach (var c in set)
+            if (Inside(c.X, c.Y)) mask[c.Y * Width + c.X] = true;
+        return mask;
+    }
+
+    /// <summary>扁平数组 Dijkstra/A* 最短路（unit=4096 严格一致启发式）。goal 为空时走遍 budget 以内的格子。</summary>
+    private (int[] Best, int[] From, bool[] Done) WalkFlat(Cell start, int size, bool[]? blockedMask, int budget, Cell? goal)
     {
         const int unit = 4096;
-        var best = new Dictionary<Cell, int> { [start] = 0 };
-        var from = new Dictionary<Cell, Cell>();
-        var done = new HashSet<Cell>();
-        var queue = new PriorityQueue<Cell, (int, int)>();
-        queue.Enqueue(start, (0, 0));
-        while (queue.TryDequeue(out var c, out _))
+        var w = Width;
+        var total = w * Height;
+        var best = new int[total];
+        Array.Fill(best, int.MaxValue);
+        var from = new int[total];
+        Array.Fill(from, -1);
+        var done = new bool[total];
+        var startIdx = start.Y * w + start.X;
+        var goalIdx = goal is { } g ? g.Y * w + g.X : -1;
+        best[startIdx] = 0;
+
+        // 最小堆存 (f, idx)；无目标时 f = g，有目标时 f = g + chebyshev(to, goal) * unit
+        var heapKey = new long[Math.Max(16, Math.Min(total, 256))];
+        var heapIdx = new int[heapKey.Length];
+        var heapLen = 0;
+        void Push(long key, int idx)
         {
-            if (!done.Add(c)) continue;
-            if (c == goal) break;
-            foreach (var (dx, dy) in Steps)
+            if (heapLen == heapKey.Length)
             {
-                if (!Footprint(c, size).All(x => Step(x, dx, dy, blocked))) continue;
-                var to = new Cell(c.X + dx, c.Y + dy);
-                var rough = Footprint(to, size).Any(x => At(x) == BattleMap.Rough);
-                // 低位记斜走次数，同样长时少走斜线
-                var cost = best[c] + (rough ? 2 : 1) * unit + (dx != 0 && dy != 0 ? 1 : 0);
-                if (cost / unit > budget || (best.TryGetValue(to, out var old) && old <= cost)) continue;
-                (best[to], from[to]) = (cost, c);
-                queue.Enqueue(to, (cost, to.Y * Width + to.X));
+                Array.Resize(ref heapKey, heapKey.Length * 2);
+                Array.Resize(ref heapIdx, heapIdx.Length * 2);
+            }
+            var i = heapLen++;
+            while (i > 0)
+            {
+                var p = (i - 1) >> 1;
+                if (heapKey[p] < key || (heapKey[p] == key && heapIdx[p] <= idx)) break;
+                heapKey[i] = heapKey[p];
+                heapIdx[i] = heapIdx[p];
+                i = p;
+            }
+            heapKey[i] = key;
+            heapIdx[i] = idx;
+        }
+        int Pop()
+        {
+            var res = heapIdx[0];
+            var last = --heapLen;
+            if (last > 0)
+            {
+                var key = heapKey[last];
+                var idx = heapIdx[last];
+                var i = 0;
+                while (true)
+                {
+                    var l = (i << 1) + 1;
+                    if (l >= last) break;
+                    var r = l + 1;
+                    var c = (r < last && (heapKey[r] < heapKey[l] || (heapKey[r] == heapKey[l] && heapIdx[r] < heapIdx[l]))) ? r : l;
+                    if (heapKey[c] > key || (heapKey[c] == key && heapIdx[c] >= idx)) break;
+                    heapKey[i] = heapKey[c];
+                    heapIdx[i] = heapIdx[c];
+                    i = c;
+                }
+                heapKey[i] = key;
+                heapIdx[i] = idx;
+            }
+            return res;
+        }
+
+        var useAStar = false; // 扁平数组 Dijkstra 保证同代价路径 100% 与原实现逐格一致
+        var gx = goal?.X ?? 0;
+        var gy = goal?.Y ?? 0;
+        Push(useAStar ? (long)Math.Max(Math.Abs(gx - start.X), Math.Abs(gy - start.Y)) * unit : 0, startIdx);
+        while (heapLen > 0)
+        {
+            var idx = Pop();
+            if (done[idx]) continue;
+            done[idx] = true;
+            if (idx == goalIdx) break;
+            var cx = idx % w;
+            var cy = idx / w;
+            var curCost = best[idx];
+            for (var s = 0; s < 8; s++)
+            {
+                var (dx, dy) = Steps[s];
+                if (!StepSize(cx, cy, size, dx, dy, blockedMask)) continue;
+                var tx = cx + dx;
+                var ty = cy + dy;
+                var toIdx = ty * w + tx;
+                if (done[toIdx]) continue;
+                var rough = IsRough(tx, ty, size);
+                var cost = curCost + (rough ? 2 : 1) * unit + (dx != 0 && dy != 0 ? 1 : 0);
+                if (cost / unit > budget || cost >= best[toIdx]) continue;
+                best[toIdx] = cost;
+                from[toIdx] = idx;
+                long priority = useAStar ? cost + (long)Math.Max(Math.Abs(gx - tx), Math.Abs(gy - ty)) * unit : cost;
+                Push(priority, toIdx);
             }
         }
-        return (best.Where(x => done.Contains(x.Key)).ToDictionary(x => x.Key, x => x.Value / unit), from);
+        return (best, from, done);
     }
 
     /// <param name="blocked">不能穿过的格子，如敌人所在处</param>
@@ -171,65 +302,117 @@ public sealed class MapGrid
     /// <returns>走不到时为空</returns>
     public MapPath? Path(Cell start, Cell goal, int size = 1, IReadOnlySet<Cell>? blocked = null, IReadOnlySet<Cell>? occupied = null)
     {
-        if (!Footprint(goal, size).All(c => Passable(c) && occupied?.Contains(c) != true)) return null;
-        var (cost, from) = Walk(start, size, blocked ?? new HashSet<Cell>(), 100_000, goal);
-        if (!cost.TryGetValue(goal, out var total)) return null;
+        for (var oy = 0; oy < size; oy++)
+            for (var ox = 0; ox < size; ox++)
+            {
+                var c = new Cell(goal.X + ox, goal.Y + oy);
+                if (!Passable(c.X, c.Y) || occupied?.Contains(c) == true) return null;
+            }
+        var (best, from, done) = WalkFlat(start, size, BuildMask(blocked), 100_000, goal);
+        var goalIdx = goal.Y * Width + goal.X;
+        if (!done[goalIdx]) return null;
         var cells = new List<Cell>();
-        for (var c = goal; c != start; c = from[c]) cells.Add(c);
+        var startIdx = start.Y * Width + start.X;
+        for (var idx = goalIdx; idx != startIdx; idx = from[idx])
+            cells.Add(new(idx % Width, idx / Width));
         cells.Reverse();
-        return new(total, cells);
+        return new(best[goalIdx] / 4096, cells);
     }
 
     /// <summary>移动力以内能停下的格子，不含起点，按行列排序。</summary>
-    public List<Cell> Reach(Cell start, int budget, int size = 1, IReadOnlySet<Cell>? blocked = null, IReadOnlySet<Cell>? occupied = null) =>
-        [.. Walk(start, size, blocked ?? new HashSet<Cell>(), budget, null).Cost.Keys
-            .Where(c => c != start && Footprint(c, size).All(x => occupied?.Contains(x) != true)).OrderBy(c => c.Y).ThenBy(c => c.X)];
+    public List<Cell> Reach(Cell start, int budget, int size = 1, IReadOnlySet<Cell>? blocked = null, IReadOnlySet<Cell>? occupied = null)
+    {
+        var (best, _, done) = WalkFlat(start, size, BuildMask(blocked), budget, null);
+        var occMask = BuildMask(occupied);
+        var startIdx = start.Y * Width + start.X;
+        var result = new List<Cell>();
+        for (var y = 0; y < Height; y++)
+            for (var x = 0; x < Width; x++)
+            {
+                var idx = y * Width + x;
+                if (!done[idx] || idx == startIdx) continue;
+                if (occMask is not null)
+                {
+                    var hit = false;
+                    for (var oy = 0; oy < size && !hit; oy++)
+                        for (var ox = 0; ox < size; ox++)
+                            if (Inside(x + ox, y + oy) && occMask[(y + oy) * Width + (x + ox)]) { hit = true; break; }
+                    if (hit) continue;
+                }
+                result.Add(new(x, y));
+            }
+        return result;
+    }
 
     // ---------- 视线 ----------
 
     /// <summary>两格中心的连线是否畅通。正好经过格角时，两侧有一侧通就算看得见。来回结果相同。</summary>
-    public bool Sees(Cell a, Cell b)
+    public bool Sees(Cell a, Cell b) => Sees(a.X, a.Y, b.X, b.Y);
+
+    private bool Sees(int ax, int ay, int bx, int by)
     {
-        int nx = Math.Abs(b.X - a.X), ny = Math.Abs(b.Y - a.Y), sx = Math.Sign(b.X - a.X), sy = Math.Sign(b.Y - a.Y), ix = 0, iy = 0;
-        bool Clear(Cell c) => c == b || At(c) != BattleMap.Solid;
-        var p = a;
+        int nx = Math.Abs(bx - ax), ny = Math.Abs(by - ay), sx = Math.Sign(bx - ax), sy = Math.Sign(by - ay), ix = 0, iy = 0;
+        int px = ax, py = ay;
+        bool Clear(int x, int y) => (x == bx && y == by) || AtByte(x, y) != (byte)BattleMap.Solid;
         while (ix < nx || iy < ny)
         {
             var side = (1 + 2 * ix) * ny - (1 + 2 * iy) * nx;
             if (side == 0)
             {
-                Cell h = new(p.X + sx, p.Y), v = new(p.X, p.Y + sy);
-                var one = !Shut(true, p, sx, 0) && Clear(h) && !Shut(true, h, 0, sy);
-                var two = !Shut(true, p, 0, sy) && Clear(v) && !Shut(true, v, sx, 0);
+                var one = !Shut(true, px, py, sx, 0) && Clear(px + sx, py) && !Shut(true, px + sx, py, 0, sy);
+                var two = !Shut(true, px, py, 0, sy) && Clear(px, py + sy) && !Shut(true, px, py + sy, sx, 0);
                 if (!one && !two) return false;
-                (p, ix, iy) = (new(p.X + sx, p.Y + sy), ix + 1, iy + 1);
+                px += sx; py += sy; ix++; iy++;
             }
             else if (side < 0)
             {
-                if (Shut(true, p, sx, 0)) return false;
-                (p, ix) = (new(p.X + sx, p.Y), ix + 1);
+                if (Shut(true, px, py, sx, 0)) return false;
+                px += sx; ix++;
             }
             else
             {
-                if (Shut(true, p, 0, sy)) return false;
-                (p, iy) = (new(p.X, p.Y + sy), iy + 1);
+                if (Shut(true, px, py, 0, sy)) return false;
+                py += sy; iy++;
             }
-            if (!Clear(p)) return false;
+            if (!Clear(px, py)) return false;
         }
         return true;
-    }
-
-    private IEnumerable<Cell> All()
-    {
-        for (var y = 0; y < Height; y++)
-            for (var x = 0; x < Width; x++) yield return new(x, y);
     }
 
     /// <summary>从 at 看得见的格子，range 为视野格数，空表示不限。</summary>
     public List<Cell> View(Cell at, int size = 1, int? range = null)
     {
-        var eyes = Footprint(at, size).Where(Inside).ToList();
-        return [.. All().Where(c => (range is null || Distance(at, c, size) <= range) && eyes.Any(e => Sees(e, c)))];
+        int minX = 0, maxX = Width - 1, minY = 0, maxY = Height - 1;
+        if (range is { } r)
+        {
+            minX = Math.Max(0, at.X - r);
+            maxX = Math.Min(Width - 1, at.X + size - 1 + r);
+            minY = Math.Max(0, at.Y - r);
+            maxY = Math.Min(Height - 1, at.Y + size - 1 + r);
+        }
+        var result = new List<Cell>();
+        if (size == 1)
+        {
+            if (!Inside(at.X, at.Y)) return result;
+            for (var y = minY; y <= maxY; y++)
+                for (var x = minX; x <= maxX; x++)
+                    if (Sees(at.X, at.Y, x, y)) result.Add(new(x, y));
+            return result;
+        }
+        var eyes = new List<Cell>(size * size);
+        for (var oy = 0; oy < size; oy++)
+            for (var ox = 0; ox < size; ox++)
+                if (Inside(at.X + ox, at.Y + oy)) eyes.Add(new(at.X + ox, at.Y + oy));
+        if (eyes.Count == 0) return result;
+        for (var y = minY; y <= maxY; y++)
+            for (var x = minX; x <= maxX; x++)
+            {
+                var c = new Cell(x, y);
+                if (range is { } rng && Distance(at, c, size) > rng) continue;
+                for (var i = 0; i < eyes.Count; i++)
+                    if (Sees(eyes[i].X, eyes[i].Y, x, y)) { result.Add(c); break; }
+            }
+        return result;
     }
 
     // ---------- 范围 ----------
@@ -244,22 +427,35 @@ public sealed class MapGrid
         if (length < 0) throw new CocException("范围不能是负数");
         var directed = shape is "cone" or "line";
         if (directed && (toward is null || toward == origin)) throw new CocException("锥形和直线需要指明朝向哪一格");
-        var (ux, uy) = directed ? (toward!.Value.X - origin.X, toward.Value.Y - origin.Y) : (0, 0);
-        bool Hit(Cell c)
+        var mode = shape switch
         {
-            int dx = c.X - origin.X, dy = c.Y - origin.Y;
-            var near = 4 * (dx * dx + dy * dy) <= (2 * length + 1) * (2 * length + 1);
-            int along = dx * ux + dy * uy, off = Math.Abs(dx * uy - dy * ux);
-            return shape switch
+            "circle" => 0,
+            "square" => 1,
+            "cone" => 2,
+            "line" => 3,
+            _ => throw new CocException("范围形状只能是 circle、square、cone 或 line"),
+        };
+        var (ux, uy) = directed ? (toward!.Value.X - origin.X, toward.Value.Y - origin.Y) : (0, 0);
+        var ulen2 = ux * ux + uy * uy;
+        var rad2 = (2 * length + 1) * (2 * length + 1);
+        var minX = Math.Max(0, origin.X - length);
+        var maxX = Math.Min(Width - 1, origin.X + length);
+        var minY = Math.Max(0, origin.Y - length);
+        var maxY = Math.Min(Height - 1, origin.Y + length);
+        var result = new List<Cell>();
+        for (var y = minY; y <= maxY; y++)
+            for (var x = minX; x <= maxX; x++)
             {
-                "circle" => near,
-                "square" => Math.Max(Math.Abs(dx), Math.Abs(dy)) <= length,
-                // 锥形的宽度等于所在处到顶点的距离
-                "cone" => near && along > 0 && 2 * off <= along,
-                "line" => near && along > 0 && 4 * off * off <= ux * ux + uy * uy,
-                _ => throw new CocException("范围形状只能是 circle、square、cone 或 line"),
-            };
-        }
-        return [.. All().Where(c => Hit(c) && Sees(origin, c))];
+                int dx = x - origin.X, dy = y - origin.Y;
+                var hit = mode switch
+                {
+                    0 => 4 * (dx * dx + dy * dy) <= rad2,
+                    1 => true,
+                    2 => 4 * (dx * dx + dy * dy) <= rad2 && (dx * ux + dy * uy) is > 0 and var along && 2 * Math.Abs(dx * uy - dy * ux) <= along,
+                    _ => 4 * (dx * dx + dy * dy) <= rad2 && (dx * ux + dy * uy) > 0 && 4 * (long)(dx * uy - dy * ux) * (dx * uy - dy * ux) <= ulen2,
+                };
+                if (hit && Sees(origin.X, origin.Y, x, y)) result.Add(new(x, y));
+            }
+        return result;
     }
 }

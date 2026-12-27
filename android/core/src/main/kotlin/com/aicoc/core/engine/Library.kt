@@ -59,18 +59,19 @@ class RuleText(val book: Book, val outline: String)
  * @param tables 放到桌上的随机表和牌堆
  */
 class Library(val module: Book?, books: List<Book>, val tables: List<com.aicoc.core.RandomTable> = emptyList()) {
-    private val moduleIndex = module?.takeIf { it.text.isNotEmpty() }?.let { Bm25(Retrieval.splitChunks(it.text)) }
-    private val stories = books.filter { it.role != BookRole.Rules && it.kind == BookKind.Text }.map { it to Bm25(Retrieval.splitChunks(it.text)) }
+    private val moduleIndex: Bm25? by lazy { module?.takeIf { it.text.isNotEmpty() }?.let { Bm25(Retrieval.splitChunks(it.text)) } }
+    private val storyBooks = books.filter { it.role != BookRole.Rules && it.kind == BookKind.Text }
+    private val stories: List<Pair<Book, Bm25>> by lazy { storyBooks.map { it to Bm25(Retrieval.splitChunks(it.text)) } }
     private val lore = (books.filter { it.role != BookRole.Rules } + listOfNotNull(module)).filter { it.entries.isNotEmpty() }
-    private val ruleParts = books.filter { it.role == BookRole.Rules }.map { it to ruleChunks(it) }
-    private val ruleIndex = ruleParts.map { (book, chunks) -> book to Bm25(chunks) }
+    private val ruleBooks = books.filter { it.role == BookRole.Rules }
+    private val ruleIndex: List<Pair<Book, Bm25>> by lazy { ruleBooks.map { it to Bm25(ruleChunks(it)) } }
 
-    val rules: List<RuleText> = ruleParts.map { (book, chunks) -> RuleText(book, chunks.map { it.heading }.filter { it.isNotEmpty() }.distinct().take(300).joinToString("、")) }
+    val rules: List<RuleText> by lazy { ruleBooks.map { book -> RuleText(book, ruleChunks(book).map { it.heading }.filter { it.isNotEmpty() }.distinct().take(300).joinToString("、")) } }
 
     /** 通用规则的默认检定方式，取第一本写明检定骰的规则书 */
     val check: RuleSheet? get() = rules.firstNotNullOfOrNull { r -> r.book.sheet?.takeIf { it.dice.isNotEmpty() } }
 
-    val hasLore: Boolean get() = lore.isNotEmpty() || stories.isNotEmpty()
+    val hasLore: Boolean get() = lore.isNotEmpty() || storyBooks.isNotEmpty()
 
     fun searchModule(query: String, limit: Int = 4): String =
         moduleIndex?.search(query, limit).orEmpty().joinToString("\n\n") { "【${it.chunk.heading.ifEmpty { "模组" }}】\n${it.chunk.text}" }

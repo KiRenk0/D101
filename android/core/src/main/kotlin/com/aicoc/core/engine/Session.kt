@@ -83,13 +83,45 @@ class Session(private val o: SessionOptions) {
     private fun tools(): List<ToolDef> = Actions.toolsFor(o.system, library.rules.isNotEmpty(), o.picture != null && state.board?.tiles?.isNotEmpty() == true, library.tables.isNotEmpty(), state)
     private fun lookupTools(): List<ToolDef> = tools().filter { it.name.startsWith("lookup_") }
 
-    var log: List<GameEvent> = o.log
-        private set
+    private val _log = ArrayList<GameEvent>(o.log)
+    private val _liveLog = ArrayList<GameEvent>(GameLog.live(o.log))
+    private var _liveDirty = false
+    val log: List<GameEvent> get() = GameLog.ListSlice(_log, _log.size)
     private var cached: GameState? = null
     private val writing = Mutex()
     private var running: Job? = null
 
-    val state: GameState get() = cached ?: GameLog.replay(o.seats, log).let { if (o.story == null) it else it.copy(branchOf = o.story) }.also { cached = it }
+    val state: GameState
+        get() {
+            cached?.let { return it }
+            val replayed = GameLog.replay(o.seats, _log)
+            _liveLog.clear()
+            _liveLog.addAll(replayed.events)
+            _liveDirty = false
+            return (if (o.story == null) replayed else replayed.copy(branchOf = o.story)).also { cached = it }
+        }
+
+    private fun appendState(added: List<GameEvent>) {
+        if (added.isEmpty()) return
+        if (_liveDirty || cached == null) {
+            _liveDirty = true
+            cached = null
+            return
+        }
+        for (i in added.indices) if (added[i] is RetractEvent) {
+            _liveDirty = true
+            cached = null
+            return
+        }
+        _liveLog.addAll(added)
+        val next = GameLog.advance(cached!!, GameLog.ListSlice(_liveLog, _liveLog.size), added, _log.last().seq, _log.first().id)
+        if (next == null) {
+            _liveDirty = true
+            cached = null
+            return
+        }
+        cached = if (o.story == null) next else next.copy(branchOf = o.story)
+    }
     val busy: Boolean get() = running != null
 
     /** 停止时连同写到一半的文字一起丢掉 */
@@ -129,16 +161,18 @@ class Session(private val o: SessionOptions) {
             val s = state
             val items = build(s).let { made -> if (s.split == null) made else made.map { Party.scoped(s, it, by) } }
             if (items.isNotEmpty()) {
-                val first = log.isEmpty()
-                log = log + o.append(items, by)
-                cached = null
+                val first = _log.isEmpty()
+                val added = o.append(items, by)
+                _log.addAll(added)
+                appendState(added)
                 // 用真正的首条记录确定故事编号，真人主持的开场也在这里接上战役。
                 if (first && campaign != null) {
                     val now = state
                     val missing = Memories.recall(now, campaign) + Ledger.recall(now, campaign)
                     if (missing.isNotEmpty()) {
-                        log = log + o.append(missing.map { Party.scoped(now, it, Seat.KP) }, Seat.KP)
-                        cached = null
+                        val more = o.append(missing.map { Party.scoped(now, it, Seat.KP) }, Seat.KP)
+                        _log.addAll(more)
+                        appendState(more)
                     }
                 }
             }
@@ -201,7 +235,15 @@ class Session(private val o: SessionOptions) {
     suspend fun actInTurn(name: String, args: JsonObject, by: String): String = turn { Actions.run(context(by), name, args) }
 
     suspend fun push(checkId: String, how: String): String {
-        val seatId = state.events.filterIsInstance<CheckEvent>().lastOrNull { it.checkId == checkId }?.seatId
+        val events = state.events
+        var seatId: String? = null
+        for (i in events.lastIndex downTo 0) {
+            val ev = events[i]
+            if (ev is CheckEvent && ev.checkId == checkId) {
+                seatId = ev.seatId
+                break
+            }
+        }
         if (seatId != null && how.isNotBlank()) say(seatId, Channel.Action, "（孤注一掷）${how.trim()}")
         return Actions.push(context(), checkId)
     }
@@ -230,8 +272,9 @@ class Session(private val o: SessionOptions) {
         withContext(NonCancellable) {
             writing.withLock {
                 val kept = Desk.kept(state.events, seq)
-                log = log + o.append(listOf(RetractEvent(seq)), Seat.KP)
-                for (e in kept) log = log + o.append(listOf(e), e.by)
+                _log.addAll(o.append(listOf(RetractEvent(seq)), Seat.KP))
+                for (e in kept) _log.addAll(o.append(listOf(e), e.by))
+                _liveDirty = true
                 cached = null
             }
             o.onChanged()

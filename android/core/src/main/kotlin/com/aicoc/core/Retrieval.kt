@@ -52,10 +52,40 @@ object Retrieval {
         return out
     }
 
-    fun tokenize(s: String): List<String> = words.findAll(s.lowercase()).flatMap { m ->
-        val w = m.value
-        if (w[0] < '\u0080' || w.length == 1) sequenceOf(w) else w.windowedSequence(2)
-    }.toList()
+    fun tokenize(s: String): List<String> {
+        val result = ArrayList<String>(s.length / 2)
+        var i = 0
+        val len = s.length
+        while (i < len) {
+            val c = s[i]
+            if (c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9') {
+                val start = i
+                var hasUpper = c in 'A'..'Z'
+                i++
+                while (i < len) {
+                    val ch = s[i]
+                    if (ch in 'a'..'z' || ch in '0'..'9') i++
+                    else if (ch in 'A'..'Z') { hasUpper = true; i++ }
+                    else break
+                }
+                if (!hasUpper) result += s.substring(start, i)
+                else {
+                    val chars = CharArray(i - start) { k ->
+                        val ch = s[start + k]
+                        if (ch in 'A'..'Z') (ch.code + 32).toChar() else ch
+                    }
+                    result += String(chars)
+                }
+            } else if (c in '㐀'..'鿿') {
+                val start = i
+                i++
+                while (i < len && s[i] in '㐀'..'鿿') i++
+                if (i - start == 1) result += s.substring(start, i)
+                else for (k in start until i - 1) result += s.substring(k, k + 2)
+            } else i++
+        }
+        return result
+    }
 
     /** 粗略估算 token 数，宁多勿少。 */
     fun estimateTokens(s: String): Int {
@@ -70,29 +100,84 @@ object Retrieval {
 }
 
 class Bm25(private val chunks: List<Chunk>) {
-    private val tf: List<Map<String, Int>>
-    private val len: List<Int>
-    private val df = HashMap<String, Int>()
-    private val avg: Double
+    private class Posting(val doc: Int, val tf: Int)
+    private class Entry(val idf: Double, val list: ArrayList<Posting>)
+
+    private val index = HashMap<String, Entry>()
+    private val docNorm: DoubleArray
 
     init {
-        // 标题计两次，提高命中权重
-        val tokens = chunks.map { Retrieval.tokenize("${it.heading} ${it.heading} ${it.text}") }
-        tf = tokens.map { it.groupingBy { t -> t }.eachCount() }
-        len = tokens.map { it.size }
-        for (m in tf) for (t in m.keys) df[t] = (df[t] ?: 0) + 1
-        avg = len.average().takeIf { it > 0 } ?: 1.0
+        val n = chunks.size
+        val docLen = IntArray(n)
+        var totalLen = 0L
+        val counts = HashMap<String, Int>()
+        val rawPostings = HashMap<String, ArrayList<Posting>>()
+        for (i in 0 until n) {
+            val c = chunks[i]
+            counts.clear()
+            // 标题计两次，提高命中权重
+            val len = countTokens(c.heading, 2, counts) + countTokens(c.text, 1, counts)
+            docLen[i] = len
+            totalLen += len
+            for ((term, tf) in counts) {
+                var list = rawPostings[term]
+                if (list == null) {
+                    list = ArrayList(4)
+                    rawPostings[term] = list
+                }
+                list += Posting(i, tf)
+            }
+        }
+        val avg = if (n > 0 && totalLen > 0) totalLen.toDouble() / n else 1.0
+        docNorm = DoubleArray(n) { i -> 1.2 * (0.25 + 0.75 * docLen[i] / avg) }
+        for ((term, list) in rawPostings) {
+            val df = list.size
+            val idf = ln(1.0 + (n - df + 0.5) / (df + 0.5))
+            index[term] = Entry(idf, list)
+        }
+    }
+
+    private fun countTokens(s: String, weight: Int, counts: HashMap<String, Int>): Int {
+        if (s.isEmpty()) return 0
+        val tokens = Retrieval.tokenize(s)
+        for (i in tokens.indices) {
+            val t = tokens[i]
+            counts[t] = (counts[t] ?: 0) + weight
+        }
+        return tokens.size * weight
     }
 
     fun search(query: String, limit: Int = 5): List<Hit> {
-        val terms = Retrieval.tokenize(query).distinct()
         val n = chunks.size
-        return chunks.mapIndexed { i, chunk ->
-            Hit(chunk, terms.sumOf { t ->
-                val f = tf[i][t] ?: return@sumOf 0.0
-                val d = df.getValue(t)
-                ln(1 + (n - d + 0.5) / (d + 0.5)) * f * 2.2 / (f + 1.2 * (0.25 + 0.75 * len[i] / avg))
-            })
-        }.filter { it.score > 0 }.sortedByDescending { it.score }.take(limit)
+        if (n == 0 || limit <= 0 || query.isEmpty()) return emptyList()
+        val rawTerms = Retrieval.tokenize(query)
+        if (rawTerms.isEmpty()) return emptyList()
+        val seen = HashSet<String>(rawTerms.size * 2)
+        val scores = DoubleArray(n)
+        val touched = ArrayList<Int>()
+        for (i in rawTerms.indices) {
+            val t = rawTerms[i]
+            if (!seen.add(t)) continue
+            val entry = index[t] ?: continue
+            val idf = entry.idf
+            val list = entry.list
+            for (j in list.indices) {
+                val p = list[j]
+                if (scores[p.doc] == 0.0) touched += p.doc
+                scores[p.doc] += idf * p.tf * 2.2 / (p.tf + docNorm[p.doc])
+            }
+        }
+        if (touched.isEmpty()) return emptyList()
+        touched.sortWith { a, b ->
+            val cmp = scores[b].compareTo(scores[a])
+            if (cmp != 0) cmp else a.compareTo(b)
+        }
+        val take = minOf(limit, touched.size)
+        return ArrayList<Hit>(take).apply {
+            for (i in 0 until take) {
+                val doc = touched[i]
+                add(Hit(chunks[doc], scores[doc]))
+            }
+        }
     }
 }

@@ -13,14 +13,28 @@ class SseParser(private val onData: (String) -> Unit) {
     private var afterCr = false
 
     fun push(chunk: String) {
-        for (c in chunk) {
-            // \r\n 算一次换行，即使两个字符分在两块里
-            if (c == '\n' && afterCr) {
+        var i = 0
+        val len = chunk.length
+        while (i < len) {
+            if (afterCr && chunk[i] == '\n') {
                 afterCr = false
+                i++
                 continue
             }
-            afterCr = c == '\r'
-            if (c == '\r' || c == '\n') endLine() else line.append(c)
+            afterCr = false
+            var next = -1
+            for (k in i until len) {
+                val c = chunk[k]
+                if (c == '\r' || c == '\n') { next = k; break }
+            }
+            if (next < 0) {
+                line.append(chunk, i, len)
+                return
+            }
+            if (next > i) line.append(chunk, i, next)
+            afterCr = chunk[next] == '\r'
+            i = next + 1
+            endLine()
         }
     }
 
@@ -81,7 +95,12 @@ class ToolBlockFilter(private val output: (String) -> Unit) {
     private var inside = false
 
     fun push(t: String) {
-        buf += t
+        if (t.isEmpty()) return
+        if (!inside && buf.isEmpty() && '`' !in t) {
+            output(t)
+            return
+        }
+        buf = if (buf.isEmpty()) t else buf + t
         while (true) {
             if (inside) {
                 val end = buf.indexOf("```")

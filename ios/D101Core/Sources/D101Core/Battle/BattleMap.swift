@@ -324,31 +324,84 @@ public final class MapGrid {
 
     /// 从起点出发的最短路。goal 为空时走遍 budget 以内的格子。
     private func walk(_ start: Cell, _ size: Int, _ blocked: Set<Cell>, _ budget: Int, _ goal: Cell?) -> (cost: [Cell: Int], from: [Cell: Cell]) {
-        var best: [Cell: Int] = [start: 0]
-        var from: [Cell: Cell] = [:]
-        var done: [Cell: Int] = [:]
-        // 代价在前、格子序号在后，合成一个数来比较
+        guard inside(start), width > 0, height > 0 else { return ([:], [:]) }
+        let total = width * height
+        var best = [Int](repeating: Int.max, count: total)
+        var fromIdx = [Int](repeating: -1, count: total)
+        var done = [Bool](repeating: false, count: total)
+        var blockedMask: [Bool]? = nil
+        if !blocked.isEmpty {
+            var mask = [Bool](repeating: false, count: total)
+            for c in blocked where inside(c) { mask[c.y * width + c.x] = true }
+            blockedMask = mask
+        }
+        let startIdx = start.y * width + start.x
+        let goalIdx = goal.map { $0.y * width + $0.x } ?? -1
+        best[startIdx] = 0
+
+        func stepFast(_ cx: Int, _ cy: Int, _ dx: Int, _ dy: Int) -> Bool {
+            let tx = cx + dx, ty = cy + dy
+            guard inside(tx, ty) else { return false }
+            let g = at(tx, ty)
+            if g == BattleMap.solid || g == BattleMap.obstacle || g == BattleMap.unknown { return false }
+            if let mask = blockedMask, mask[ty * width + tx] { return false }
+            if dx == 0 || dy == 0 { return !shut(false, cx, cy, dx, dy) }
+            let hc = at(tx, cy), vc = at(cx, ty)
+            if hc == BattleMap.solid || hc == BattleMap.unknown || vc == BattleMap.solid || vc == BattleMap.unknown { return false }
+            if shut(false, cx, cy, dx, 0) || shut(false, cx, cy, 0, dy) { return false }
+            return !shut(false, tx, cy, 0, dy) && !shut(false, cx, ty, dx, 0)
+        }
+
         let span = (width + 1) * (height + 1)
         var queue = MinHeap()
-        queue.push(0, start)
-        while let c = queue.pop() {
-            guard done[c] == nil, let here = best[c] else { continue }
-            done[c] = here / MapGrid.unit
-            if c == goal { break }
+        queue.push(0, startIdx)
+        while let idx = queue.pop() {
+            if done[idx] { continue }
+            done[idx] = true
+            let here = best[idx]
+            if idx == goalIdx { break }
+            let cx = idx % width, cy = idx / width
             for (dx, dy) in MapGrid.steps {
-                if !MapGrid.footprint(c, size).allSatisfy({ step($0, dx, dy, blocked) }) { continue }
-                let to = Cell(c.x + dx, c.y + dy)
-                let rough = MapGrid.footprint(to, size).contains { at($0) == BattleMap.rough }
+                let ok: Bool
+                if size == 1 {
+                    ok = stepFast(cx, cy, dx, dy)
+                } else {
+                    var allOk = true
+                    for oy in 0..<size where allOk {
+                        for ox in 0..<size where !stepFast(cx + ox, cy + oy, dx, dy) { allOk = false; break }
+                    }
+                    ok = allOk
+                }
+                if !ok { continue }
+                let tx = cx + dx, ty = cy + dy
+                let toIdx = ty * width + tx
+                if done[toIdx] { continue }
+                var rough = false
+                if size == 1 {
+                    rough = at(tx, ty) == BattleMap.rough
+                } else {
+                    for oy in 0..<size where !rough {
+                        for ox in 0..<size where inside(tx + ox, ty + oy) && at(tx + ox, ty + oy) == BattleMap.rough { rough = true; break }
+                    }
+                }
                 // 低位记斜走次数，同样长时少走斜线
                 let cost = here + (rough ? 2 : 1) * MapGrid.unit + (dx != 0 && dy != 0 ? 1 : 0)
-                if cost / MapGrid.unit > budget { continue }
-                if let old = best[to], old <= cost { continue }
-                best[to] = cost
-                from[to] = c
-                queue.push(cost * span + to.y * width + to.x, to)
+                if cost / MapGrid.unit > budget || cost >= best[toIdx] { continue }
+                best[toIdx] = cost
+                fromIdx[toIdx] = idx
+                queue.push(cost * span + toIdx, toIdx)
             }
         }
-        return (done, from)
+        var costMap: [Cell: Int] = [:]
+        var fromMap: [Cell: Cell] = [:]
+        for i in 0..<total where done[i] {
+            let c = Cell(i % width, i / width)
+            costMap[c] = best[i] / MapGrid.unit
+            if fromIdx[i] >= 0 {
+                fromMap[c] = Cell(fromIdx[i] % width, fromIdx[i] / width)
+            }
+        }
+        return (costMap, fromMap)
     }
 
     /// 走不到时为空。
@@ -417,11 +470,22 @@ public final class MapGrid {
 
     /// 从 at 看得见的格子，range 为视野格数，空表示不限。
     public func view(_ at: Cell, size: Int = 1, range: Int? = nil) -> [Cell] {
+        let minX = range.map { max(0, at.x - $0) } ?? 0
+        let maxX = range.map { min(width - 1, at.x + size - 1 + $0) } ?? (width - 1)
+        let minY = range.map { max(0, at.y - $0) } ?? 0
+        let maxY = range.map { min(height - 1, at.y + size - 1 + $0) } ?? (height - 1)
+        guard minX <= maxX, minY <= maxY else { return [] }
         let eyes = MapGrid.footprint(at, size).filter { inside($0) }
-        return all().filter { c in
-            if let range, MapGrid.distance(at, c, size) > range { return false }
-            return eyes.contains { sees($0, c) }
+        guard !eyes.isEmpty else { return [] }
+        var out: [Cell] = []
+        for y in minY...maxY {
+            for x in minX...maxX {
+                let c = Cell(x, y)
+                if let range, MapGrid.distance(at, c, size) > range { continue }
+                if eyes.contains(where: { sees($0, c) }) { out.append(c) }
+            }
         }
+        return out
     }
 
     // MARK: - 范围
@@ -443,30 +507,38 @@ public final class MapGrid {
             throw CocError("范围形状只能是 circle、square、cone 或 line")
         }
         let reach = (2 * length + 1) * (2 * length + 1)
-        return all().filter { c in
-            let dx = c.x - origin.x, dy = c.y - origin.y
-            let near = 4 * (dx * dx + dy * dy) <= reach
-            let along = dx * ux + dy * uy
-            let off = abs(dx * uy - dy * ux)
-            let hit: Bool
-            switch shape {
-            case "circle": hit = near
-            case "square": hit = max(abs(dx), abs(dy)) <= length
-            // 锥形的宽度等于所在处到顶点的距离
-            case "cone": hit = near && along > 0 && 2 * off <= along
-            default: hit = near && along > 0 && 4 * off * off <= ux * ux + uy * uy
+        let minX = max(0, origin.x - length), maxX = min(width - 1, origin.x + length)
+        let minY = max(0, origin.y - length), maxY = min(height - 1, origin.y + length)
+        guard minX <= maxX, minY <= maxY else { return [] }
+        var out: [Cell] = []
+        for y in minY...maxY {
+            for x in minX...maxX {
+                let dx = x - origin.x, dy = y - origin.y
+                let near = 4 * (dx * dx + dy * dy) <= reach
+                let along = dx * ux + dy * uy
+                let off = abs(dx * uy - dy * ux)
+                let hit: Bool
+                switch shape {
+                case "circle": hit = near
+                case "square": hit = true
+                // 锥形的宽度等于所在处到顶点的距离
+                case "cone": hit = near && along > 0 && 2 * off <= along
+                default: hit = near && along > 0 && 4 * off * off <= ux * ux + uy * uy
+                }
+                let c = Cell(x, y)
+                if hit && sees(origin, c) { out.append(c) }
             }
-            return hit && sees(origin, c)
         }
+        return out
     }
 }
 
 /// 按数值从小到大取出的队列。
 private struct MinHeap {
-    private var items: [(Int, Cell)] = []
+    private var items: [(Int, Int)] = []
 
-    mutating func push(_ key: Int, _ cell: Cell) {
-        items.append((key, cell))
+    mutating func push(_ key: Int, _ idx: Int) {
+        items.append((key, idx))
         var i = items.count - 1
         while i > 0 {
             let up = (i - 1) / 2
@@ -476,7 +548,7 @@ private struct MinHeap {
         }
     }
 
-    mutating func pop() -> Cell? {
+    mutating func pop() -> Int? {
         guard let top = items.first else { return nil }
         let last = items.removeLast()
         if items.isEmpty { return top.1 }

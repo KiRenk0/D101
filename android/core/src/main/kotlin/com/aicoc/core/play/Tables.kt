@@ -211,11 +211,22 @@ data class Countdown(val title: String, val total: Int, val endsAt: Long) {
 /** 跑团界面只认这个类型，不区分自己是房主还是加入者。 */
 abstract class Table {
     private var cached: View? = null
+    private var publicCache: View? = null
+    private var publicDirty = true
+    private var publicBaseCount = -1
+    private var publicLastSeq = -1
+    private var publicLog = ArrayList<GameEvent>()
+    private var publicLive = ArrayList<GameEvent>()
+    private val publicFog = MapFogTracker()
     private val version = MutableStateFlow(0)
+    private val logVersion = MutableStateFlow(0)
     private val messages = MutableSharedFlow<String>(extraBufferCapacity = 16)
 
     /** 每次有变化时递增，界面据此刷新 */
     val changes: StateFlow<Int> = version
+
+    /** 仅在日志变化时递增，流式草稿更新不触发日志/视图重组 */
+    val logChanges: StateFlow<Int> = logVersion
 
     /** 需要提示用户的消息 */
     val notices: SharedFlow<String> = messages
@@ -278,8 +289,68 @@ abstract class Table {
     protected abstract fun makeView(): View
 
     protected fun bump(logChanged: Boolean = true) {
-        if (logChanged) cached = null
+        if (logChanged) {
+            cached = null
+            publicDirty = true
+            logVersion.value++
+        }
         version.value++
+    }
+
+    /** 增量或缓存构建公开视角，避免 UI 每帧重放。 */
+    protected fun buildPublicView(baseSeats: List<Seat>, rawLog: List<GameEvent>, isGuest: Boolean): View {
+        val top = rawLog.lastOrNull()?.seq ?: 0
+        if (!publicDirty) publicCache?.let { if (publicBaseCount == rawLog.size && publicLastSeq == top) return it }
+
+        var canInc = publicCache != null && rawLog.size >= publicBaseCount && publicBaseCount >= 0 && top >= publicLastSeq
+        if (canInc) {
+            if (rawLog.size == publicBaseCount && top == publicLastSeq) {
+                publicDirty = false
+                return publicCache!!
+            }
+            for (i in publicBaseCount until rawLog.size) if (rawLog[i] is RetractEvent) { canInc = false; break }
+            if (canInc) {
+                val addedPub = if (isGuest) {
+                    ArrayList<GameEvent>().apply {
+                        for (i in publicBaseCount until rawLog.size) {
+                            val e = rawLog[i]
+                            if (e.vis == Visibility.Public) add(e)
+                        }
+                    }
+                } else logForDevice(rawLog, Seat.SPECTATOR, publicLastSeq, publicFog)
+                if (addedPub.isNotEmpty()) {
+                    publicLog.addAll(addedPub)
+                    publicLive.addAll(addedPub)
+                    val pubTop = publicLog.lastOrNull()?.seq ?: 0
+                    val firstId = publicLog.firstOrNull()?.id
+                    val nextState = GameLog.advance(publicCache!!.state, GameLog.ListSlice(publicLive, publicLive.size), addedPub, pubTop, firstId)
+                    if (nextState != null) {
+                        publicBaseCount = rawLog.size
+                        publicLastSeq = top
+                        publicDirty = false
+                        return View(GameLog.ListSlice(publicLog, publicLog.size), nextState).also { publicCache = it }
+                    }
+                } else {
+                    publicBaseCount = rawLog.size
+                    publicLastSeq = top
+                    publicDirty = false
+                    return publicCache!!
+                }
+            }
+        }
+
+        val full = if (isGuest) {
+            rawLog.filter { it.vis == Visibility.Public || it is RetractEvent }
+        } else {
+            logForDevice(rawLog, Seat.SPECTATOR, 0, publicFog)
+        }
+        publicLog = ArrayList(full)
+        publicLive = ArrayList(GameLog.live(full))
+        val state = GameLog.replay(baseSeats.map { it.publicFor(Seat.SPECTATOR) }, full)
+        publicBaseCount = rawLog.size
+        publicLastSeq = top
+        publicDirty = false
+        return View(GameLog.ListSlice(publicLog, publicLog.size), state).also { publicCache = it }
     }
 
     protected fun notify(text: String) {
@@ -424,6 +495,13 @@ class HostTable private constructor(private val s: Services, game: Game, library
     /** 每名加入者这次开桌已经请求了几次 */
     private val asked = HashMap<String, Int>()
     private val pendingUsage = mutableListOf<Triple<String, LlmProfile, TokenUsage>>()
+    private val viewFog = MapFogTracker()
+    private var playerViewCache: View? = null
+    private var playerVisRaw = ArrayList<GameEvent>()
+    private var playerVisLive = ArrayList<GameEvent>()
+    private var playerBaseCount = -1
+    private var playerLastSeq = -1
+    private var playerMineKey = ""
 
     override val progress: TurnProgress? get() = progressNow
     override val lastError: TurnError? get() = lastErrorNow
@@ -837,14 +915,64 @@ class HostTable private constructor(private val s: Services, game: Game, library
         val log = session.log
         val mine = mine
         if (Seat.KP in mine) return View(log, session.state)
-        // 多名本机玩家共用屏幕：合并各自可见的事件，私密内容由界面再遮一层；敌人精确数值对玩家隐藏
-        val seen = mine.ifEmpty { listOf("-") }.flatMapTo(HashSet()) { id -> GameLog.visible(log, id).map { it.seq } }
+        val mineKey = mine.joinToString(",")
+        val top = log.lastOrNull()?.seq ?: 0
         val viewer = mine.firstOrNull() ?: "viewer"
-        val visible = log.filter { it.seq in seen }.map { e ->
-            if (e is CombatEvent && e.combat != null) e.copy(combat = e.combat.publicFor(viewer)) else e
+        viewFog.feed(log)
+        val prev = playerViewCache
+        if (prev != null && playerMineKey == mineKey && log.size >= playerBaseCount && playerBaseCount >= 0 && top >= playerLastSeq) {
+            if (log.size == playerBaseCount && top == playerLastSeq) return prev
+            var canInc = true
+            val added = ArrayList<GameEvent>()
+            for (i in playerBaseCount until log.size) {
+                val e = log[i]
+                if (e is RetractEvent) { canInc = false; break }
+                val see = if (mine.isEmpty()) GameLog.isVisible(e, "-") else mine.any { GameLog.isVisible(e, it) }
+                if (see) added += if (e is CombatEvent && e.combat != null) e.copy(combat = e.combat.publicFor(viewer)) else e
+            }
+            if (canInc) {
+                val maps = viewFog.after(playerLastSeq)
+                if (maps.isNotEmpty()) {
+                    added.addAll(maps)
+                    added.sortBy { it.seq }
+                }
+                if (added.isNotEmpty()) {
+                    playerVisRaw.addAll(added)
+                    playerVisLive.addAll(added)
+                    val visTop = playerVisRaw.lastOrNull()?.seq ?: 0
+                    val firstId = playerVisRaw.firstOrNull()?.id
+                    val nextState = GameLog.advance(prev.state, GameLog.ListSlice(playerVisLive, playerVisLive.size), added, visTop, firstId)
+                    if (nextState != null) {
+                        playerBaseCount = log.size
+                        playerLastSeq = top
+                        return View(GameLog.ListSlice(playerVisRaw, playerVisRaw.size), nextState).also { playerViewCache = it }
+                    }
+                } else {
+                    playerBaseCount = log.size
+                    playerLastSeq = top
+                    return prev
+                }
+            }
         }
-        val all = (visible + MapFog.party(log)).sortedBy { it.seq }
-        return View(all, GameLog.replay(game.seats, all))
+        // 多名本机玩家共用屏幕：合并各自可见的事件，私密内容由界面再遮一层；敌人精确数值对玩家隐藏
+        val visible = ArrayList<GameEvent>(log.size)
+        for (i in log.indices) {
+            val e = log[i]
+            val see = if (mine.isEmpty()) GameLog.isVisible(e, "-") else mine.any { GameLog.isVisible(e, it) }
+            if (see) visible += if (e is CombatEvent && e.combat != null) e.copy(combat = e.combat.publicFor(viewer)) else e
+        }
+        val allMaps = viewFog.after(0)
+        if (allMaps.isNotEmpty()) {
+            visible.addAll(allMaps)
+            visible.sortBy { it.seq }
+        }
+        playerVisRaw = visible
+        val replayed = GameLog.replay(game.seats, visible)
+        playerVisLive = ArrayList(replayed.events)
+        playerBaseCount = log.size
+        playerLastSeq = top
+        playerMineKey = mineKey
+        return View(GameLog.ListSlice(playerVisRaw, playerVisRaw.size), replayed).also { playerViewCache = it }
     }
 
     // ---------- 掷骰等待 ----------
@@ -1092,16 +1220,27 @@ class HostTable private constructor(private val s: Services, game: Game, library
 
     /** 当前末尾有连续的 KP 叙述，可以“换个说法”而不重掷骰子。 */
     val canRewrite: Boolean
-        get() = !busy && aiKp && session.state.events.lastOrNull { !Desk.aside(it) }.let { it is MessageEvent && it.by == Seat.KP && it.channel != Channel.Ooc }
+        get() {
+            if (busy || !aiKp) return false
+            val events = session.state.events
+            for (i in events.lastIndex downTo 0) {
+                val e = events[i]
+                if (!Desk.aside(e)) return e is MessageEvent && e.by == Seat.KP && e.channel != Channel.Ooc
+            }
+            return false
+        }
 
     /** KP 最近一轮是否包含骰子、检定、理智、状态、线索、场景或战斗变动。 */
     val turnHasMechanics: Boolean
         get() {
             val events = session.state.events
             val last = lastSpoken(events)
-            return events.any {
-                it.seq > last && (it is RollEvent || it is CheckEvent || it is TestEvent || it is SanEvent || it is StatusEvent || it is StashEvent || it is MapEvent || it is ClockEvent || it is DrawEvent || it is ClueEvent || it is SceneEvent || it is CombatEvent)
+            for (i in events.lastIndex downTo 0) {
+                val it = events[i]
+                if (it.seq <= last) break
+                if (it is RollEvent || it is CheckEvent || it is TestEvent || it is SanEvent || it is StatusEvent || it is StashEvent || it is MapEvent || it is ClockEvent || it is DrawEvent || it is ClueEvent || it is SceneEvent || it is CombatEvent) return true
             }
+            return false
         }
 
     /** 只重写末尾的 KP 叙述，保留这一轮已经掷出的骰子和状态变化。 */
@@ -1460,10 +1599,7 @@ class HostTable private constructor(private val s: Services, game: Game, library
         work(keepReady = true) { session.playerTurn(mateId, talk = nameOf(seatId)) }
     }
 
-    override fun publicView(): View {
-        val log = logForDevice(session.log, Seat.SPECTATOR)
-        return View(log, GameLog.replay(game.seats.map { it.publicFor(Seat.SPECTATOR) }, log))
-    }
+    override fun publicView(): View = buildPublicView(game.seats, session.log, false)
 
     override suspend fun roll(expr: String, seatId: String?) {
         session.act("roll_dice", buildJsonObject {
@@ -1553,16 +1689,49 @@ class GuestTable(private val s: Services, info: JoinInfo, scope: CoroutineScope,
         bump(logChanged = false)
     }
 
-    override fun makeView() = View(guest.log, GameLog.replay(guest.seats, guest.log))
+    private var guestViewCache: View? = null
+    private var guestLive = ArrayList<GameEvent>()
+    private var guestBaseCount = -1
+    private var guestLastSeq = -1
+    private var guestSeatsRef: List<Seat>? = null
+
+    override fun makeView(): View {
+        val log = guest.log
+        val seats = guest.seats
+        val top = log.lastOrNull()?.seq ?: 0
+        val prev = guestViewCache
+        if (prev != null && guestSeatsRef === seats && log.size >= guestBaseCount && guestBaseCount >= 0 && top >= guestLastSeq) {
+            if (log.size == guestBaseCount && top == guestLastSeq) return prev
+            var canInc = true
+            val added = ArrayList<GameEvent>(log.size - guestBaseCount)
+            for (i in guestBaseCount until log.size) {
+                val e = log[i]
+                if (e is RetractEvent) { canInc = false; break }
+                added += e
+            }
+            if (canInc) {
+                guestLive.addAll(added)
+                val next = GameLog.advance(prev.state, GameLog.ListSlice(guestLive, guestLive.size), added, top)
+                if (next != null) {
+                    guestBaseCount = log.size
+                    guestLastSeq = top
+                    return View(GameLog.ListSlice(guestLive, guestLive.size), next).also { guestViewCache = it }
+                }
+            }
+        }
+        val state = GameLog.replay(seats, log)
+        guestLive = ArrayList(state.events)
+        guestBaseCount = log.size
+        guestLastSeq = top
+        guestSeatsRef = seats
+        return View(log, state).also { guestViewCache = it }
+    }
 
     override suspend fun say(seatId: String, channel: Channel, text: String, secret: Boolean, to: List<String>?) = guest.act(SayMsg(channel, text, secret, to?.ifEmpty { null }))
     override suspend fun share(seatId: String, eventId: String) = guest.act(ShareMsg(eventId))
     override suspend fun memory(seatId: String, m: MemoryMsg) = guest.act(m)
     override suspend fun talk(seatId: String, mateId: String, text: String) = guest.act(TalkMsg(mateId, text))
-    override fun publicView(): View {
-        val log = guest.log.filter { it.vis == Visibility.Public || it is RetractEvent }
-        return View(log, GameLog.replay(guest.seats.map { it.publicFor(Seat.SPECTATOR) }, log))
-    }
+    override fun publicView(): View = buildPublicView(guest.seats, guest.log, true)
     override suspend fun check(seatId: String, skill: String, extra: CheckExtra?) = guest.act(CheckMsg(skill, extra))
     override suspend fun roll(expr: String, seatId: String?) = guest.act(RollMsg(expr))
     override suspend fun push(checkId: String, how: String) = guest.act(PushMsg(checkId, how))

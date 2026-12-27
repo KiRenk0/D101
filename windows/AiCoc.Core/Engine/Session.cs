@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using AiCoc.Core.Data;
@@ -45,6 +46,8 @@ public sealed class Session(SessionOptions o)
     internal bool HitCombatStepLimit { get; private set; }
 
     private readonly List<GameEvent> _log = [.. o.Log];
+    private readonly List<GameEvent> _liveLog = GameLog.Live(o.Log);
+    private bool _liveDirty;
     private readonly Rng _rng = o.Rng ?? Dice.Crypto;
     private readonly SemaphoreSlim _writing = new(1);
     private Library _library = o.Library;
@@ -102,7 +105,16 @@ public sealed class Session(SessionOptions o)
         get
         {
             if (_state is not null) return _state;
-            _state = GameLog.Replay(o.Seats, _log.ToArray());
+            if (_liveDirty)
+            {
+                _liveLog.Clear();
+                _liveLog.AddRange(GameLog.Live(_log));
+                _liveDirty = false;
+            }
+            _state = GameLog.Replay(o.Seats, _log);
+            _liveLog.Clear();
+            _liveLog.AddRange(_state.Events);
+            _liveDirty = false;
             if (o.Story is not null) _state.Story = o.Story;
             return _state;
         }
@@ -146,8 +158,9 @@ public sealed class Session(SessionOptions o)
             if (items.Count == 0) return;
             if (s.Split is not null) items = [.. items.Select(e => Party.Scoped(s, e, by))];
             var opening = _log.Count == 0 && _campaign is not null;
-            _log.AddRange(await o.Append(items, by));
-            _state = null;
+            var added = await o.Append(items, by);
+            _log.AddRange(added);
+            AppendState(added);
             // 先写开场，确保各端认同一条记录。真人主持也要在第一轮接上战役。
             if (opening)
             {
@@ -155,8 +168,9 @@ public sealed class Session(SessionOptions o)
                 List<GameEvent> inherited = [.. Memories.Recall(current, _campaign), .. Ledger.Recall(current, _campaign)];
                 if (inherited.Count > 0)
                 {
-                    _log.AddRange(await o.Append([.. inherited.Select(e => Party.Scoped(current, e, Seat.KpId))], Seat.KpId));
-                    _state = null;
+                    var more = await o.Append([.. inherited.Select(e => Party.Scoped(current, e, Seat.KpId))], Seat.KpId);
+                    _log.AddRange(more);
+                    AppendState(more);
                 }
             }
         }
@@ -165,6 +179,36 @@ public sealed class Session(SessionOptions o)
             _writing.Release();
         }
         Changed?.Invoke();
+    }
+
+    private void AppendState(IReadOnlyList<GameEvent> added)
+    {
+        if (added.Count == 0) return;
+        if (_liveDirty || _state is null)
+        {
+            _liveDirty = true;
+            _state = null;
+            return;
+        }
+        foreach (var e in added)
+        {
+            if (e is RetractEvent)
+            {
+                _liveDirty = true;
+                _state = null;
+                return;
+            }
+        }
+        _liveLog.AddRange(added);
+        var next = GameLog.Advance(_state, new ListSlice<GameEvent>(_liveLog, _liveLog.Count), added, _log[^1].Seq, _log[0].Id);
+        if (next is null)
+        {
+            _liveDirty = true;
+            _state = null;
+            return;
+        }
+        if (o.Story is not null) next.Story = o.Story;
+        _state = next;
     }
 
     private ActionContext Context(CancellationToken ct = default, string by = Seat.KpId) => new()
@@ -217,7 +261,12 @@ public sealed class Session(SessionOptions o)
 
     public async Task<string> Push(string checkId, string how)
     {
-        var e = State.Events.OfType<CheckEvent>().LastOrDefault(x => x.CheckId == checkId);
+        var e = default(CheckEvent);
+        var events = State.Events;
+        for (var i = events.Count - 1; i >= 0; i--)
+        {
+            if (events[i] is CheckEvent ce && ce.CheckId == checkId) { e = ce; break; }
+        }
         if (e?.SeatId is { } id && how.Trim().Length > 0) await Say(id, Channel.Action, $"（孤注一掷）{how.Trim()}");
         return await Actions.Push(Context(), checkId);
     }
@@ -248,6 +297,7 @@ public sealed class Session(SessionOptions o)
             var kept = Desk.Kept(State.Events, seq);
             _log.AddRange(await o.Append([new RetractEvent(seq)], Seat.KpId));
             foreach (var e in kept) _log.AddRange(await o.Append([e], e.By));
+            _liveDirty = true;
             _state = null;
         }
         finally
@@ -328,12 +378,12 @@ public sealed class Session(SessionOptions o)
     /// <summary>流式请求一次；中途停止时保留已经写出的文字。</summary>
     private async Task<ChatResult> Stream(Role role, ChatRequest r, string seatId, CancellationToken ct, Func<string, Task> keep, bool isPrivate = false, int step = 0, bool mayPass = false, IReadOnlyList<string>? to = null)
     {
-        var text = "";
+        var text = new StringBuilder();
         var started = false;
         using var soft = CancellationTokenSource.CreateLinkedTokenSource(ct);
         _writingText = soft;
         // “沉默”不是角色说的话，不显示，停在半截时也不留下
-        bool Mute() => mayPass && Banter.Silence.StartsWith(text.Trim(), StringComparison.Ordinal);
+        bool Mute() => mayPass && Banter.Silence.StartsWith(text.ToString().Trim(), StringComparison.Ordinal);
         try
         {
             var res = await o.Chat(role, r, t =>
@@ -343,17 +393,18 @@ public sealed class Session(SessionOptions o)
                     started = true;
                     SetProgress("正在输出", step);
                 }
-                text += t;
+                text.Append(t);
                 if (Mute()) return;
-                DraftChanged?.Invoke(new(seatId, text, isPrivate, to));
+                DraftChanged?.Invoke(new(seatId, text.ToString(), isPrivate, to));
             }, soft.Token);
             soft.Token.ThrowIfCancellationRequested();
             if (res.Stop == StopReason.Refusal) throw new LlmException(LlmErrorKind.Request, "模型拒绝了这次内容。可以换个描述方式，或在设置里换一个模型");
             return res;
         }
-        catch when (soft.IsCancellationRequested && text.Trim().Length > 0)
+        catch when (soft.IsCancellationRequested && text.Length > 0)
         {
-            if (!_discard && !Mute()) await keep(text.Trim());
+            var trimmed = text.ToString().Trim();
+            if (trimmed.Length > 0 && !_discard && !Mute()) await keep(trimmed);
             throw;
         }
         finally

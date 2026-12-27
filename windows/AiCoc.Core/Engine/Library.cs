@@ -37,26 +37,32 @@ public sealed record Book
 /// <param name="Outline">各节标题，长规则书用它代替全文</param>
 public sealed record RuleText(Book Book, string Outline);
 
-/// <summary>模组、故事书与规则书的检索。索引只建一次。</summary>
+/// <summary>模组、故事书与规则书的检索。索引延迟构建且只建一次。</summary>
 public sealed class Library
 {
-    private readonly Bm25? _moduleIndex;
-    private readonly List<(Book Book, Bm25 Index)> _stories;
+    private readonly Lazy<Bm25>? _moduleIndex;
+    private readonly List<(Book Book, Lazy<Bm25> Index)> _stories;
     private readonly List<Book> _lore;
-    private readonly List<(Book Book, Bm25 Index)> _rules;
+    private readonly List<(Book Book, Lazy<Bm25> Index)> _rules;
 
     /// <param name="tables">放到桌上的随机表和牌堆</param>
     public Library(Book? module, IReadOnlyList<Book> books, IReadOnlyList<RandomTable>? tables = null)
     {
         Module = module;
         Tables = tables ?? [];
-        _moduleIndex = module is { Text.Length: > 0 } ? new(Retrieval.SplitChunks(module.Text)) : null;
+        _moduleIndex = module is { Text.Length: > 0 } ? new(() => new(Retrieval.SplitChunks(module.Text))) : null;
         var stories = books.Where(b => b.Role != BookRole.Rules).ToList();
-        _stories = [.. stories.Where(b => b.Kind == BookKind.Text).Select(b => (b, new Bm25(Retrieval.SplitChunks(b.Text))))];
+        _stories = [.. stories.Where(b => b.Kind == BookKind.Text).Select(b => (b, new Lazy<Bm25>(() => new(Retrieval.SplitChunks(b.Text)))))];
         _lore = [.. (module is null ? stories : stories.Append(module)).Where(b => b.Entries.Count > 0)];
-        var rules = books.Where(b => b.Role == BookRole.Rules).Select(b => (Book: b, Chunks: RuleChunks(b))).ToList();
-        _rules = [.. rules.Select(x => (x.Book, new Bm25(x.Chunks)))];
-        Rules = [.. rules.Select(x => new RuleText(x.Book, string.Join('、', x.Chunks.Select(c => c.Heading).Where(h => h.Length > 0).Distinct().Take(300))))];
+        var rules = books.Where(b => b.Role == BookRole.Rules).ToList();
+        _rules = [.. rules.Select(b => (b, new Lazy<Bm25>(() => new(RuleChunks(b)))))];
+        Rules = [.. rules.Select(b => new RuleText(b, RuleOutline(b)))];
+    }
+
+    private static string RuleOutline(Book b)
+    {
+        var chunks = RuleChunks(b);
+        return string.Join('、', chunks.Select(c => c.Heading).Where(h => h.Length > 0).Distinct().Take(300));
     }
 
     public Book? Module { get; }
@@ -71,16 +77,16 @@ public sealed class Library
         : [.. b.Entries.Where(e => e.Enabled).Select((e, i) => new Chunk(i, e.Title, e.Content))];
 
     public string SearchModule(string query, int limit = 4) =>
-        string.Join("\n\n", (_moduleIndex?.Search(query, limit) ?? []).Select(h => $"【{(h.Chunk.Heading.Length > 0 ? h.Chunk.Heading : "模组")}】\n{h.Chunk.Text}"));
+        string.Join("\n\n", (_moduleIndex?.Value.Search(query, limit) ?? []).Select(h => $"【{(h.Chunk.Heading.Length > 0 ? h.Chunk.Heading : "模组")}】\n{h.Chunk.Text}"));
 
-    public string SearchRules(string query, int limit = 4) => string.Join("\n\n", _rules.SelectMany(s => s.Index.Search(query, limit).Select(h => (s.Book, Hit: h)))
+    public string SearchRules(string query, int limit = 4) => string.Join("\n\n", _rules.SelectMany(s => s.Index.Value.Search(query, limit).Select(h => (s.Book, Hit: h)))
         .OrderByDescending(x => x.Hit.Score).Take(limit)
         .Select(x => $"【{x.Book.Title}{(x.Hit.Chunk.Heading.Length > 0 ? $"·{x.Hit.Chunk.Heading}" : "")}】\n{x.Hit.Chunk.Text}"));
 
     public string SearchLore(string query, int limit = 4)
     {
         var entries = _lore.SelectMany(b => Lorebook.Trigger(b.Entries, query)).Select(e => $"【{e.Title}】\n{e.Content}");
-        var stories = _stories.SelectMany(s => s.Index.Search(query, limit).Select(h => (s.Book, Hit: h)))
+        var stories = _stories.SelectMany(s => s.Index.Value.Search(query, limit).Select(h => (s.Book, Hit: h)))
             .OrderByDescending(x => x.Hit.Score).Take(limit)
             .Select(x => $"【{x.Book.Title}{(x.Hit.Chunk.Heading.Length > 0 ? $"·{x.Hit.Chunk.Heading}" : "")}】\n{x.Hit.Chunk.Text}");
         return string.Join("\n\n", entries.Concat(stories));

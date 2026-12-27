@@ -122,8 +122,16 @@ public static partial class Prompts
     /// <summary>把事件写成一行文字；没有叙事意义的返回空串。</summary>
     public static string EventText(GameEvent ev, IReadOnlyList<Seat> seats)
     {
-        string Who(string id) => seats.FirstOrDefault(x => x.Id == id)?.DisplayName ?? id;
-        var secret = ev.Vis.IsPublic ? "" : ev.Vis.IsKp ? "（仅KP可见）" : $"（仅{string.Join('、', ev.Vis.Seats.Select(Who))}可见）";
+        var sys = seats.FirstOrDefault(x => x.Character is not null)?.Character!.System ?? default;
+        return EventText(ev, id => seats.FirstOrDefault(x => x.Id == id)?.DisplayName ?? id, sys);
+    }
+
+    internal static string EventText(GameEvent ev, IReadOnlyDictionary<string, string> seatNames, RuleSystem sys) =>
+        EventText(ev, id => seatNames.TryGetValue(id, out var n) ? n : id, sys);
+
+    private static string EventText(GameEvent ev, Func<string, string> who, RuleSystem sys)
+    {
+        var secret = ev.Vis.IsPublic ? "" : ev.Vis.IsKp ? "（仅KP可见）" : $"（仅{string.Join('、', ev.Vis.Seats.Select(who))}可见）";
         return ev switch
         {
             MessageEvent e => secret + e.Channel switch
@@ -137,23 +145,23 @@ public static partial class Prompts
             RollEvent e => $"{secret}[掷骰] {e.Label}：{e.Result.Expr} = {e.Result.Total}",
             CheckEvent e => $"{secret}[检定] {e.Name} {(e.Pushed ? "孤注一掷 " : "")}{e.SkillName}：{Actions.Describe(e.Result)}{(e.LuckSpent is > 0 ? $"（花费 {e.LuckSpent} 点幸运）" : "")}",
             TestEvent e => $"{secret}[检定] {e.Name} {e.SkillName}{(string.IsNullOrEmpty(e.Reason) ? "" : $"（{e.Reason}）")}：{RpgRules.Describe(e.Result)}",
-            SanEvent e => $"{secret}[理智] {Who(e.SeatId)}：掷出 {e.Result.Roll.Value}，损失 {e.Result.Loss} 点{(e.Reason.Length > 0 ? $"（{e.Reason}）" : "")}",
-            StatusEvent e => e.Note.Length > 0 ? $"{secret}[状态] {Who(e.SeatId)}：{e.Note}" : "",
+            SanEvent e => $"{secret}[理智] {who(e.SeatId)}：掷出 {e.Result.Roll.Value}，损失 {e.Result.Loss} 点{(e.Reason.Length > 0 ? $"（{e.Reason}）" : "")}",
+            StatusEvent e => e.Note.Length > 0 ? $"{secret}[状态] {who(e.SeatId)}：{e.Note}" : "",
             StashEvent e => e.Note.Length > 0 ? $"[公共物品] {e.Note}" : "",
             MapEvent e => (e.Note ?? e.Detail) is { Length: > 0 } n ? $"[地图] {n}" : "",
             ClockEvent e => e.Note.Length > 0 ? $"{secret}[进度钟] {e.Note}" : "",
             DrawEvent e => $"{secret}[抽取] {Desk.Text(e)}",
             SafetyEvent e => $"[安全牌] {Desk.ForKp(e.Kind)}",
             VoteEvent e => $"[投票] {Desk.Text(e)}",
-            RulingEvent e => $"{secret}[裁定] {Who(e.SeatId)}想要：{e.Goal}{(e.Check.Length > 0 ? $"。检定：{e.Check}" : "")}{(e.Risk.Length > 0 ? $"。可预见的代价：{e.Risk}" : "")}",
+            RulingEvent e => $"{secret}[裁定] {who(e.SeatId)}想要：{e.Goal}{(e.Check.Length > 0 ? $"。检定：{e.Check}" : "")}{(e.Risk.Length > 0 ? $"。可预见的代价：{e.Risk}" : "")}",
             RulingNoteEvent e => e.Fail.Length > 0 ? $"{secret}[失败的后果] {e.Fail}" : "",
-            RulingAnswerEvent e => $"{secret}[裁定] {Who(e.SeatId)}{Rulings.Text(e, Who)}",
+            RulingAnswerEvent e => $"{secret}[裁定] {who(e.SeatId)}{Rulings.Text(e, who)}",
             TimeEvent e => e.Note.Length > 0 ? $"[时间] {e.Note}" : "",
             TravelEvent e => e.Note.Length > 0 ? $"[赶路] {e.Note}" : "",
             DowntimeEvent e => e.Note.Length > 0 ? $"{secret}[休整] {e.Note}" : "",
             BaseEvent e => e.Note.Length > 0 ? $"[据点] {e.Note}" : "",
             PropEvent e => $"{secret}[物件] {e.Prop.Name}{(e.Removed ? "没有了" : e.Prop.State.Length > 0 ? $"：{e.Prop.State}" : "")}",
-            BoostEvent e => $"{secret}[配合] {e.Text(Who, seats.FirstOrDefault(x => x.Character is not null)?.Character!.System ?? default)}",
+            BoostEvent e => $"{secret}[配合] {e.Text(who, sys)}",
             StandingEvent e => e.Note.Length > 0 ? $"{secret}[口碑] {e.Note}" : "",
             SplitEvent e => $"[分头行动] {e.Note}",
             HouseRuleEvent e => e.Removed ? $"[桌规] 不再使用：{e.Text}" : $"[桌规] {e.Text}",
@@ -165,14 +173,23 @@ public static partial class Prompts
         };
     }
 
+    private static Dictionary<string, string> SeatMap(IReadOnlyList<Seat> seats)
+    {
+        var map = new Dictionary<string, string>(seats.Count);
+        for (var i = 0; i < seats.Count; i++) map[seats[i].Id] = seats[i].DisplayName;
+        return map;
+    }
+
     /// <summary>从最近往前取，直到用完预算。至少保留最后一条。</summary>
     private static List<(GameEvent Event, string Text)> Recent(IReadOnlyList<GameEvent> events, IReadOnlyList<Seat> seats, int budget)
     {
+        var seatNames = SeatMap(seats);
+        var sys = seats.FirstOrDefault(x => x.Character is not null)?.Character!.System ?? default;
         var result = new List<(GameEvent, string)>();
         var used = 0;
         for (var i = events.Count - 1; i >= 0; i--)
         {
-            var text = EventText(events[i], seats);
+            var text = EventText(events[i], seatNames, sys);
             if (text.Length == 0) continue;
             used += Retrieval.EstimateTokens(text) + 4;
             if (used > budget && result.Count > 0) break;

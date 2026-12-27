@@ -71,7 +71,7 @@ public sealed class LlmClient(HttpMessageHandler handler, ISecretStore secrets)
     // ---------- 传输 ----------
 
     /// <summary>逐块读取响应。返回状态码；取消、超时和网络错误统一转成 LlmException。</summary>
-    private async Task<int> Send(string url, Dictionary<string, string> headers, string? body, Action<int, string> onChunk, CancellationToken ct)
+    private async Task<int> Send(string url, Dictionary<string, string> headers, string? body, Action<int, ReadOnlyMemory<char>> onChunk, CancellationToken ct)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
             throw new LlmException(LlmErrorKind.Request, "接口地址必须以 http:// 或 https:// 开头");
@@ -92,7 +92,7 @@ public sealed class LlmClient(HttpMessageHandler handler, ISecretStore secrets)
             while ((n = await reader.ReadAsync(buf, idle.Token).ConfigureAwait(false)) > 0)
             {
                 idle.CancelAfter(IdleTimeout);
-                onChunk(status, new string(buf, 0, n));
+                onChunk(status, buf.AsMemory(0, n));
             }
             return status;
         }
@@ -176,8 +176,8 @@ public sealed class LlmClient(HttpMessageHandler handler, ISecretStore secrets)
         var wire = adapter.Build(profile, Key(profile), jsonMode ? JsonTools.Convert(request) : request);
         var status = await Send(wire.Url, wire.Headers, wire.Body.ToJsonString(Json.Options), (s, t) =>
         {
-            if (raw.Length < 20000) raw.Append(t);
-            if (s < 300) sse.Push(t);
+            if (raw.Length < 20000) raw.Append(t.Span);
+            if (s < 300) sse.Push(t.Span);
         }, ct).ConfigureAwait(false);
         if (status >= 300) throw HttpError(status, raw.ToString(), profile.Thinking != ThinkingMode.Auto || profile.Effort != Effort.Auto);
         sse.End();
@@ -203,7 +203,7 @@ public sealed class LlmClient(HttpMessageHandler handler, ISecretStore secrets)
         if (root.EndsWith(tail, StringComparison.Ordinal)) root = root[..^tail.Length];
         var query = p.Kind switch { ProviderKind.Gemini => "?pageSize=200", ProviderKind.Anthropic => "?limit=100", _ => "" };
         var raw = new StringBuilder();
-        var status = await Send(LlmJson.JoinBase(root, p.Kind == ProviderKind.Gemini ? "v1beta" : "v1", $"/models{query}"), headers, null, (_, t) => raw.Append(t), ct).ConfigureAwait(false);
+        var status = await Send(LlmJson.JoinBase(root, p.Kind == ProviderKind.Gemini ? "v1beta" : "v1", $"/models{query}"), headers, null, (_, t) => raw.Append(t.Span), ct).ConfigureAwait(false);
         if (status >= 300) throw HttpError(status, raw.ToString());
         try
         {

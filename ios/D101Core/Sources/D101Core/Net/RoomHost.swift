@@ -112,6 +112,7 @@ public final class RoomHost {
     private var clients: [String: Client] = [:]
     private var gates: [String: Gate] = [:]
     private var wrong: [String: Int] = [:]
+    private let fog = MapFogTracker()
 
     public init(options: RoomHostOptions) {
         self.opts = options
@@ -385,7 +386,7 @@ public final class RoomHost {
                 token: c.token,
                 seats: pubSeats,
                 from: from,
-                events: Privacy.logForDevice(log, viewer: seatId, after: from),
+                events: Privacy.logForDevice(log, viewer: seatId, after: from, tracker: fog),
                 busy: opts.busy(),
                 system: opts.system,
                 check: opts.check(),
@@ -405,16 +406,19 @@ public final class RoomHost {
     public func sync() {
         let log = opts.log()
         let top = log.last?.seq ?? 0
+        guard clients.values.contains(where: { $0.stage == .seated && $0.sent < top }) else { return }
+        fog.feed(log)
         for (id, c) in clients where c.stage == .seated && c.sent < top {
-            let events = Privacy.logForDevice(log, viewer: c.seatId, after: c.sent)
+            let events = Privacy.logForDevice(log, viewer: c.seatId, after: c.sent, tracker: fog)
             c.sent = top
             if !events.isEmpty { send(id, .events(events)) }
         }
     }
 
     private func broadcast(_ msg: HostMsg) {
+        guard let raw = try? JsonCodec.encodeString(msg) else { return }
         for (id, c) in clients where c.stage == .seated {
-            send(id, msg)
+            opts.send(id, raw)
         }
     }
 
@@ -430,7 +434,11 @@ public final class RoomHost {
         }
         // 分头行动或私下说话时，只发给看得到的座位
         let plain = Draft(seatId: d.seatId, text: d.text)
-        for seat in to { toSeat(seat, .draft(plain)) }
+        guard let raw = try? JsonCodec.encodeString(HostMsg.draft(plain)) else { return }
+        let targetSeats = Set(to)
+        for (id, c) in clients where c.stage == .seated && targetSeats.contains(c.seatId) {
+            opts.send(id, raw)
+        }
     }
 
     public func deskChanged(_ msg: HostMsg) { broadcast(msg) }

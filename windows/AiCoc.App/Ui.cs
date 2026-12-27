@@ -66,7 +66,7 @@ public static partial class Ui
 
     [GeneratedRegex(@"(\*\*[^*\n]+\*\*|\*[^*\n]+\*)")] private static partial Regex Emphasis();
 
-    /// <summary>只处理 **粗体** 与 *斜体*，其余按原样显示。</summary>
+    /// <summary>只处理 **粗体** 与 *斜体*，其余按原样显示。无 * 快路径与增量尾部更新。</summary>
     public static TextBlock Rich(string s, double size = 15)
     {
         var t = Text("", size).Story();
@@ -76,13 +76,68 @@ public static partial class Ui
     }
     public static void SetRich(TextBlock t, string s)
     {
-        t.Inlines.Clear();
-        foreach (var part in Emphasis().Split(s))
+        if (s.IndexOf('*') < 0)
         {
-            if (part.Length > 4 && part.StartsWith("**", StringComparison.Ordinal)) t.Inlines.Add(new Bold(new Run(part[2..^2])));
-            else if (part.Length > 2 && part[0] == '*' && part[^1] == '*') t.Inlines.Add(new Italic(new Run(part[1..^1])));
-            else if (part.Length > 0) t.Inlines.Add(new Run(part));
+            if (t.Inlines.Count == 1 && t.Inlines.FirstInline is Run r)
+            {
+                if (r.Text != s) r.Text = s;
+                return;
+            }
+            t.Inlines.Clear();
+            if (s.Length > 0) t.Inlines.Add(new Run(s));
+            return;
         }
+        // 流式输出：仅在旧文本是新文本前缀且新增部分不含 * 时原地追加到末尾 Run
+        if (t.Tag is string prev && s.StartsWith(prev, StringComparison.Ordinal) && s.Length > prev.Length && s.AsSpan(prev.Length).IndexOf('*') < 0)
+        {
+            if (t.Inlines.LastInline is Run tail && tail.GetType() == typeof(Run))
+            {
+                tail.Text += s[prev.Length..];
+                t.Tag = s;
+                return;
+            }
+        }
+        t.Inlines.Clear();
+        var i = 0;
+        var len = s.Length;
+        var plainStart = 0;
+        void FlushPlain(int end)
+        {
+            if (end > plainStart) t.Inlines.Add(new Run(s[plainStart..end]));
+        }
+        while (i < len)
+        {
+            if (s[i] != '*') { i++; continue; }
+            if (i + 1 < len && s[i + 1] == '*')
+            {
+                var close = s.IndexOf("**", i + 2, StringComparison.Ordinal);
+                var nl = s.IndexOf('\n', i + 2);
+                if (close > i + 2 && (nl < 0 || nl > close))
+                {
+                    FlushPlain(i);
+                    t.Inlines.Add(new Bold(new Run(s[(i + 2)..close])));
+                    i = close + 2;
+                    plainStart = i;
+                    continue;
+                }
+            }
+            else
+            {
+                var close = s.IndexOf('*', i + 1);
+                var nl = s.IndexOf('\n', i + 1);
+                if (close > i + 1 && (nl < 0 || nl > close))
+                {
+                    FlushPlain(i);
+                    t.Inlines.Add(new Italic(new Run(s[(i + 1)..close])));
+                    i = close + 1;
+                    plainStart = i;
+                    continue;
+                }
+            }
+            i++;
+        }
+        FlushPlain(len);
+        t.Tag = s;
     }
 
     // ---------- 容器 ----------
@@ -279,17 +334,47 @@ public static partial class Ui
         return b;
     }
 
+    private static readonly object ImageCacheLock = new();
+    private static readonly Dictionary<string, LinkedListNode<(string Key, BitmapImage Img)>> ImageCache = [];
+    private static readonly LinkedList<(string Key, BitmapImage Img)> ImageLru = [];
+    private const int MaxImageCache = 128;
+
     public static BitmapImage? DecodeDataUrl(string url)
     {
+        if (string.IsNullOrEmpty(url)) return null;
+        lock (ImageCacheLock)
+        {
+            if (ImageCache.TryGetValue(url, out var node))
+            {
+                ImageLru.Remove(node);
+                ImageLru.AddFirst(node);
+                return node.Value.Img;
+            }
+        }
         if (url.IndexOf("base64,", StringComparison.Ordinal) is not (> 0 and var i)) return null;
+        BitmapImage bmp;
         try
         {
-            return Image(Convert.FromBase64String(url[(i + 7)..]));
+            bmp = Image(Convert.FromBase64String(url[(i + 7)..]));
         }
         catch (Exception e) when (e is FormatException or NotSupportedException or IOException or ArgumentException)
         {
             return null;
         }
+        lock (ImageCacheLock)
+        {
+            if (!ImageCache.ContainsKey(url))
+            {
+                if (ImageLru.Count >= MaxImageCache && ImageLru.Last is { } last)
+                {
+                    ImageLru.RemoveLast();
+                    ImageCache.Remove(last.Value.Key);
+                }
+                var added = ImageLru.AddFirst((url, bmp));
+                ImageCache[url] = added;
+            }
+        }
+        return bmp;
     }
 
     public static Border Avatar(Character c, double size = 44)

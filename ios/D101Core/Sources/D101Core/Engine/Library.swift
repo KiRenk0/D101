@@ -100,33 +100,34 @@ public final class Library {
     public let module: Book?
     /// 放到桌上的随机表和牌堆
     public let tables: [RandomTable]
-    private let moduleIndex: Bm25?
-    private let stories: [(Book, Bm25)]
+    private let storyBooks: [Book]
+    private let ruleBooks: [Book]
     private let lore: [Book]
-    private let ruleIndex: [(Book, Bm25)]
-    public let rules: [RuleText]
+
+    private lazy var moduleIndex: Bm25? = module.flatMap { $0.text.isEmpty ? nil : Bm25(Retrieval.splitChunks($0.text)) }
+    private lazy var stories: [(Book, Bm25)] = storyBooks.map { ($0, Bm25(Retrieval.splitChunks($0.text))) }
+    private lazy var ruleParts: [(Book, [Chunk])] = ruleBooks.map { ($0, Self.ruleChunks($0)) }
+    private lazy var ruleIndex: [(Book, Bm25)] = ruleParts.map { ($0.0, Bm25($0.1)) }
+    public private(set) lazy var rules: [RuleText] = ruleParts.map { book, chunks in
+        var seen = Set<String>()
+        let headings = chunks.map(\.heading).filter { !$0.isEmpty && seen.insert($0).inserted }.prefix(300)
+        return RuleText(book: book, outline: headings.joined(separator: "、"))
+    }
 
     public init(module: Book?, books: [Book], tables: [RandomTable] = []) {
         self.module = module
         self.tables = tables
-        self.moduleIndex = module.flatMap { $0.text.isEmpty ? nil : Bm25(Retrieval.splitChunks($0.text)) }
-        self.stories = books.filter { $0.role != .rules && $0.kind == .text }.map { ($0, Bm25(Retrieval.splitChunks($0.text))) }
+        self.storyBooks = books.filter { $0.role != .rules && $0.kind == .text }
+        self.ruleBooks = books.filter { $0.role == .rules }
         let loreSources = books.filter { $0.role != .rules } + (module.map { [$0] } ?? [])
         self.lore = loreSources.filter { !$0.entries.isEmpty }
-        let ruleParts = books.filter { $0.role == .rules }.map { ($0, Self.ruleChunks($0)) }
-        self.ruleIndex = ruleParts.map { ($0.0, Bm25($0.1)) }
-        self.rules = ruleParts.map { book, chunks in
-            var seen = Set<String>()
-            let headings = chunks.map(\.heading).filter { !$0.isEmpty && seen.insert($0).inserted }.prefix(300)
-            return RuleText(book: book, outline: headings.joined(separator: "、"))
-        }
     }
 
     public var check: RuleSheet? {
-        rules.compactMap { r in r.book.sheet.flatMap { $0.dice.isEmpty ? nil : $0 } }.first
+        ruleBooks.compactMap { b in b.sheet.flatMap { $0.dice.isEmpty ? nil : $0 } }.first
     }
 
-    public var hasLore: Bool { !lore.isEmpty || !stories.isEmpty }
+    public var hasLore: Bool { !lore.isEmpty || !storyBooks.isEmpty }
 
     public func searchModule(_ query: String, limit: Int = 4) -> String {
         moduleIndex?.search(query, limit: limit)

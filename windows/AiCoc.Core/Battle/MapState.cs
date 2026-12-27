@@ -63,24 +63,41 @@ public sealed record MapEvent(string MapId) : GameEvent
 /// <summary>一组格子写成文字：每行每四格一个十六进制字符。空串表示全部。</summary>
 public static class CellSet
 {
+    private const string Hex = "0123456789abcdef";
+
     public static string Encode(int width, int height, Func<Cell, bool> has)
     {
-        var sb = new StringBuilder();
+        var span = (width + 3) / 4;
+        var chars = new char[height * span];
+        var pos = 0;
         for (var y = 0; y < height; y++)
             for (var x = 0; x < width; x += 4)
             {
                 var v = 0;
-                for (var i = 0; i < 4; i++) v = v * 2 + (x + i < width && has(new(x + i, y)) ? 1 : 0);
-                sb.Append("0123456789abcdef"[v]);
+                for (var i = 0; i < 4; i++) v = (v << 1) | (x + i < width && has(new(x + i, y)) ? 1 : 0);
+                chars[pos++] = Hex[v];
             }
-        return sb.ToString();
+        return new string(chars);
     }
+
+    private static int HexVal(char c) =>
+        (uint)(c - '0') < 10 ? c - '0'
+        : (uint)(c - 'a') < 6 ? c - 'a' + 10
+        : (uint)(c - 'A') < 6 ? c - 'A' + 10
+        : 0;
 
     public static bool Has(string set, int width, Cell c)
     {
         if (set.Length == 0) return true;
-        var i = c.Y * ((width + 3) / 4) + c.X / 4;
-        return i < set.Length && (Convert.ToInt32(set[i].ToString(), 16) >> (3 - c.X % 4) & 1) == 1;
+        var i = c.Y * ((width + 3) >> 2) + (c.X >> 2);
+        return (uint)i < (uint)set.Length && ((HexVal(set[i]) >> (3 - (c.X & 3))) & 1) == 1;
+    }
+
+    public static bool Has(string set, int width, int x, int y)
+    {
+        if (set.Length == 0) return true;
+        var i = y * ((width + 3) >> 2) + (x >> 2);
+        return (uint)i < (uint)set.Length && ((HexVal(set[i]) >> (3 - (x & 3))) & 1) == 1;
     }
 }
 
@@ -114,10 +131,19 @@ public sealed record MapState
     {
         var s = old ?? new();
         var fresh = e.TileHead is not null && e.TileHead != s.TileHead;
+        Dictionary<string, string> tiles;
+        if (fresh) tiles = e.Tiles ?? [];
+        else if (e.Tiles is not { Count: > 0 } more) tiles = s.Tiles;
+        else if (s.Tiles.Count == 0) tiles = more;
+        else
+        {
+            tiles = new(s.Tiles);
+            foreach (var (k, v) in more) tiles[k] = v;
+        }
         return s with
         {
             Map = e.Map ?? s.Map, Tokens = e.Tokens ?? s.Tokens, Explored = e.Explored ?? s.Explored, Visible = e.Visible ?? s.Visible, TileHead = e.TileHead ?? s.TileHead,
-            Tiles = fresh ? e.Tiles ?? [] : e.Tiles is not { Count: > 0 } more ? s.Tiles : s.Tiles.Count == 0 ? more : new(s.Tiles.Concat(more).GroupBy(x => x.Key).Select(g => g.Last())),
+            Tiles = tiles,
         };
     }
 
@@ -157,20 +183,160 @@ public sealed record MapState
     /// <summary>玩家能知道的部分：没探索的格子、暗门、秘密标注和看不见的棋子都去掉。不含小图。</summary>
     public MapState Public()
     {
-        bool Known(int x, int y) => x >= 0 && y >= 0 && x < Map.Width && y < Map.Height && IsExplored(new(x, y));
+        var w = Map.Width;
+        var h = Map.Height;
+        var explored = Explored;
+        var visible = Visible;
+        bool Known(int x, int y) => (uint)x < (uint)w && (uint)y < (uint)h && CellSet.Has(explored, w, x, y);
+        var rows = new List<string>(Map.Rows.Count);
+        for (var y = 0; y < Map.Rows.Count; y++)
+        {
+            var r = Map.Rows[y];
+            if (explored.Length == 0 && (uint)y < (uint)h)
+            {
+                rows.Add(r);
+                continue;
+            }
+            if ((uint)y >= (uint)h)
+            {
+                rows.Add(r.Length > 0 ? new string(BattleMap.Unknown, r.Length) : r);
+                continue;
+            }
+            var rowY = y;
+            rows.Add(string.Create(r.Length, (r, rowY, w, explored), static (span, st) =>
+            {
+                for (var x = 0; x < span.Length; x++)
+                    span[x] = (uint)x < (uint)st.w && CellSet.Has(st.explored, st.w, x, st.rowY) ? st.r[x] : BattleMap.Unknown;
+            }));
+        }
+
+        var edges = new List<MapEdge>(Map.Edges.Count);
+        for (var i = 0; i < Map.Edges.Count; i++)
+        {
+            var e = Map.Edges[i];
+            if (!Known(e.X, e.Y) && !(e.Side == "n" ? Known(e.X, e.Y - 1) : Known(e.X - 1, e.Y))) continue;
+            edges.Add(e.Secret ? e with { Secret = false, Open = false, Kind = EdgeKind.Wall } : e);
+        }
+        var labels = new List<MapLabel>();
+        for (var i = 0; i < Map.Labels.Count; i++)
+        {
+            var l = Map.Labels[i];
+            if (!l.Secret && Known(l.X, l.Y)) labels.Add(l);
+        }
+        var areas = new List<PlanRoom>();
+        for (var i = 0; i < Map.Areas.Count; i++)
+        {
+            var a = Map.Areas[i];
+            var (p, q) = BattleMap.Box(a);
+            var allKnown = true;
+            for (var y = p.Y; y <= q.Y && allKnown; y++)
+                for (var x = p.X; x <= q.X; x++)
+                    if (!Known(x, y)) { allKnown = false; break; }
+            if (allKnown) areas.Add(a);
+        }
+        var tokens = new List<MapToken>();
+        for (var i = 0; i < Tokens.Count; i++)
+        {
+            var t = Tokens[i];
+            if (t.Hidden) continue;
+            var see = t.SeatId is not null;
+            if (!see)
+            {
+                var side = t.Side;
+                for (var oy = 0; oy < side && !see; oy++)
+                    for (var ox = 0; ox < side; ox++)
+                        if (CellSet.Has(visible, w, t.X + ox, t.Y + oy)) { see = true; break; }
+            }
+            if (!see) continue;
+            tokens.Add(t.SeatId is null ? t with { Sight = null, Speed = null, Moved = 0, Turn = null } : t);
+        }
         return this with
         {
-            Map = Map with
-            {
-                Rows = [.. Map.Rows.Select((r, y) => string.Concat(r.Select((c, x) => Known(x, y) ? c : BattleMap.Unknown)))],
-                Edges = [.. Map.Edges.Where(e => Known(e.X, e.Y) || (e.Side == "n" ? Known(e.X, e.Y - 1) : Known(e.X - 1, e.Y)))
-                    .Select(e => e.Secret ? e with { Secret = false, Open = false, Kind = EdgeKind.Wall } : e)],
-                Labels = [.. Map.Labels.Where(l => !l.Secret && Known(l.X, l.Y))],
-                Areas = [.. Map.Areas.Where(a => BattleMap.Box(a) is var (p, q) && Enumerable.Range(p.Y, q.Y - p.Y + 1).All(y => Enumerable.Range(p.X, q.X - p.X + 1).All(x => Known(x, y))))],
-            },
-            Tokens = [.. Tokens.Where(t => !t.Hidden && (t.SeatId is not null || t.Cells.Any(IsVisible))).Select(t => t.SeatId is null ? t with { Sight = null, Speed = null, Moved = 0, Turn = null } : t)],
+            Map = Map with { Rows = rows, Edges = edges, Labels = labels, Areas = areas },
+            Tokens = tokens,
             Tiles = [],
         };
+    }
+
+    internal static bool ListEqual<T>(List<T> a, List<T> b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a.Count != b.Count) return false;
+        var cmp = EqualityComparer<T>.Default;
+        for (var i = 0; i < a.Count; i++)
+            if (!cmp.Equals(a[i], b[i])) return false;
+        return true;
+    }
+
+    /// <summary>无 JSON 序列化的结构相等比较（忽略 Tiles，供 MapFog.Show 使用）。</summary>
+    internal static bool PublicEquals(MapState a, MapState b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a.Explored != b.Explored || a.Visible != b.Visible || a.TileHead != b.TileHead) return false;
+        if (!ListEqual(a.Tokens, b.Tokens)) return false;
+        var ma = a.Map;
+        var mb = b.Map;
+        if (ReferenceEquals(ma, mb)) return true;
+        return ma.Id == mb.Id && ma.Title == mb.Title && ma.Width == mb.Width && ma.Height == mb.Height
+            && ma.CellSize == mb.CellSize && ma.Unit == mb.Unit && ma.Fog == mb.Fog && ma.Dark == mb.Dark
+            && ListEqual(ma.Rows, mb.Rows) && ListEqual(ma.Edges, mb.Edges)
+            && ListEqual(ma.Labels, mb.Labels) && ListEqual(ma.Areas, mb.Areas);
+    }
+}
+
+/// <summary>增量追踪 MapFog.Party 状态，避免每次同步从头重放地图。</summary>
+internal sealed class MapFogTracker
+{
+    private readonly List<(int Seq, string Active, Dictionary<string, MapState> Maps)> _past = [(0, "", [])];
+    private readonly List<MapEvent> _party = [];
+    private int _processed;
+
+    public void Feed(IReadOnlyList<GameEvent> log)
+    {
+        if (log.Count < _processed)
+        {
+            _past.Clear();
+            _past.Add((0, "", []));
+            _party.Clear();
+            _processed = 0;
+        }
+        for (var i = _processed; i < log.Count; i++)
+        {
+            var ev = log[i];
+            if (ev is RetractEvent r)
+            {
+                while (_past.Count > 1 && _past[^1].Seq >= r.FromSeq) _past.RemoveAt(_past.Count - 1);
+                continue;
+            }
+            if (ev is not MapEvent e) continue;
+            var (_, active, maps) = _past[^1];
+            var old = maps.GetValueOrDefault(e.MapId);
+            var next = e.MapId.Length == 0 ? null : MapState.Apply(old, e);
+            _past.Add((e.Seq, e.MapId.Length == 0 ? "" : e.Active ? e.MapId : active, next is null ? maps : new(maps) { [e.MapId] = next }));
+            if (MapFog.Show(e, old, next, active) is { } shown) _party.Add(shown);
+        }
+        _processed = log.Count;
+    }
+
+    public List<MapEvent> After(int after)
+    {
+        if (_party.Count == 0) return [];
+        var start = 0;
+        if (after > 0)
+        {
+            int lo = 0, hi = _party.Count;
+            while (lo < hi)
+            {
+                var mid = (lo + hi) >>> 1;
+                if (_party[mid].Seq <= after) lo = mid + 1;
+                else hi = mid;
+            }
+            start = lo;
+        }
+        if (start >= _party.Count) return [];
+        var result = new List<MapEvent>(_party.Count - start);
+        for (var i = start; i < _party.Count; i++) result.Add(_party[i]);
+        return result;
     }
 }
 
@@ -180,41 +346,35 @@ public static class MapFog
     /// <summary>按完整日志（含已撤回的和撤回本身）推算，只返回序号大于 after 的。</summary>
     public static List<MapEvent> Party(IEnumerable<GameEvent> log, int after = 0)
     {
-        var result = new List<MapEvent>();
-        // 每个仍然有效的地图事件之后的样子。撤回时退回去，之后揭开的格子会重新发送
-        var past = new List<(int Seq, string Active, Dictionary<string, MapState> Maps)> { (0, "", []) };
-        foreach (var ev in log)
-        {
-            if (ev is RetractEvent r)
-            {
-                while (past.Count > 1 && past[^1].Seq >= r.FromSeq) past.RemoveAt(past.Count - 1);
-                continue;
-            }
-            if (ev is not MapEvent e) continue;
-            var (_, active, maps) = past[^1];
-            var old = maps.GetValueOrDefault(e.MapId);
-            var next = e.MapId.Length == 0 ? null : MapState.Apply(old, e);
-            past.Add((e.Seq, e.MapId.Length == 0 ? "" : e.Active ? e.MapId : active, next is null ? maps : new(maps) { [e.MapId] = next }));
-            if (e.Seq <= after) continue;
-            if (Show(e, old, next, active) is { } shown) result.Add(shown);
-        }
-        return result;
+        var tracker = new MapFogTracker();
+        tracker.Feed(log as IReadOnlyList<GameEvent> ?? [.. log]);
+        return tracker.After(after);
     }
 
-    private static MapEvent? Show(MapEvent e, MapState? old, MapState? next, string active)
+    internal static MapEvent? Show(MapEvent e, MapState? old, MapState? next, string active)
     {
         if (next is null) return active.Length == 0 ? null : e with { Vis = Visibility.Public, Detail = null };
         var (was, now) = (old?.Public(), next.Public());
         // 只有新探索的和换过图的格子才带小图
         var same = old is not null && old.TileHead == next.TileHead && old.Map.Id == next.Map.Id;
-        var tiles = next.Tiles.Where(t => Cell.Parse(t.Key) is var c && next.IsExplored(c) && !(same && old!.IsExplored(c) && old.Tiles.GetValueOrDefault(t.Key) == t.Value)).ToDictionary();
-        var alike = was is not null && Json.Write(was with { Tiles = [] }) == Json.Write(now);
-        if (alike && tiles.Count == 0 && !e.Active && e.Note is null) return null;
+        Dictionary<string, string>? tiles = null;
+        if (next.Tiles.Count > 0)
+        {
+            foreach (var (k, v) in next.Tiles)
+            {
+                var c = Cell.Parse(k);
+                if (!next.IsExplored(c)) continue;
+                if (same && old!.IsExplored(c) && old.Tiles.TryGetValue(k, out var ov) && ov == v) continue;
+                (tiles ??= [])[k] = v;
+            }
+        }
+        var alike = was is not null && MapState.PublicEquals(was, now);
+        if (alike && tiles is null && !e.Active && e.Note is null) return null;
         return new(e.MapId)
         {
             Id = e.Id, Seq = e.Seq, Ts = e.Ts, By = e.By, Vis = Visibility.Public,
             Map = now.Map, Tokens = now.Tokens, Explored = now.Explored, Visible = now.Visible, TileHead = now.TileHead.Length > 0 || old?.TileHead.Length > 0 ? now.TileHead : null,
-            Tiles = tiles.Count > 0 ? tiles : null, Active = e.Active, Note = e.Note,
+            Tiles = tiles, Active = e.Active, Note = e.Note,
         };
     }
 

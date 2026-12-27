@@ -175,7 +175,11 @@ public final class Session {
         if s.split != nil { items = items.map { Party.scoped(s, $0, by: by) } }
         let appended = try await o.append(items, by)
         log.append(contentsOf: appended)
-        cached = nil
+        if let prev = cached, let next = GameLog.advance(prev, added: appended, lastSeq: log.last?.seq ?? 0, firstId: log.first?.id) {
+            cached = next
+        } else {
+            cached = nil
+        }
         o.onChanged()
     }
 

@@ -361,6 +361,14 @@ public final class HostTable: ObservableObject, GameTable, Gates {
     private let services: Services
     private var campaign: Campaign?
     private var cachedView: TableView?
+    private var viewDirty = true
+    private var cachedViewSeq = -1
+    private var cachedViewMine: [String] = []
+    private var cachedViewFog = MapFogTracker()
+    private var cachedPublicView: TableView?
+    private var publicDirty = true
+    private var cachedPublicSeq = -1
+    private var cachedPublicFog = MapFogTracker()
     private var waiting: [(GateInfo, CheckedContinuation<Bool, Never>)] = []
     private var limits: [TurnRole: Limits] = [:]
     private var working = false
@@ -482,7 +490,8 @@ public final class HostTable: ObservableObject, GameTable, Gates {
 
     private func bump(logChanged: Bool) {
         if logChanged {
-            cachedView = nil
+            viewDirty = true
+            publicDirty = true
             roomHost?.sync()
         }
         syncBeacon()
@@ -568,31 +577,70 @@ public final class HostTable: ObservableObject, GameTable, Gates {
     public var offline: Bool { false }
 
     public var view: TableView {
-        if let cachedView { return cachedView }
+        if !viewDirty, let cachedView { return cachedView }
         let v = makeView()
         cachedView = v
+        viewDirty = false
         return v
     }
 
     private func makeView() -> TableView {
         let log = session.log
-        if mine.contains(Seat.kp) { return TableView(log: log, state: session.state) }
-        let viewers = mine.isEmpty ? ["-"] : mine
-        var seen = Set<Int>()
-        for id in viewers {
-            for e in GameLog.visible(log, viewer: id) { seen.insert(e.seq) }
+        let hereMine = mine
+        if hereMine.contains(Seat.kp) {
+            cachedViewMine = hereMine
+            cachedViewSeq = log.last?.seq ?? 0
+            return TableView(log: log, state: session.state)
         }
-        let viewer = mine.first ?? "viewer"
-        let visible = log.filter { seen.contains($0.seq) }.map { e -> GameEvent in
+        let viewers = hereMine.isEmpty ? ["-"] : hereMine
+        let viewer = hereMine.first ?? "viewer"
+        let top = log.last?.seq ?? 0
+        if let prev = cachedView, cachedViewMine == hereMine, cachedViewSeq >= 0, top >= cachedViewSeq, prev.state.firstId == log.first?.id {
+            let start = GameLog.firstAfter(log, after: cachedViewSeq)
+            var hasRetract = false
+            var added: [GameEvent] = []
+            if start < log.count {
+                for i in start..<log.count {
+                    let e = log[i]
+                    if case .retract = e.kind { hasRetract = true; break }
+                    if viewers.contains(where: { GameLog.isVisible(e, viewer: $0) }) {
+                        var copy = e
+                        if case .combat(var cb) = e.kind, let c = cb.combat {
+                            cb.combat = c.publicFor(viewer)
+                            copy.kind = .combat(cb)
+                        }
+                        added.append(copy)
+                    }
+                }
+            }
+            if !hasRetract {
+                cachedViewFog.feed(log)
+                let newMaps = cachedViewFog.after(cachedViewSeq)
+                if !newMaps.isEmpty { added.append(contentsOf: newMaps) }
+                if !added.isEmpty { added.sort { $0.seq < $1.seq } }
+                let all = added.isEmpty ? prev.log : (prev.log + added)
+                if let nextState = GameLog.advance(prev.state, added: added, lastSeq: all.last?.seq ?? 0, firstId: all.first?.id) {
+                    cachedViewSeq = top
+                    return TableView(log: all, state: nextState)
+                }
+            }
+        }
+        cachedViewFog = MapFogTracker()
+        cachedViewFog.feed(log)
+        var visible: [GameEvent] = []
+        visible.reserveCapacity(log.count)
+        for e in log where viewers.contains(where: { GameLog.isVisible(e, viewer: $0) }) {
             var copy = e
             if case .combat(var cb) = e.kind, let c = cb.combat {
                 cb.combat = c.publicFor(viewer)
                 copy.kind = .combat(cb)
             }
-            return copy
+            visible.append(copy)
         }
-        let maps = MapFog.party(log)
+        let maps = cachedViewFog.after(0)
         let all = maps.isEmpty ? visible : (visible + maps).sorted { $0.seq < $1.seq }
+        cachedViewMine = hereMine
+        cachedViewSeq = top
         return TableView(log: all, state: GameLog.replay(base: game.seats, log: all))
     }
 
@@ -1766,8 +1814,36 @@ public final class HostTable: ObservableObject, GameTable, Gates {
     }
 
     public func publicView() -> TableView {
-        let log = Privacy.logForDevice(session.log, viewer: Seat.spectator)
-        return TableView(log: log, state: GameLog.replay(base: game.seats.map { $0.publicFor(Seat.spectator) }, log: log))
+        if !publicDirty, let cachedPublicView { return cachedPublicView }
+        let log = session.log
+        let top = log.last?.seq ?? 0
+        if let prev = cachedPublicView, cachedPublicSeq >= 0, top >= cachedPublicSeq, prev.state.firstId == log.first?.id {
+            let start = GameLog.firstAfter(log, after: cachedPublicSeq)
+            var hasRetract = false
+            if start < log.count {
+                for i in start..<log.count {
+                    if case .retract = log[i].kind { hasRetract = true; break }
+                }
+            }
+            if !hasRetract {
+                let added = Privacy.logForDevice(log, viewer: Seat.spectator, after: cachedPublicSeq, tracker: cachedPublicFog)
+                let all = added.isEmpty ? prev.log : (prev.log + added)
+                if let nextState = GameLog.advance(prev.state, added: added, lastSeq: all.last?.seq ?? 0, firstId: all.first?.id) {
+                    let v = TableView(log: all, state: nextState)
+                    cachedPublicSeq = top
+                    cachedPublicView = v
+                    publicDirty = false
+                    return v
+                }
+            }
+        }
+        cachedPublicFog = MapFogTracker()
+        let pubLog = Privacy.logForDevice(log, viewer: Seat.spectator, tracker: cachedPublicFog)
+        let v = TableView(log: pubLog, state: GameLog.replay(base: game.seats.map { $0.publicFor(Seat.spectator) }, log: pubLog))
+        cachedPublicSeq = top
+        cachedPublicView = v
+        publicDirty = false
+        return v
     }
 
     public func push(checkId: String, how: String) async throws {
@@ -1824,9 +1900,23 @@ public final class GuestTable: ObservableObject, GameTable {
 
     private func refresh() {
         let logChanged = guest.log.count != lastLogCount || guest.seats != lastSeats
+        if guest.seats != lastSeats {
+            cachedView = nil
+            lastSeats = guest.seats
+        } else if logChanged {
+            if let prev = cachedView, lastLogCount >= 0, guest.log.count > lastLogCount,
+               (lastLogCount == 0 || (prev.log.count == lastLogCount && guest.log[lastLogCount - 1].seq == prev.log[lastLogCount - 1].seq && guest.log[0].id == prev.log[0].id)) {
+                let added = Array(guest.log[lastLogCount..<guest.log.count])
+                if let nextState = GameLog.advance(prev.state, added: added, lastSeq: guest.log.last?.seq ?? 0, firstId: guest.log.first?.id) {
+                    cachedView = TableView(log: guest.log, state: nextState)
+                } else {
+                    cachedView = nil
+                }
+            } else {
+                cachedView = nil
+            }
+        }
         lastLogCount = guest.log.count
-        lastSeats = guest.seats
-        if logChanged { cachedView = nil }
         version += 1
     }
 
