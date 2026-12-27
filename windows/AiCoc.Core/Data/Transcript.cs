@@ -28,6 +28,10 @@ public static partial class Transcript
         StatusEvent e => $"{Who(seats, e.SeatId)}：{e.Note}",
         StashEvent e => e.Note.Length > 0 ? $"公共物品：{e.Note}" : "",
         MapEvent e => e.Note ?? "",
+        ClockEvent e => e.Note,
+        DrawEvent e => Desk.Text(e),
+        SafetyEvent e => $"安全牌：{Desk.Name(e.Kind)}",
+        VoteEvent e => Desk.Text(e),
         ClueEvent e => $"线索 · {e.Title}\n{e.Text}",
         HandoutEvent e => e.Caption.Length > 0 ? $"手书 · {e.Title}\n{e.Caption}" : $"手书 · {e.Title}",
         SceneEvent e => $"{e.Title}{(e.Time is { Length: > 0 } ? $"（{e.Time}）" : "")}{(e.Description.Length > 0 ? $"\n{e.Description}" : "")}",
@@ -44,7 +48,7 @@ public static partial class Transcript
         var checks = live.OfType<CheckEvent>().ToLookup(e => e.CheckId);
         return [.. live.Where(e =>
         {
-            if (e is SummaryEvent or AssistantEvent or SeatEvent) return false;
+            if (e is SummaryEvent or AssistantEvent or SeatEvent or WallEvent or ClockEvent { Note: "" }) return false;
             // 地图事件只给 KP，但“展开地图”这样的说明是公开的
             if (e is MapEvent { Note: null }) return false;
             if (!includePrivate && !e.Vis.IsPublic && e is not MapEvent) return false;
@@ -243,6 +247,9 @@ public static partial class Transcript
                 StatusEvent => "状态",
                 StashEvent => "物品",
                 MapEvent => "地图",
+                ClockEvent => "进度钟",
+                DrawEvent => "抽取",
+                VoteEvent => "投票",
                 MessageEvent { Channel: Channel.Npc } => "NPC",
                 MessageEvent { Channel: Channel.Ooc } => "场外",
                 _ => "对话",

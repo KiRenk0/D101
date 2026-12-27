@@ -33,6 +33,8 @@ class ActionContext(
     val update: suspend ((GameState) -> List<GameEvent>) -> Unit = { emit(it(state())) },
     /** 带着问题看当前地图的底图 */
     val lookMap: (suspend (String) -> String)? = null,
+    /** 放到桌上的随机表和牌堆 */
+    val tables: List<RandomTable> = emptyList(),
 )
 
 /** 读取并校验动作参数。模型常把数字写成字符串，这里一并接受。 */
@@ -104,8 +106,9 @@ object Actions {
     /**
      * @param rules 本局选用了规则书，另给查阅工具
      * @param picture 当前地图有底图，另给看图工具
+     * @param tables 桌上有随机表或牌堆，另给抽表工具
      */
-    fun toolsFor(s: RuleSystem, rules: Boolean = false, picture: Boolean = false): List<ToolDef> = (if (s == RuleSystem.Coc7) tools else RpgActions.tools.getValue(s)) + (if (rules) listOf(rulesTool) else emptyList()) + if (picture) listOf(MapActions.lookTool) else emptyList()
+    fun toolsFor(s: RuleSystem, rules: Boolean = false, picture: Boolean = false, tables: Boolean = false): List<ToolDef> = (if (s == RuleSystem.Coc7) tools else RpgActions.tools.getValue(s)) + (if (rules) listOf(rulesTool) else emptyList()) + (if (picture) listOf(MapActions.lookTool) else emptyList()) + if (tables) listOf(DeskActions.drawTool) else emptyList()
     private val shared = setOf("roll_dice", "give_clue", "set_scene", "whisper", "combat", "move_item", "lookup_module", "lookup_lore", "lookup_rules")
     private val noTick = setOf(Skills.CREDIT, Skills.MYTHOS)
 
@@ -306,6 +309,7 @@ object Actions {
     suspend fun run(ctx: ActionContext, name: String, args: JsonObject): String {
         val a = Args(args)
         if (name in MapActions.names) return MapActions.run(ctx, name, a)
+        if (name in DeskActions.names) return DeskActions.run(ctx, name, a)
         if (name != "attack" && name != "npc_attack") return runRules(ctx, name, a)
         // 攻击照规则结算，再附上地图上的距离。以攻击前的位置为准；参数不对时由动作本身报错
         val hint = try {
@@ -842,6 +846,10 @@ object Actions {
                     if (ticked.expired.isNotEmpty()) expiredNotes += "${x.name}的「${ticked.expired.joinToString("、")}」已到期"
                     x.copy(conditions = ticked.conditions.ifEmpty { null }, conditionRounds = ticked.rounds)
                 }
+            }
+            for (clock in DeskActions.tick(s)) {
+                eventsToEmit += clock
+                expiredNotes += clock.note
             }
         }
         eventsToEmit.add(0, CombatEvent(Combat(round, turn, orderNow)))

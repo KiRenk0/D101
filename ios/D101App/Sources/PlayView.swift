@@ -62,6 +62,8 @@ struct PlayScreen: View {
             if case .status(let b) = e.kind, b.note.isEmpty { return false }
             if case .stash(let b) = e.kind, b.note.isEmpty { return false }
             if case .map(let b) = e.kind { return b.note != nil }
+            if case .wall = e.kind { return false }
+            if case .clock(let b) = e.kind, b.note.isEmpty { return false }
             if e.isSummary || e.isAssistant { return table.isKp }
             return true
         }
@@ -80,6 +82,19 @@ struct PlayScreen: View {
             .background(Color.orange.opacity(0.2))
         } else if let g = guestTable, g.guest.status != .playing {
             guestLobbyBar(g)
+        }
+
+        if state.paused { PausedBanner(table: table) }
+        if let c = table.timer {
+            HStack(spacing: 8) {
+                Image(systemName: "timer").font(.caption)
+                Text(c.title).font(.caption).foregroundColor(.secondary)
+                CountdownText(countdown: c, font: .subheadline)
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 4)
+            .background(theme.cardBg)
         }
 
         if let scene = state.scene {
@@ -257,12 +272,15 @@ struct PlayScreen: View {
             if !table.isSpectator {
                 composerBar
             } else {
-                Text("旁观模式（只读，不占座位）")
-                    .font(.footnote)
-                    .foregroundColor(.secondary)
-                    .padding(10)
-                    .frame(maxWidth: .infinity)
-                    .background(theme.cardBg)
+                HStack {
+                    if guestTable?.guest.status == .playing { SafetyMenu(table: table) }
+                    Text("旁观模式（只读，不占座位）")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity)
+                .background(theme.cardBg)
             }
         }
     }
@@ -659,6 +677,7 @@ struct PlayScreen: View {
             .padding(.horizontal, 10)
 
             HStack(alignment: .bottom, spacing: 8) {
+                SafetyMenu(table: table)
                 TextField("写下你的行动或对白…", text: $input, axis: .vertical)
                     .textFieldStyle(.roundedBorder)
                     .lineLimit(1...4)

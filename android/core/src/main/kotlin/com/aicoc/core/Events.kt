@@ -336,6 +336,15 @@ data class GameState(
     @Transient val maps: Map<String, MapState> = emptyMap(),
     /** 当前展开的地图；空串表示没有 */
     @Transient val activeMap: String = "",
+    /** 进度钟的最新事件，是否公开看 vis */
+    @Transient val clocks: List<ClockEvent> = emptyList(),
+    /** 线索墙上的卡和连线，各自的最新事件 */
+    @Transient val pins: List<WallEvent> = emptyList(),
+    @Transient val links: List<WallEvent> = emptyList(),
+    /** 有人按了“暂停” */
+    @Transient val paused: Boolean = false,
+    /** 正在进行的投票 */
+    @Transient val vote: VoteEvent? = null,
 ) {
     val board: MapState? get() = maps[activeMap]
     /** 全队公共物品 */
@@ -365,6 +374,11 @@ object GameLog {
         return out
     }
 
+    private inline fun <T> put(list: MutableList<T>, item: T, same: (T) -> Boolean) {
+        val i = list.indexOfFirst(same)
+        if (i >= 0) list[i] = item else list += item
+    }
+
     fun replay(base: List<Seat>, log: List<GameEvent>): GameState {
         val events = live(log)
         val seats = base.toMutableList()
@@ -375,6 +389,11 @@ object GameLog {
         var summary: Summary? = null
         val maps = linkedMapOf<String, MapState>()
         var active = ""
+        val clocks = ArrayList<ClockEvent>()
+        val pins = ArrayList<WallEvent>()
+        val links = ArrayList<WallEvent>()
+        var paused = false
+        var vote: VoteEvent? = null
         for (s in seats) s.character?.let { status[s.id] = Status.initial(it) }
         for (e in events) when (e) {
             is StatusEvent -> status[e.seatId]?.let { status[e.seatId] = e.set.applyTo(it) }
@@ -388,6 +407,17 @@ object GameLog {
                 if (e.mapId.isNotEmpty()) maps[e.mapId] = MapState.apply(maps[e.mapId], e)
                 if (e.active || e.mapId.isEmpty()) active = e.mapId
             }
+            is ClockEvent -> if (e.removed) clocks.removeAll { it.clock.id == e.clock.id } else put(clocks, e) { it.clock.id == e.clock.id }
+            is WallEvent -> {
+                e.pin?.let { p -> put(pins, e) { it.pin!!.id == p.id } }
+                e.link?.let { l -> put(links, e) { it.link!!.id == l.id } }
+                e.removed?.let { id ->
+                    pins.removeAll { it.pin!!.id == id }
+                    links.removeAll { it.link!!.id == id || it.link.from == id || it.link.to == id }
+                }
+            }
+            is SafetyEvent -> if (e.kind == SafetyKind.Pause) paused = true else if (e.kind == SafetyKind.Resume) paused = false
+            is VoteEvent -> if (e.open) vote = e else if (vote?.voteId == e.voteId) vote = null
             is SummaryEvent -> summary = Summary(e.upToSeq, e.text)
             is SeatEvent -> {
                 val i = seats.indexOfFirst { it.id == e.seat.id }
@@ -401,7 +431,7 @@ object GameLog {
             }
             else -> Unit
         }
-        return GameState(events, seats, status, scene, clues, combat, summary, log.lastOrNull()?.seq ?: 0, maps, active)
+        return GameState(events, seats, status, scene, clues, combat, summary, log.lastOrNull()?.seq ?: 0, maps, active, clocks, pins, links, paused, vote)
     }
 
     /**

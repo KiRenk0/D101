@@ -98,14 +98,17 @@ public struct RuleText: Sendable {
 
 public final class Library {
     public let module: Book?
+    /// 放到桌上的随机表和牌堆
+    public let tables: [RandomTable]
     private let moduleIndex: Bm25?
     private let stories: [(Book, Bm25)]
     private let lore: [Book]
     private let ruleIndex: [(Book, Bm25)]
     public let rules: [RuleText]
 
-    public init(module: Book?, books: [Book]) {
+    public init(module: Book?, books: [Book], tables: [RandomTable] = []) {
         self.module = module
+        self.tables = tables
         self.moduleIndex = module.flatMap { $0.text.isEmpty ? nil : Bm25(Retrieval.splitChunks($0.text)) }
         self.stories = books.filter { $0.role != .rules && $0.kind == .text }.map { ($0, Bm25(Retrieval.splitChunks($0.text))) }
         let loreSources = books.filter { $0.role != .rules } + (module.map { [$0] } ?? [])

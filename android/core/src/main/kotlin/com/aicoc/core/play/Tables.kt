@@ -25,6 +25,8 @@ import com.aicoc.core.llm.LlmProfile
 import com.aicoc.core.llm.SecretStore
 import com.aicoc.core.llm.TokenUsage
 import com.aicoc.core.net.AdvanceMsg
+import com.aicoc.core.net.BallotMsg
+import com.aicoc.core.net.BallotsMsg
 import com.aicoc.core.net.BeaconInfo
 import com.aicoc.core.net.CheckExtra
 import com.aicoc.core.net.CheckMsg
@@ -44,8 +46,11 @@ import com.aicoc.core.net.RoomHost
 import com.aicoc.core.net.RoomHostOptions
 import com.aicoc.core.net.RoomSave
 import com.aicoc.core.net.RoomServer
+import com.aicoc.core.net.SafetyMsg
 import com.aicoc.core.net.SayMsg
+import com.aicoc.core.net.TimerMsg
 import com.aicoc.core.net.TokenMsg
+import com.aicoc.core.net.WallMsg
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,6 +59,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import java.security.SecureRandom
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -175,6 +181,11 @@ data class TurnError(val message: String, val model: String? = null)
 @Serializable
 data class RecapCache(val lastSeq: Int, val text: String, val createdAt: Long)
 
+/** @param endsAt 按本机时间计（毫秒）。开机计时在手机休眠时会停，不能用 */
+data class Countdown(val title: String, val total: Int, val endsAt: Long) {
+    val left: Int get() = maxOf(0L, (endsAt - System.currentTimeMillis() + 999) / 1000).toInt()
+}
+
 /** 跑团界面只认这个类型，不区分自己是房主还是加入者。 */
 abstract class Table {
     private var cached: View? = null
@@ -258,6 +269,31 @@ abstract class Table {
 
     /** 在地图上指一下某个格子，只显示几秒，不写进记录 */
     abstract fun point(at: String)
+
+    /** 改动线索墙 */
+    abstract suspend fun wall(seatId: String, m: WallMsg)
+
+    /** 按安全牌：立刻停止生成，记录里不写是谁 */
+    abstract suspend fun safety(kind: SafetyKind)
+
+    /** 投票，结束前可以改投 */
+    abstract suspend fun cast(seatId: String, voteId: String, option: Int)
+
+    /** 这次投票已投几人、共几人；没有投票时为空 */
+    abstract val ballots: BallotsMsg?
+
+    /** 本机座位投过什么，只在本机显示 */
+    protected val own: MutableMap<Pair<String, String>, Int> = HashMap()
+    fun castBy(voteId: String, seatId: String): Int? = own[voteId to seatId]
+
+    /** 现实时间的倒计时；没有时为空 */
+    var timer: Countdown? = null
+        private set
+    protected fun setTimer(title: String, seconds: Int) {
+        timer = if (seconds > 0) Countdown(title, seconds, System.currentTimeMillis() + seconds * 1000L) else null
+        bump(logChanged = false)
+    }
+
     abstract fun answer(gateId: String, ok: Boolean)
     abstract fun close()
 }
@@ -284,6 +320,9 @@ class HostTable private constructor(private val s: Services, game: Game, library
     private val waiting = mutableListOf<Pair<GateInfo, CompletableDeferred<Boolean>>>()
     private val limits = mutableMapOf<Role, Limits>()
     private var working = false
+
+    private val votes = HashMap<String, Int>()
+    private var votesOf = ""
     private var progressNow: TurnProgress? = null
     private var lastErrorNow: TurnError? = null
     private var retryAction: (suspend () -> Unit)? = null
@@ -370,6 +409,7 @@ class HostTable private constructor(private val s: Services, game: Game, library
             system = game.system,
             campaign = campaign,
             picture = { s.drawPicture?.invoke(it) },
+            safety = game.limits,
         ),
     )
 
@@ -384,17 +424,19 @@ class HostTable private constructor(private val s: Services, game: Game, library
     suspend fun updateGame(updated: Game) {
         val title = updated.title.trim()
         if (title.isEmpty()) throw CocException("请填写存档名称")
-        val next = game.copy(title = title.take(60), moduleId = updated.moduleId, bookIds = updated.bookIds.toList(), models = LinkedHashMap(updated.models), house = updated.house, campaignId = updated.campaignId)
+        val next = game.copy(title = title.take(60), moduleId = updated.moduleId, bookIds = updated.bookIds.toList(), models = LinkedHashMap(updated.models), house = updated.house, campaignId = updated.campaignId, tableIds = updated.tableIds?.ifEmpty { null }, lines = limit(updated.lines), veils = limit(updated.veils))
         val (lib, camp) = withContext(Dispatchers.IO) {
             s.store.save(next)
-            Library(next.moduleId?.let(s.store::book), next.bookIds.mapNotNull(s.store::book)) to next.campaignId?.let(s.store::campaign)
+            Library(next.moduleId?.let(s.store::book), next.bookIds.mapNotNull(s.store::book), next.tableIds.orEmpty().mapNotNull(s.store::table)) to next.campaignId?.let(s.store::campaign)
         }
         game = next
         library = lib
-        session.updateConfig(lib, next.house, camp)
+        session.updateConfig(lib, next.house, camp, next.limits)
         lastErrorNow = null
         bump()
     }
+
+    private fun limit(s: String?) = s?.trim()?.take(1000)?.ifEmpty { null }
 
     companion object {
         fun daysSince(prevMs: Long, nowMs: Long): Int = if (prevMs <= 0L || nowMs <= prevMs) 0 else ((nowMs - prevMs) / 86_400_000L).toInt()
@@ -403,7 +445,7 @@ class HostTable private constructor(private val s: Services, game: Game, library
             val game = s.store.game(gameId) ?: throw CocException("找不到这个存档")
             HostTable(
                 s, game,
-                Library(game.moduleId?.let(s.store::book), game.bookIds.mapNotNull(s.store::book)),
+                Library(game.moduleId?.let(s.store::book), game.bookIds.mapNotNull(s.store::book), game.tableIds.orEmpty().mapNotNull(s.store::table)),
                 s.store.log(gameId),
                 game.campaignId?.let(s.store::campaign),
             )
@@ -440,7 +482,7 @@ class HostTable private constructor(private val s: Services, game: Game, library
             room?.readyChanged(readySeats)
             bump(logChanged = false)
         }
-        if (aiKp && !busy) {
+        if (aiKp && !busy && !session.state.paused) {
             val targets = readyTargets
             if (targets.size >= 2 && targets.all { it in readySet }) run()
         }
@@ -518,7 +560,7 @@ class HostTable private constructor(private val s: Services, game: Game, library
         try {
             val text = withContext(job) {
                 val p = s.profileFor(Role.Player, game)
-                val req = Prompts.ideas(state.seats, log, seatId, Limits(p.contextTokens, minOf(p.maxTokens, p.contextTokens / 3)), game.system, shared, avoid)
+                val req = Prompts.ideas(state.seats, log, seatId, Limits(p.contextTokens, minOf(p.maxTokens, p.contextTokens / 3)), game.system, shared, avoid, game.limits)
                 s.chatTracked(Role.Player, req, game, {}, {}, { _, _, _ -> }, { profile, tokens ->
                     if (tokens != null && !tokens.empty) synchronized(pendingUsage) { pendingUsage += Triple(Role.Player.key, profile, tokens) }
                 }).text
@@ -638,11 +680,13 @@ class HostTable private constructor(private val s: Services, game: Game, library
     private val aiKp: Boolean get() = session.state.seat(Seat.KP)?.control == Control.Ai
 
     /** 只有一名真人玩家时，发言后自动推进；多人则由大家说完再点“KP 继续”。 */
-    private val autoRun: Boolean get() = aiKp && !busy && session.state.investigators.count { it.control != Control.Ai } == 1
+    private val autoRun: Boolean get() = aiKp && !busy && !session.state.paused && session.state.investigators.count { it.control != Control.Ai } == 1
 
     /** 占用整桌直到完成，期间其他人不能推进。 */
-    private suspend fun work(run: suspend () -> Unit) {
+    private suspend fun work(aside: Boolean = false, run: suspend () -> Unit) {
         if (busy) throw CocException("上一轮还在进行中")
+        // aside 为不推进剧情的事，暂停时也可以用
+        if (session.state.paused && !aside) throw CocException("现在是暂停状态，点“继续”后再往下玩")
         clearReady()
         working = true
         lastErrorNow = null
@@ -656,12 +700,12 @@ class HostTable private constructor(private val s: Services, game: Game, library
         } catch (e: LlmException) {
             if (e.kind != LlmErrorKind.Aborted) {
                 lastErrorNow = TurnError(e.message.orEmpty(), lastModel)
-                retryAction = { work(run) }
+                retryAction = { work(aside, run) }
             }
             throw e
         } catch (e: CocException) {
             lastErrorNow = TurnError(e.message.orEmpty(), lastModel)
-            retryAction = { work(run) }
+            retryAction = { work(aside, run) }
             throw e
         } finally {
             flushUsage()
@@ -732,12 +776,12 @@ class HostTable private constructor(private val s: Services, game: Game, library
         for (m in mates) session.playerTurn(m.id)
     }
     suspend fun mateTurn(seatId: String) = work { session.playerTurn(seatId) }
-    suspend fun ask(question: String) = work { session.ask(question) }
+    suspend fun ask(question: String) = work(aside = true) { session.ask(question) }
     fun stop() = session.stop()
 
     /** 当前末尾有连续的 KP 叙述，可以“换个说法”而不重掷骰子。 */
     val canRewrite: Boolean
-        get() = !busy && aiKp && session.state.events.lastOrNull().let { it is MessageEvent && it.by == Seat.KP && it.channel != Channel.Ooc }
+        get() = !busy && aiKp && session.state.events.lastOrNull { !Desk.aside(it) }.let { it is MessageEvent && it.by == Seat.KP && it.channel != Channel.Ooc }
 
     /** KP 最近一轮是否包含骰子、检定、理智、状态、线索、场景或战斗变动。 */
     val turnHasMechanics: Boolean
@@ -745,18 +789,17 @@ class HostTable private constructor(private val s: Services, game: Game, library
             val events = session.state.events
             val last = lastSpoken(events)
             return events.any {
-                it.seq > last && (it is RollEvent || it is CheckEvent || it is TestEvent || it is SanEvent || it is StatusEvent || it is StashEvent || it is MapEvent || it is ClueEvent || it is SceneEvent || it is CombatEvent)
+                it.seq > last && (it is RollEvent || it is CheckEvent || it is TestEvent || it is SanEvent || it is StatusEvent || it is StashEvent || it is MapEvent || it is ClockEvent || it is DrawEvent || it is ClueEvent || it is SceneEvent || it is CombatEvent)
             }
         }
 
     /** 只重写末尾的 KP 叙述，保留这一轮已经掷出的骰子和状态变化。 */
     suspend fun rewrite() {
         if (busy) throw CocException("上一轮还在进行中")
-        val events = session.state.events
-        var i = events.size - 1
-        while (i >= 0 && events[i].let { it is MessageEvent && it.by == Seat.KP && it.channel != Channel.Ooc }) i--
-        if (i == events.size - 1) throw CocException("当前没有可以重写的叙述")
-        session.retractFrom(events[i + 1].seq)
+        // 贴便签、投票这类事不打断叙述
+        val tail = session.state.events.filter { !Desk.aside(it) }.takeLastWhile { it is MessageEvent && it.by == Seat.KP && it.channel != Channel.Ooc }
+        if (tail.isEmpty()) throw CocException("当前没有可以重写的叙述")
+        session.retractFrom(tail.first().seq)
         work {
             if (session.kpTurn("请根据以上已经发生的结果，换一种写法重新叙述这一段。不要重复之前已经写过的段落，也不要要求新的检定、掷骰或改动数值。", allowTools = false)) {
                 notify("这段叙述因为长度上限被截断，可以在设置里调大“最大输出”")
@@ -769,7 +812,7 @@ class HostTable private constructor(private val s: Services, game: Game, library
         if (busy) throw CocException("上一轮还在进行中")
         val events = session.state.events
         val last = lastSpoken(events)
-        events.firstOrNull { it.seq > last && it !is SeatEvent }?.let { session.retractFrom(it.seq) }
+        events.firstOrNull { it.seq > last && it !is SeatEvent && !Desk.aside(it) }?.let { session.retractFrom(it.seq) }
         work {
             if (session.kpTurn()) notify("这段叙述因为长度上限被截断，可以在设置里调大“最大输出”")
         }
@@ -828,6 +871,90 @@ class HostTable private constructor(private val s: Services, game: Game, library
     /** 添加一个留给局域网玩家的空位。 */
     suspend fun addRemoteSeat() = addSeat(Control.Remote, "", null)
 
+    // ---------- 桌面工具 ----------
+
+    override suspend fun wall(seatId: String, m: WallMsg) {
+        session.act("wall", m.toArgs(seatId), seatId)
+    }
+
+    override suspend fun safety(kind: SafetyKind) {
+        if (kind == SafetyKind.Resume) return session.safety(kind)
+        while (busy) {
+            // 可能正好在两段生成之间，所以一直请求到真的停下
+            stop()
+            delay(30)
+        }
+        session.safety(kind)
+        // AI 主持时直接换方向，不用再有人开口
+        if (kind == SafetyKind.Pause || !aiKp || busy || session.state.paused) return
+        work {
+            val hint = if (kind == SafetyKind.Skip) "有人按了“跳过”。不要描述被跳过的内容，直接从之后的场景接着讲。" else "有人按了“淡化”。用一两句话把当前内容带过，然后接着往下讲。"
+            if (session.kpTurn(hint)) notify("这段叙述因为长度上限被截断，可以在设置里调大“最大输出”")
+        }
+    }
+
+    fun startTimer(title: String, seconds: Int) {
+        val t = title.trim().take(40).ifEmpty { "倒计时" }
+        if (seconds !in 1..24 * 3600) throw CocException("倒计时应在 1 秒到 24 小时之间")
+        setTimer(t, seconds)
+        room?.deskChanged(TimerMsg(t, seconds))
+    }
+
+    fun stopTimer() {
+        setTimer("", 0)
+        room?.deskChanged(TimerMsg("", 0))
+    }
+
+    /** 能投票的人就是 readyTargets：真人玩家。AI 队友和旁观者不投。 */
+    override val ballots: BallotsMsg? get() = session.state.vote?.let { BallotsMsg(it.voteId, votes(it).size, readyTargets.size) }
+
+    /** 重开软件后内存里没有选票，需要大家重新投。 */
+    private fun votes(v: VoteEvent): MutableMap<String, Int> {
+        if (votesOf != v.voteId) votes.clear()
+        votesOf = v.voteId
+        return votes
+    }
+
+    suspend fun startVote(title: String, options: List<String>) {
+        val t = title.trim()
+        val list = options.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (t.length !in 1..80) throw CocException("请写明要投票决定什么（1–80 字）")
+        if (list.size !in 2..8 || list.any { it.length > 40 }) throw CocException("需要 2–8 个不同的选项，每个最多 40 字")
+        if (session.state.vote != null) throw CocException("上一次投票还没有结束")
+        if (readyTargets.isEmpty()) throw CocException("没有可以投票的真人玩家")
+        session.vote(VoteEvent(newId(), t, list))
+        ballotsChanged()
+    }
+
+    override suspend fun cast(seatId: String, voteId: String, option: Int) {
+        val v = session.state.vote?.takeIf { it.voteId == voteId } ?: throw CocException("这次投票已经结束")
+        val voters = readyTargets
+        if (seatId !in voters) throw CocException("只有真人玩家可以投票")
+        if (option !in v.options.indices) throw CocException("没有这个选项")
+        val all = votes(v)
+        all[seatId] = option
+        if (seatId in mine) own[voteId to seatId] = option
+        ballotsChanged()
+        // 人到齐就公布，不用再点一次
+        if (voters.all { it in all }) endVote()
+    }
+
+    /** @param cancel 作废，不公布票数 */
+    suspend fun endVote(cancel: Boolean = false) {
+        val v = session.state.vote ?: return
+        val all = votes(v)
+        val voters = readyTargets
+        // 中途离场的人不计票
+        val counts = v.options.indices.map { i -> all.count { it.value == i && it.key in voters } }
+        session.vote(if (cancel) v.copy(cancelled = true) else v.copy(counts = counts))
+        all.clear()
+    }
+
+    private fun ballotsChanged() {
+        ballots?.let { room?.deskChanged(it) }
+        bump(logChanged = false)
+    }
+
     // ---------- 房间 ----------
 
     fun openRoom(
@@ -865,6 +992,7 @@ class HostTable private constructor(private val s: Services, game: Game, library
                 busy = { busy },
                 ready = { readySeats },
                 onReady = { seatId, ready -> setReady(seatId, ready) },
+                desk = { listOfNotNull(timer?.takeIf { it.left > 0 }?.let { TimerMsg(it.title, it.left) }, ballots) },
                 approve = { id, name, address ->
                     val done = CompletableDeferred<Boolean>()
                     joins += JoinRequest(id, name, address) { ok ->
@@ -939,6 +1067,10 @@ class HostTable private constructor(private val s: Services, game: Game, library
             }
             is TokenMsg -> stepToken(seatId, msg.to)
             is PointMsg -> point(session.state.seat(seatId)?.displayName.orEmpty(), msg.at)
+            is WallMsg -> wall(seatId, msg)
+            // 座位编号到此为止，不再往下传
+            is SafetyMsg -> safety(msg.kind)
+            is BallotMsg -> cast(seatId, msg.voteId, msg.option)
             is AdvanceMsg -> if (aiKp) advance() else throw CocException("由 KP 决定何时推进")
             is PushMsg -> {
                 val ok = session.state.events.filterIsInstance<CheckEvent>().any { it.checkId == msg.checkId && it.seatId == seatId && it.vis !is Visibility.Kp }
@@ -1000,7 +1132,7 @@ class HostTable private constructor(private val s: Services, game: Game, library
 
 /** 加入别人的房间。 */
 class GuestTable(private val s: Services, info: JoinInfo, scope: CoroutineScope, retryMs: Long = 1000) : Table() {
-    val guest: RoomGuest = RoomGuest(info, s.http, scope, retryMs, ::notify, { s.store.setSetting("lastRoom", info.copy(token = it)) }, ::showPoint) { refresh() }
+    val guest: RoomGuest = RoomGuest(info, s.http, scope, retryMs, ::notify, { s.store.setSetting("lastRoom", info.copy(token = it)) }, ::showPoint, ::setTimer) { refresh() }
 
     // 回调只在协程里触发，那时 guest 已经赋值
     private fun refresh() {
@@ -1066,6 +1198,14 @@ class GuestTable(private val s: Services, info: JoinInfo, scope: CoroutineScope,
     override suspend fun item(seatId: String, m: ItemMsg) = guest.act(m)
     override suspend fun stepToken(seatId: String, to: String) = guest.act(TokenMsg(to))
     override fun point(at: String) = guest.act(PointMsg(at))
+    override suspend fun wall(seatId: String, m: WallMsg) = guest.act(m)
+    override suspend fun safety(kind: SafetyKind) = guest.act(SafetyMsg(kind))
+    override suspend fun cast(seatId: String, voteId: String, option: Int) {
+        guest.act(BallotMsg(voteId, option))
+        own[voteId to seatId] = option
+        bump(logChanged = false)
+    }
+    override val ballots: BallotsMsg? get() = guest.ballots?.takeIf { it.voteId == view.state.vote?.voteId }
     override fun answer(gateId: String, ok: Boolean) = guest.answer(gateId, ok)
     override fun close() = guest.close()
 }

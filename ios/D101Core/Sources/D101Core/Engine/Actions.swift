@@ -20,6 +20,8 @@ public final class ActionContext {
     public let update: (@escaping (GameState) throws -> [GameEvent]) async throws -> Void
     /// 带着问题看当前地图的底图
     public let lookMap: ((String) async throws -> String)?
+    /// 放到桌上的随机表和牌堆
+    public let tables: [RandomTable]
 
     public init(
         state: @escaping () -> GameState,
@@ -32,12 +34,14 @@ public final class ActionContext {
         lookupRules: @escaping (String) -> String = { _ in "" },
         check: RuleSheet? = nil,
         update: ((@escaping (GameState) throws -> [GameEvent]) async throws -> Void)? = nil,
-        lookMap: ((String) async throws -> String)? = nil
+        lookMap: ((String) async throws -> String)? = nil,
+        tables: [RandomTable] = []
     ) {
         self.state = state; self.emit = emit; self.rng = rng; self.gates = gates
         self.lookupModule = lookupModule; self.lookupLore = lookupLore
         self.system = system; self.lookupRules = lookupRules; self.check = check
         self.lookMap = lookMap
+        self.tables = tables
         self.update = update ?? { build in try await emit(try build(state())) }
     }
 }
@@ -168,10 +172,12 @@ public enum Actions {
     /// - Parameters:
     ///   - rules: 本局选用了规则书，另给查阅工具
     ///   - picture: 当前地图有底图，另给看图工具
-    public static func toolsFor(_ s: RuleSystem, rules: Bool = false, picture: Bool = false) -> [ToolDef] {
+    ///   - tables: 桌上有随机表或牌堆，另给抽表工具
+    public static func toolsFor(_ s: RuleSystem, rules: Bool = false, picture: Bool = false, tables: Bool = false) -> [ToolDef] {
         var all = s == .coc7 ? tools : (RpgActions.tools[s.rawValue] ?? [])
         if rules, let tool = rulesTool { all.append(tool) }
         if picture, let tool = MapActions.lookTool { all.append(tool) }
+        if tables, let tool = DeskActions.drawTool { all.append(tool) }
         return all
     }
 
@@ -413,6 +419,7 @@ public enum Actions {
     public static func run(_ ctx: ActionContext, name: String, args: [String: JsonValue]) async throws -> String {
         let a = Args(args)
         if MapActions.names.contains(name) { return try await MapActions.run(ctx, name: name, a) }
+        if DeskActions.names.contains(name) { return try await DeskActions.run(ctx, name: name, a) }
         if name != "attack" && name != "npc_attack" { return try await runRules(ctx, name, a) }
         // 攻击照规则结算，再附上地图上的距离。以攻击前的位置为准；参数不对时由动作本身报错
         var hint = ""
@@ -997,6 +1004,10 @@ public enum Actions {
                     copy.conditions = ticked.conditions.isEmpty ? nil : ticked.conditions
                     copy.conditionRounds = ticked.rounds
                     return copy
+                }
+                for t in DeskActions.tick(s) {
+                    evs.append(t.event)
+                    expiredNotes.append(t.note)
                 }
             }
             evs.insert(.combat(Combat(round: round, turn: turn, order: orderNow)), at: 0)

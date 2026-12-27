@@ -98,21 +98,29 @@ public struct Game: Codable, Equatable, Sendable, Identifiable {
     public var updatedAt: Int64
     public var system: RuleSystem
     public var campaignId: String?
+    /// 放到桌上的随机表和牌堆
+    public var tableIds: [String]?
+    /// 安全边界：不出现的内容、只能淡化处理的内容
+    public var lines: String?
+    public var veils: String?
+
+    public var limits: String { Desk.limits(lines ?? "", veils ?? "") }
 
     public init(
         id: String, title: String = "", seats: [Seat] = [], moduleId: String? = nil,
         bookIds: [String] = [], models: [String: String] = [:], house: String = "",
         createdAt: Int64 = 0, updatedAt: Int64 = 0, system: RuleSystem = .coc7,
-        campaignId: String? = nil
+        campaignId: String? = nil, tableIds: [String]? = nil, lines: String? = nil, veils: String? = nil
     ) {
         self.id = id; self.title = title; self.seats = seats; self.moduleId = moduleId
         self.bookIds = bookIds; self.models = models; self.house = house
         self.createdAt = createdAt; self.updatedAt = updatedAt; self.system = system
         self.campaignId = campaignId
+        self.tableIds = tableIds; self.lines = lines; self.veils = veils
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, title, seats, moduleId, bookIds, models, house, createdAt, updatedAt, system, campaignId
+        case id, title, seats, moduleId, bookIds, models, house, createdAt, updatedAt, system, campaignId, tableIds, lines, veils
     }
 
     public init(from decoder: Decoder) throws {
@@ -128,6 +136,9 @@ public struct Game: Codable, Equatable, Sendable, Identifiable {
         updatedAt = try c.decodeIfPresent(Int64.self, forKey: .updatedAt) ?? 0
         system = try c.decodeIfPresent(RuleSystem.self, forKey: .system) ?? .coc7
         campaignId = try c.decodeIfPresent(String.self, forKey: .campaignId)
+        tableIds = try c.decodeIfPresent([String].self, forKey: .tableIds)
+        lines = try c.decodeIfPresent(String.self, forKey: .lines)
+        veils = try c.decodeIfPresent(String.self, forKey: .veils)
     }
 }
 
@@ -159,6 +170,7 @@ public final class Store {
     private static let kindGame = "game"
     private static let kindProfile = "profile"
     private static let kindCampaign = "campaign"
+    private static let kindTable = "table"
 
     private let db: SqliteDb
     private let lock = NSRecursiveLock()
@@ -264,6 +276,24 @@ public final class Store {
         try put(Self.kindCampaign, id: copy.id, json: try JsonCodec.encodeString(copy), updated: updated)
     }
     public func deleteCampaign(_ id: String) throws { try deleteDoc(Self.kindCampaign, id: id) }
+
+    // MARK: - 随机表与牌堆
+    public func tables() -> [RandomTable] { ((try? all(Self.kindTable, order: "rowid DESC")) ?? []).map(\.value) }
+    public func table(_ id: String) -> RandomTable? { (try? one(Self.kindTable, id: id)) ?? nil }
+    public func save(_ t: RandomTable) throws {
+        try put(Self.kindTable, id: t.id, json: try JsonCodec.encodeString(t), updated: Self.nowMs())
+    }
+    public func deleteTable(_ id: String) throws { try deleteDoc(Self.kindTable, id: id) }
+
+    /// 随程序附带的牌堆和随机表。
+    public func installTables() throws {
+        try transaction {
+            for var t in try RandomTable.samples() {
+                t.createdAt = Self.nowMs()
+                try save(t)
+            }
+        }
+    }
 
     // MARK: - 存档
     public func games() -> [Game] { ((try? all(Self.kindGame, order: "updated DESC")) ?? []).map(\.value) }

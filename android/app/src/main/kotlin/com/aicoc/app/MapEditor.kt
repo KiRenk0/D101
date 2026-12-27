@@ -41,8 +41,11 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlin.math.roundToInt
 
-/** 填几项内容的小页面。对话框里放输入框会不停重排，所以单独成页。 */
-class FormScreen(app: AppModel, override val title: String, private val hint: String, private val ok: String, private val body: @Composable () -> Unit) : Screen(app) {
+/**
+ * 填几项内容的小页面。对话框里放输入框会不停重排，所以单独成页。
+ * @param submit 点确定后、关闭前执行；出错时留在这一页，填好的内容不丢
+ */
+class FormScreen(app: AppModel, override val title: String, private val hint: String, private val ok: String, private val submit: suspend () -> Unit = {}, private val body: @Composable () -> Unit) : Screen(app) {
     private val answer = CompletableDeferred<Boolean>()
 
     /** @return 用户点了确定；直接返回时为 false */
@@ -56,7 +59,8 @@ class FormScreen(app: AppModel, override val title: String, private val hint: St
     }
 
     @Composable
-    override fun Actions(row: RowScope) = PlainBtn(ok, Look.Primary) {
+    override fun Actions(row: RowScope) = Btn(ok, Look.Primary) {
+        submit()
         answer.complete(true)
         app.close(this)
     }

@@ -212,6 +212,14 @@ public enum Prompts {
         case .map(let b):
             let text = b.note ?? b.detail ?? ""
             return text.isEmpty ? "" : "[地图] \(text)"
+        case .clock(let b):
+            return b.note.isEmpty ? "" : "\(secret)[进度钟] \(b.note)"
+        case .draw(let b):
+            return "\(secret)[抽取] \(Desk.text(b))"
+        case .safety(let k):
+            return "[安全牌] \(Desk.forKp(k))"
+        case .vote(let b):
+            return "[投票] \(Desk.text(b))"
         case .clue(let cl):
             return "\(secret)[线索] \(cl.title)：\(cl.text)"
         case .handout(let ho):
@@ -226,7 +234,7 @@ public enum Prompts {
                 return "[战斗] 第 \(c.round) 轮，轮到 \(c.order[c.turn].name)"
             }
             return "[战斗] 结束"
-        case .summary, .assistant, .seat, .retract:
+        case .summary, .assistant, .seat, .wall, .retract:
             return ""
         }
     }
@@ -337,7 +345,25 @@ public enum Prompts {
         return "\(head)；敌人：\(parts.joined(separator: "、"))"
     }
 
-    private static func kpBase(_ s: GameState, lib: Library, house: String, limits: Limits, system: RuleSystem, campaignContext: String) -> Base {
+    private static func clockLine(_ s: GameState, kp: Bool) -> String? {
+        if s.clocks.isEmpty { return nil }
+        let parts = s.clocks.map { p -> String in
+            let c = p.value
+            return "\(c.title) \(c.filled)/\(c.size)\(c.full ? "（已满）" : "")\(kp && p.vis == .kp ? "（仅KP）" : "")"
+        }
+        return "进度钟：\(parts.joined(separator: "、"))"
+    }
+
+    /// 只给名字，内容要抽了才知道。
+    private static func tableLine(_ s: GameState, _ lib: Library) -> String? {
+        if lib.tables.isEmpty { return nil }
+        let parts = lib.tables.map { t -> String in
+            t.deck ? "\(t.title)（牌堆，剩 \(t.left(Desk.drawn(s.events, t.id)).count) 张）" : "\(t.title)（\(t.dice)）"
+        }
+        return "桌上的随机表和牌堆：\(parts.joined(separator: "、"))"
+    }
+
+    private static func kpBase(_ s: GameState, lib: Library, house: String, limits: Limits, system: RuleSystem, campaignContext: String, safety: String) -> Base {
         let (full, module) = moduleText(lib, limits, system)
         let (allRulesShown, rText) = rulesText(lib, limits)
         let invs = s.investigators.compactMap { seat -> String? in
@@ -346,6 +372,7 @@ public enum Prompts {
         }.joined(separator: "\n\n")
         let trimmedHouse = house.trimmingCharacters(in: .whitespacesAndNewlines)
         let lead = blocks(
+            safety,
             rText,
             trimmedHouse.isEmpty ? nil : "# 本局的额外要求\n\(trimmedHouse)",
             campaignContext.isEmpty ? nil : campaignContext,
@@ -372,6 +399,9 @@ public enum Prompts {
         if !s.clues.isEmpty { stateLines.append("已发现线索：\(s.clueList.map(\.title).joined(separator: "、"))") }
         if !handouts.isEmpty { stateLines.append("已发手书：\(handouts.map(\.body.title).joined(separator: "、"))") }
         if let board = s.board { stateLines.append(MapRules.describe(board, kp: true)) }
+        if let clocks = clockLine(s, kp: true) { stateLines.append(clocks) }
+        if let tables = tableLine(s, lib) { stateLines.append(tables) }
+        if let notes = Desk.notes(s) { stateLines.append("线索墙上玩家自己的推理（不要直接证实或否定）：\n\(notes)") }
         let now = blocks(
             s.summary.map { block("前情摘要", $0.text) },
             full ? nil : block("相关模组段落_仅KP可见", lib.searchModule(query)),
@@ -384,12 +414,12 @@ public enum Prompts {
         return Base(lead: lead, volatile: now, budget: budget)
     }
 
-    public static func historyBudget(_ s: GameState, lib: Library, house: String, limits: Limits, system: RuleSystem = .coc7, campaignContext: String = "") -> Int {
-        kpBase(s, lib: lib, house: house, limits: limits, system: system, campaignContext: campaignContext).budget
+    public static func historyBudget(_ s: GameState, lib: Library, house: String, limits: Limits, system: RuleSystem = .coc7, campaignContext: String = "", safety: String = "") -> Int {
+        kpBase(s, lib: lib, house: house, limits: limits, system: system, campaignContext: campaignContext, safety: safety).budget
     }
 
-    public static func kp(_ s: GameState, lib: Library, house: String, limits: Limits, hint: String? = nil, system: RuleSystem = .coc7, campaignContext: String = "") -> ChatRequest {
-        let b = kpBase(s, lib: lib, house: house, limits: limits, system: system, campaignContext: campaignContext)
+    public static func kp(_ s: GameState, lib: Library, house: String, limits: Limits, hint: String? = nil, system: RuleSystem = .coc7, campaignContext: String = "", safety: String = "") -> ChatRequest {
+        let b = kpBase(s, lib: lib, house: house, limits: limits, system: system, campaignContext: campaignContext, safety: safety)
         var msgs: [(Bool, String)] = []
         for (e, text) in recent(unsummarized(s), seats: s.seats, budget: b.budget) {
             var isKp = false
@@ -416,7 +446,7 @@ public enum Prompts {
         )
     }
 
-    public static func player(seats: [Seat], log: [GameEvent], seatId: String, limits: Limits, system: RuleSystem = .coc7, campaignContext: String = "") -> ChatRequest {
+    public static func player(seats: [Seat], log: [GameEvent], seatId: String, limits: Limits, system: RuleSystem = .coc7, campaignContext: String = "", safety: String = "") -> ChatRequest {
         let coc = system == .coc7
         let world = coc ? "《克苏鲁的呼唤》第七版" : (system == .custom ? "" : "《\(RpgSystem.label(system))》")
         let s = GameLog.replay(base: seats, log: GameLog.visible(log, viewer: seatId))
@@ -442,12 +472,14 @@ public enum Prompts {
 # 同伴
 \(others.isEmpty ? "无" : others)
 """
-        let role = blocks(roleText, campaignContext.isEmpty ? nil : campaignContext)
+        let role = blocks(roleText, campaignContext, safety)
         let handouts = s.handoutList
         var stLines: [String] = []
         if let st = s.status[seatId] { stLines.append(statusLine(me, st)) }
         if !s.stash.isEmpty { stLines.append("全队公共物品：\(Backpack.describe(s.stash))") }
         if let board = MapFog.board(log) { stLines.append(MapRules.describe(board, kp: false)) }
+        if let clocks = clockLine(s, kp: false) { stLines.append(clocks) }
+        if let notes = Desk.notes(s) { stLines.append("线索墙上的推理：\n\(notes)") }
         if let sc = s.scene { stLines.append("当前场景：\(sc.title)") }
         if let cb = s.combat { stLines.append(combatLine(cb.publicFor(seatId), system: system, kp: false)) }
         if !s.clues.isEmpty { stLines.append("已知线索：\n" + s.clueList.map { "- \($0.title)：\($0.text)" }.joined(separator: "\n")) }
@@ -461,8 +493,8 @@ public enum Prompts {
         )
     }
 
-    public static func assistant(_ s: GameState, lib: Library, house: String, limits: Limits, question: String, system: RuleSystem = .coc7, campaignContext: String = "") -> ChatRequest {
-        let b = kpBase(s, lib: lib, house: house, limits: limits, system: system, campaignContext: campaignContext)
+    public static func assistant(_ s: GameState, lib: Library, house: String, limits: Limits, question: String, system: RuleSystem = .coc7, campaignContext: String = "", safety: String = "") -> ChatRequest {
+        let b = kpBase(s, lib: lib, house: house, limits: limits, system: system, campaignContext: campaignContext, safety: safety)
         let past = recent(unsummarized(s), seats: s.seats, budget: Int(Double(b.budget) * 0.6)).map(\.1).joined(separator: "\n")
         let talk = s.events.compactMap { e -> AssistantBody? in
             if case .assistant(let a) = e.kind { return a }
@@ -595,14 +627,14 @@ public enum Prompts {
     /// - Parameters:
     ///   - shared: 几名玩家共用屏幕：只用公开内容，免得把某人的秘密写进建议
     ///   - avoid: 上一批建议，换一批时不要重复
-    public static func ideas(seats: [Seat], log: [GameEvent], seatId: String, limits: Limits, system: RuleSystem = .coc7, shared: Bool = false, avoid: [String] = []) -> ChatRequest {
+    public static func ideas(seats: [Seat], log: [GameEvent], seatId: String, limits: Limits, system: RuleSystem = .coc7, shared: Bool = false, avoid: [String] = [], safety: String = "") -> ChatRequest {
         let safe = safeEvents(GameLog.live(log), viewer: seatId).filter { !shared || $0.vis == .public }
         let s = GameLog.replay(base: seats, log: safe)
         guard let me = s.seat(seatId), let meChar = me.character else {
             return ChatRequest(system: "", messages: [])
         }
         let others = s.investigators.filter { $0.id != seatId }.map(\.displayName).joined(separator: "、")
-        let role = """
+        let roleText = """
 你帮跑团玩家想接下来可以做什么。玩家扮演\(RpgSystem.pc(system)) \(me.displayName)，由玩家自己决定采用哪一条。
 
 - 给出 4 条不同方向的行动，例如调查、交谈、谨慎应对、冒险一试；战斗中则写明用什么武器或能力、对付谁。
@@ -617,11 +649,14 @@ public enum Prompts {
 # 同伴
 \(others.isEmpty ? "无" : others)
 """
+        let role = blocks(roleText, safety)
         let handouts = s.handoutList
         var stLines: [String] = []
         if let st = s.status[seatId] { stLines.append(statusLine(me, st)) }
         if !s.stash.isEmpty { stLines.append("全队公共物品：\(Backpack.describe(s.stash))") }
         if let board = MapFog.board(log) { stLines.append(MapRules.describe(board, kp: false)) }
+        if let clocks = clockLine(s, kp: false) { stLines.append(clocks) }
+        if let notes = Desk.notes(s) { stLines.append("线索墙上的推理：\n\(notes)") }
         if let sc = s.scene { stLines.append("当前场景：\(sc.title)") }
         if let cb = s.combat { stLines.append(combatLine(cb.publicFor(seatId), system: system, kp: false)) }
         if !s.clueList.isEmpty {

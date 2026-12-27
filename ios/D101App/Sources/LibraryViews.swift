@@ -4,8 +4,25 @@ import D101Core
 
 struct LibraryView: View {
     @EnvironmentObject private var app: AppState
-    @State private var role: BookRole = .module
+    /// 分类。“随机表”不是 Book，单独存放
+    @State private var tab = "module"
     @State private var showImporter = false
+    @State private var editing: TableDraft?
+
+    private struct TableDraft: Identifiable {
+        let id = UUID()
+        let old: RandomTable?
+        var title = ""
+        var text = ""
+    }
+
+    private var role: BookRole { BookRole(rawValue: tab) ?? .module }
+    private var onTables: Bool { tab == "tables" }
+
+    private var tables: [RandomTable] {
+        _ = app.storeVersion
+        return app.store.tables()
+    }
 
     private var books: [Book] {
         _ = app.storeVersion
@@ -16,15 +33,18 @@ struct LibraryView: View {
         NavigationStack {
             List {
                 Section {
-                    Picker("分类", selection: $role) {
-                        Text("模组").tag(BookRole.module)
-                        Text("故事书").tag(BookRole.story)
-                        Text("规则书").tag(BookRole.rules)
+                    Picker("分类", selection: $tab) {
+                        Text("模组").tag("module")
+                        Text("故事书").tag("story")
+                        Text("规则书").tag("rules")
+                        Text("随机表").tag("tables")
                     }
                     .pickerStyle(.segmented)
                 }
 
-                if books.isEmpty {
+                if onTables {
+                    tableSection
+                } else if books.isEmpty {
                     Section {
                         Text(role == .rules ? "还没有规则书，可以导入或载入示例《灯火轻规则》。" : "还没有资料，点击右上角导入。")
                             .font(.subheadline)
@@ -56,7 +76,7 @@ struct LibraryView: View {
                     }
                 }
 
-                Section {
+                if !onTables { Section {
                     if role == .rules {
                         Button {
                             do {
@@ -82,7 +102,7 @@ struct LibraryView: View {
                             Label("载入 COC7 示例模组", systemImage: "sparkles")
                         }
                     }
-                }
+                } }
             }
             .navigationTitle("资料库")
             .toolbar {
@@ -92,12 +112,21 @@ struct LibraryView: View {
                     }
                 }
             }
+            .sheet(item: $editing) { d in
+                RandomTableView(old: d.old, title: d.title, text: d.text).environmentObject(app)
+            }
             .fileImporter(isPresented: $showImporter, allowedContentTypes: [.data, .json, .plainText, .pdf, .png]) { result in
                 if case .success(let url) = result {
                     let granted = url.startAccessingSecurityScopedResource()
                     defer { if granted { url.stopAccessingSecurityScopedResource() } }
                     do {
                         let data = try Data(contentsOf: url)
+                        if onTables {
+                            if data.count > 2 * 1024 * 1024 { throw CocError("文件太大") }
+                            let name = url.deletingPathExtension().lastPathComponent
+                            editing = TableDraft(old: nil, title: String(name.prefix(60)), text: Documents.decode(data).trimmingCharacters(in: .whitespacesAndNewlines))
+                            return
+                        }
                         let b = try app.importer.book(name: url.lastPathComponent, data: data, role: role)
                         try app.store.save(b)
                         app.refresh()
@@ -107,6 +136,45 @@ struct LibraryView: View {
                     }
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var tableSection: some View {
+        Section {
+            if tables.isEmpty {
+                Text("还没有随机表。可以新建，或载入示例看看扑克牌和塔罗牌。").font(.subheadline).foregroundColor(.secondary)
+            }
+            ForEach(tables) { t in
+                Button { editing = TableDraft(old: t) } label: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(t.title).font(.headline).foregroundColor(.primary)
+                        Text(t.deck ? "牌堆 · \(t.cards) 张" : "随机表 · \(t.dice) · \(t.rows.count) 条").font(.caption).foregroundColor(.secondary)
+                    }
+                }
+                .swipeActions {
+                    Button(role: .destructive) {
+                        attempt { try app.store.deleteTable(t.id) }
+                    } label: {
+                        Label("删除", systemImage: "trash")
+                    }
+                }
+            }
+        } footer: {
+            Text("随机表和牌堆可以放到跑团的“桌面”上，由你或 AI 主持来抽，结果由程序掷出。支持手写和导入 txt、csv。")
+        }
+        Section {
+            Button { editing = TableDraft(old: nil) } label: { Label("新建随机表", systemImage: "square.and.pencil") }
+            Button { attempt { try app.store.installTables() } } label: { Label("载入示例", systemImage: "sparkles") }
+        }
+    }
+
+    private func attempt(_ run: () throws -> Void) {
+        do {
+            try run()
+            app.refresh()
+        } catch {
+            app.showError(error)
         }
     }
 }

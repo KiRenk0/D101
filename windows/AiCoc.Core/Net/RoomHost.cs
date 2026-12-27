@@ -32,6 +32,8 @@ public sealed class RoomHostOptions
     public required Func<string, GuestMsg, Task> Act { get; init; }
     public Func<IReadOnlyList<string>>? Ready { get; init; }
     public Func<string, bool, Task>? OnReady { get; init; }
+    /// <summary>新入座的人需要补发的倒计时和投票人数</summary>
+    public Func<IEnumerable<HostMsg>>? Desk { get; init; }
     public Action? Changed { get; init; }
 }
 
@@ -118,11 +120,16 @@ public sealed class RoomHost(RoomHostOptions o)
                     }
                     if (_gates.TryGetValue(a.Id, out var g) && g.Info.SeatId == c.SeatId) g.Done(a.Ok);
                     break;
+                // 安全牌人人可按，包括旁观者；“继续”留给在座的人
+                case SafetyMsg s when c.Stage == Stage.Seated:
+                    if (c.SeatId == Seat.SpectatorId && s.Kind == SafetyKind.Resume) Send(id, new ErrorMsg("由在座的玩家决定何时继续"));
+                    else await o.Act(c.SeatId, s);
+                    break;
                 case ReadyMsg r when c.Stage == Stage.Seated:
                     if (c.SeatId == Seat.SpectatorId) Send(id, new ErrorMsg("旁观者只能观看，不能操作"));
                     else if (o.OnReady is { } fn) await fn(c.SeatId, r.Ready);
                     break;
-                case SayMsg or CheckMsg or RollMsg or PushMsg or AdvanceMsg or ItemMsg or TokenMsg or PointMsg when c.Stage == Stage.Seated:
+                case SayMsg or CheckMsg or RollMsg or PushMsg or AdvanceMsg or ItemMsg or TokenMsg or PointMsg or WallMsg or BallotMsg when c.Stage == Stage.Seated:
                     if (c.SeatId == Seat.SpectatorId) Send(id, new ErrorMsg("旁观者只能观看，不能操作"));
                     else await o.Act(c.SeatId, m);
                     break;
@@ -213,6 +220,7 @@ public sealed class RoomHost(RoomHostOptions o)
         Send(id, new WelcomeMsg(o.Title(), seatId, c.Token, [.. o.BaseSeats().Select(s => s.PublicFor(seatId))], from, GameLog.ForDevice(log, seatId, from), o.Busy(), o.System, o.Check?.Invoke(), ready is null ? null : [.. ready]));
         if (seatId != Seat.SpectatorId)
             foreach (var g in _gates.Values.Where(g => g.Info.SeatId == seatId)) Send(id, new GateMsg(g.Info));
+        foreach (var m in o.Desk?.Invoke() ?? []) Send(id, m);
         o.Changed?.Invoke();
     }
 
@@ -240,6 +248,7 @@ public sealed class RoomHost(RoomHostOptions o)
         if (d is not { Private: true }) Broadcast(new DraftMsg(d));
     }
     public void Point(string name, string at) => Broadcast(new PointedMsg(name, at));
+    public void DeskChanged(HostMsg m) => Broadcast(m);
     public void BusyChanged(bool busy) => Broadcast(new BusyMsg(busy));
     public void ReadyChanged(IReadOnlyList<string> ready) => Broadcast(new ReadyStateMsg([.. ready]));
 

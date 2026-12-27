@@ -6,13 +6,27 @@ namespace AiCoc.App.Pages;
 public sealed class LibraryPage : PageView
 {
     private static BookRole _role = BookRole.Module;
+    /// <summary>正在看随机表，它不是 Book</summary>
+    private static bool _tables;
 
     public override string Title => "资料库";
     public override string Section => "library";
     internal static readonly Option[] Roles = [new("Module", "模组"), new("Story", "故事书"), new("Rules", "规则书")];
     internal static string RoleName(BookRole r) => Roles.First(o => o.Value == r.ToString()).Label;
 
-    public override IEnumerable<UIElement> Actions => [Ui.Btn("载入示例", () => RpgUi.Samples(Refresh), icon: Icon.BookStar24), Ui.Btn($"导入{RoleName(_role)}", Import, Look.Primary, Icon.ArrowImport24, "正在读取…")];
+    public override IEnumerable<UIElement> Actions => _tables ?
+    [
+        Ui.Btn("载入示例", () =>
+        {
+            S.Store.InstallTables();
+            Refresh();
+        }, icon: Icon.BookStar24),
+        Ui.Btn("导入文件", () =>
+        {
+            if (Ui.PickFiles("选择 txt 或 csv", [".txt", ".csv"]) is [var f]) Shell.Open(RandomTablePage.Open(f));
+        }, icon: Icon.ArrowImport24),
+        Ui.Btn("新建", () => Shell.Open(new RandomTablePage(null)), Look.Primary, Icon.Add24),
+    ] : [Ui.Btn("载入示例", () => RpgUi.Samples(Refresh), icon: Icon.BookStar24), Ui.Btn($"导入{RoleName(_role)}", Import, Look.Primary, Icon.ArrowImport24, "正在读取…")];
 
     internal static string Size(Book b) => b.Kind == BookKind.Lorebook ? $"{b.Entries.Count} 个词条" : $"{b.Text.Length:N0} 字";
 
@@ -47,6 +61,22 @@ public sealed class LibraryPage : PageView
 
     public override void Refresh()
     {
+        void Pick(string v)
+        {
+            _tables = v == "Tables";
+            if (!_tables) _role = Enum.Parse<BookRole>(v);
+            Refresh();
+            Shell.UpdateHeader();
+        }
+        var tabs = Ui.Segments([.. Roles, new("Tables", "随机表")], _tables ? "Tables" : _role.ToString(), Pick);
+        if (_tables)
+        {
+            var all = S.Store.Tables();
+            Content = Ui.Col(14, tabs, Ui.Muted("随机表和牌堆可以放到跑团的“桌面”上，由你或 AI 主持来抽，结果由程序掷出。支持手写和导入 txt、csv。"),
+                all.Count > 0 ? null : Ui.Empty("还没有随机表。可以新建，或点“载入示例”看看扑克牌和塔罗牌。"),
+                Ui.List(all.Select(UIElement? (t) => Ui.Item(Ui.Col(2, Ui.Head(t.Title, 16), Ui.Muted(t.Deck ? $"牌堆 · {t.Cards} 张" : $"随机表 · {t.Dice} · {t.Rows.Count} 条")), t.Title, () => Shell.Open(new RandomTablePage(t))))));
+            return;
+        }
         var (about, empty) = _role switch
         {
             BookRole.Module => ("模组是一局的剧本，只给 KP 看。支持 txt、md、docx、文字版 pdf。", "还没有模组。没有模组也能开团，AI 会即兴创作。"),
@@ -55,12 +85,7 @@ public sealed class LibraryPage : PageView
         };
         var books = S.Store.Books().Where(b => b.Role == _role).ToList();
         Content = Ui.Col(14,
-            Ui.Segments(Roles, _role.ToString(), v =>
-            {
-                _role = Enum.Parse<BookRole>(v);
-                Refresh();
-                Shell.UpdateHeader();
-            }),
+            tabs,
             Ui.Muted(about),
             books.Count > 0 ? null : Ui.Empty(empty),
             Ui.List(books.Select(UIElement? (b) => Ui.Item(Ui.Col(2, Ui.Head(b.Title, 16),

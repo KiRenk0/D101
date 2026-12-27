@@ -30,6 +30,7 @@ import com.aicoc.core.engine.BookRole
 import com.aicoc.core.engine.Role
 import com.aicoc.core.engine.RulePack
 import com.aicoc.core.engine.RuleSheet
+import com.aicoc.core.importer.Documents
 import com.aicoc.core.importer.LoreEntry
 import com.aicoc.core.newId
 
@@ -37,13 +38,18 @@ private class BookRow(val id: String, val role: BookRole, val title: String, val
 
 private val roles: List<Option> = listOf(BookRole.Module.name to "模组", BookRole.Story.name to "故事书", BookRole.Rules.name to "规则书")
 
+/** “随机表”不是 Book，单独存放 */
+private const val TABLES = "Tables"
+
 private fun size(b: Book) = if (b.kind == BookKind.Lorebook) "${b.entries.size} 个词条" else "%,d 字".format(b.text.length)
 
 class LibraryScreen(app: AppModel) : Screen(app) {
     override val title = "资料库"
     override val root = Root.Library
     private var role by mutableStateOf(BookRole.Module)
+    private var tables by mutableStateOf(false)
     private var progress by mutableStateOf("")
+    private val allTables by stored { it.tables() }
 
     // 只留列表要用的内容，不把长文都放在内存里
     private val books by stored { s ->
@@ -65,8 +71,45 @@ class LibraryScreen(app: AppModel) : Screen(app) {
         if (files.size == 1) app.open(BookScreen(app, last.id, last.title))
     }
 
+    /** 读 txt 或 csv。是不是牌堆由用户在编辑页里选。 */
+    private suspend fun importTable() {
+        val f = app.pickFiles().firstOrNull() ?: return
+        if (f.data.size > 2 * 1024 * 1024) throw CocException("文件太大")
+        app.open(RandomTableScreen(app, null, f.name.substringBeforeLast('.').take(60), Documents.decode(f.data).replace("\r\n", "\n").trim()))
+    }
+
+    @Composable
+    private fun Kinds() = Segments(roles + (TABLES to "随机表"), if (tables) TABLES else role.name) {
+        tables = it == TABLES
+        if (!tables) role = BookRole.valueOf(it)
+    }
+
+    @Composable
+    private fun Tables(pad: PaddingValues) {
+        val all = allTables ?: return
+        Body(pad, 12.dp) {
+            item("role") { Kinds() }
+            item("hint") { Muted("随机表和牌堆可以放到跑团的“桌面”上，由你或 AI 主持来抽，结果由程序掷出。支持手写和导入 txt、csv。") }
+            item("import") {
+                Buttons {
+                    PlainBtn("新建随机表", Look.Primary, icon = Icons.Add) { app.open(RandomTableScreen(app, null)) }
+                    Btn("导入文件", icon = Icons.Import) { importTable() }
+                    Btn("载入示例", icon = Icons.Book) { io { store.installTables() } }
+                }
+            }
+            if (all.isEmpty()) item("empty") { Empty("还没有随机表。可以新建，或点“载入示例”看看扑克牌和塔罗牌。") }
+            items(all, { it.id }) { x ->
+                ListCard({ app.open(RandomTableScreen(app, x)) }) {
+                    Text(x.title, style = MaterialTheme.typography.titleMediumEmphasized)
+                    Muted(if (x.deck) "牌堆 · ${x.cards} 张" else "随机表 · ${x.dice} · ${x.rows.size} 条")
+                }
+            }
+        }
+    }
+
     @Composable
     override fun Content(pad: PaddingValues) {
+        if (tables) return Tables(pad)
         val all = books ?: return
         val name = roles.first { it.first == role.name }.second
         val (about, empty) = when (role) {
@@ -76,7 +119,7 @@ class LibraryScreen(app: AppModel) : Screen(app) {
         }
         val shown = all.filter { it.role == role }
         Body(pad, 12.dp) {
-            item("role") { Segments(roles, role.name) { role = BookRole.valueOf(it) } }
+            item("role") { Kinds() }
             item("hint") { Muted(about) }
             item("import") {
                 Buttons {

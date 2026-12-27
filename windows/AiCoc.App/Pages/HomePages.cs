@@ -129,7 +129,7 @@ public sealed class NewGamePage : PageView
     private RuleSystem _system = RpgUi.Last;
     private bool _aiKp = true;
     private readonly List<Slot> _slots = [new() { Id = "p1", Name = "我" }];
-    private string _title = "", _module = "", _house = "", _model = "", _campaign = "";
+    private string _title = "", _module = "", _house = "", _model = "", _campaign = "", _lines = "", _veils = "";
     private readonly HashSet<string> _books = [];
 
     public NewGamePage(string? campaignId = null)
@@ -226,6 +226,7 @@ public sealed class NewGamePage : PageView
                 activeCamp is null ? null : Ui.Muted($"将继承《{activeCamp.Title}》：已知事实 {activeCamp.Facts.Count} 条、人物关系 {activeCamp.Relations.Count} 条、遗留线索 {activeCamp.OpenClues.Count} 条。"),
                 Choose("故事书", stories),
                 Ui.Field("给 AI 的额外要求", Ui.Input(_house, v => _house = v, _system == RuleSystem.Custom ? "例如：检定掷 2D6 加属性，10 以上完全成功，7–9 有代价地成功，6 以下失败。" : "例如：节奏慢一点；多描写气味；不要出现枪战。", 4000, true))),
+            Ui.Panel("安全边界", null, Ui.Muted("可以不填。AI 主持和 AI 队友都会遵守；开局后可以在“本局设置”里修改。"), PlayDialogs.Limits(_lines, v => _lines = v, _veils, v => _veils = v)),
             Ui.Right(Ui.Btn("开始", () => Start(cards, books), Look.Primary, Icon.Play24)));
     }
 
@@ -238,7 +239,7 @@ public sealed class NewGamePage : PageView
         var now = Store.Now;
         var game = new Game
         {
-            Id = Guid.NewGuid().ToString(), System = _system, CreatedAt = now, UpdatedAt = now, House = _house, ModuleId = _module.Length > 0 ? _module : null, BookIds = [.. _books],
+            Id = Guid.NewGuid().ToString(), System = _system, CreatedAt = now, UpdatedAt = now, House = _house, Lines = _lines.Trim() is { Length: > 0 } l ? l : null, Veils = _veils.Trim() is { Length: > 0 } w ? w : null, ModuleId = _module.Length > 0 ? _module : null, BookIds = [.. _books],
             CampaignId = _campaign.Length > 0 ? _campaign : null,
             Title = _title.Trim() is { Length: > 0 } t ? t : books.Find(b => b.Id == _module)?.Title ?? "未命名的故事",
             Models = _model.Length > 0 ? new() { ["kp"] = _model } : [],

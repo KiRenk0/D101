@@ -244,6 +244,8 @@ struct NewGameView: View {
     @State private var bookIds = Set<String>()
     @State private var campaignId: String?
     @State private var house = ""
+    @State private var lines = ""
+    @State private var veils = ""
 
     private var matchingChars: [D101Core.Character] {
         app.store.characters().filter { $0.system == system }
@@ -354,6 +356,8 @@ struct NewGameView: View {
                     TextEditor(text: $house)
                         .frame(minHeight: 80)
                 }
+
+                SafetyLimitsSection(lines: $lines, veils: $veils)
             }
             .navigationTitle("新开一局")
             .navigationBarTitleDisplayMode(.inline)
@@ -385,6 +389,10 @@ struct NewGameView: View {
         let finalTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? (modTitle ?? "\(RpgSystem.shortLabel(system)) 新团")
             : title.trimmingCharacters(in: .whitespacesAndNewlines)
+        func limit(_ s: String) -> String? {
+            let t = String(s.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1000))
+            return t.isEmpty ? nil : t
+        }
         let game = Game(
             id: CocChars.newId(),
             title: String(finalTitle.prefix(60)),
@@ -395,7 +403,9 @@ struct NewGameView: View {
             createdAt: Store.nowMs(),
             updatedAt: Store.nowMs(),
             system: system,
-            campaignId: campaignId
+            campaignId: campaignId,
+            lines: limit(lines),
+            veils: limit(veils)
         )
         do {
             try app.store.save(game)

@@ -39,6 +39,9 @@ public sealed class RoomGuest : IDisposable
     public event Action? Changed;
     public event Action<string>? Failed;
     public event Action<string>? TokenReceived;
+    /// <summary>倒计时：标题和剩余秒数，0 表示停止</summary>
+    public event Action<string, int>? Timer;
+    public BallotsMsg? Ballots { get; private set; }
     /// <summary>有人在地图上指了某个格子：名字和坐标</summary>
     public event Action<string, string>? Pointed;
 
@@ -127,6 +130,8 @@ public sealed class RoomGuest : IDisposable
                 break;
             case GateDoneMsg m: Gates.RemoveAll(g => g.Id == m.Id); break;
             case ErrorMsg m: Failed?.Invoke(m.Text); break;
+            case TimerMsg m: Timer?.Invoke(m.Title, m.Seconds); break;
+            case BallotsMsg m: Ballots = m; break;
             case PointedMsg m: Pointed?.Invoke(m.Name, m.At); break;
         }
         Changed?.Invoke();

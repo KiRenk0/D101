@@ -21,9 +21,12 @@ namespace AiCoc.Core.Net;
 [JsonDerivedType(typeof(ItemMsg), "item")]
 [JsonDerivedType(typeof(TokenMsg), "token")]
 [JsonDerivedType(typeof(PointMsg), "point")]
+[JsonDerivedType(typeof(WallMsg), "wall")]
+[JsonDerivedType(typeof(SafetyMsg), "safety")]
+[JsonDerivedType(typeof(BallotMsg), "ballot")]
 public abstract record GuestMsg
 {
-    public const int Version = 6;
+    public const int Version = 7;
 
     /// <summary>检查来自网络的内容，不合要求时抛出 CocException。</summary>
     public virtual void Validate() { }
@@ -82,6 +85,42 @@ public sealed record PointMsg(string At) : GuestMsg
 {
     public override void Validate() => Cell.Parse(At ?? "");
 }
+/// <summary>改动线索墙，含义同 wall 动作。只能动自己看得见的卡。</summary>
+public sealed record WallMsg(string Action) : GuestMsg
+{
+    public string? Id { get; init; }
+    public PinKind? Kind { get; init; }
+    /// <summary>线索或手书的编号</summary>
+    public string? Ref { get; init; }
+    public string? Title { get; init; }
+    public string? Text { get; init; }
+    public int? X { get; init; }
+    public int? Y { get; init; }
+    public string? From { get; init; }
+    public string? To { get; init; }
+    public bool Secret { get; init; }
+
+    public override void Validate()
+    {
+        static bool Short(string? s, int max) => s is null || s.Length <= max;
+        if (!Short(Action, 20) || !Short(Id, 80) || !Short(Ref, 80) || !Short(Title, 80) || !Short(Text, 500) || !Short(From, 80) || !Short(To, 80)) throw new CocException("房主无法识别这次操作");
+    }
+
+    /// <summary>换成 wall 动作的参数。</summary>
+    internal JsonObject ToArgs(string seatId)
+    {
+        var o = new JsonObject { ["seat"] = seatId, ["action"] = Action, ["secret"] = Secret };
+        foreach (var (key, value) in new[] { ("id", Id), ("kind", Kind?.ToString()), ("ref", Ref), ("title", Title), ("text", Text), ("from", From), ("to", To) })
+            if (value is not null) o[key] = value;
+        if (X is { } x) o["x"] = x;
+        if (Y is { } y) o["y"] = y;
+        return o;
+    }
+}
+/// <summary>按安全牌。旁观者也可以；房主不记录是谁。</summary>
+public sealed record SafetyMsg(SafetyKind Kind) : GuestMsg;
+/// <summary>投票，结束前可以改投。</summary>
+public sealed record BallotMsg(string VoteId, int Option) : GuestMsg;
 /// <summary>整理自己的物品。含义同 move_item 动作，但不能凭空增加物品或改动名称和数量。</summary>
 /// <param name="Item">物品编号或名称</param>
 /// <param name="To">转交对象的座位编号</param>
@@ -131,6 +170,8 @@ public sealed record OpenSeat(string Id, string Name, SeatCard? Character = null
 [JsonDerivedType(typeof(GateDoneMsg), "gateDone")]
 [JsonDerivedType(typeof(ReadyStateMsg), "ready")]
 [JsonDerivedType(typeof(PointedMsg), "point")]
+[JsonDerivedType(typeof(TimerMsg), "timer")]
+[JsonDerivedType(typeof(BallotsMsg), "ballots")]
 [JsonDerivedType(typeof(ErrorMsg), "error")]
 public abstract record HostMsg;
 public sealed record WaitMsg : HostMsg;
@@ -145,6 +186,10 @@ public sealed record GateDoneMsg(string Id) : HostMsg;
 public sealed record ReadyStateMsg(List<string> Ready) : HostMsg;
 /// <summary>有人在地图上指了某个格子，只显示几秒。</summary>
 public sealed record PointedMsg(string Name, string At) : HostMsg;
+/// <summary>现实时间的倒计时。发剩余秒数而不是时刻，各设备的钟不必一致。0 表示停止。</summary>
+public sealed record TimerMsg(string Title, int Seconds) : HostMsg;
+/// <summary>正在进行的投票已有几人投过，共几人。</summary>
+public sealed record BallotsMsg(string VoteId, int Count, int Total) : HostMsg;
 public sealed record ErrorMsg(string Text) : HostMsg;
 
 /// <summary>二维码里的房间链接，手机扫码后直接打开加入页。</summary>

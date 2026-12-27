@@ -45,9 +45,11 @@ public sealed class Library
     private readonly List<Book> _lore;
     private readonly List<(Book Book, Bm25 Index)> _rules;
 
-    public Library(Book? module, IReadOnlyList<Book> books)
+    /// <param name="tables">放到桌上的随机表和牌堆</param>
+    public Library(Book? module, IReadOnlyList<Book> books, IReadOnlyList<RandomTable>? tables = null)
     {
         Module = module;
+        Tables = tables ?? [];
         _moduleIndex = module is { Text.Length: > 0 } ? new(Retrieval.SplitChunks(module.Text)) : null;
         var stories = books.Where(b => b.Role != BookRole.Rules).ToList();
         _stories = [.. stories.Where(b => b.Kind == BookKind.Text).Select(b => (b, new Bm25(Retrieval.SplitChunks(b.Text))))];
@@ -58,6 +60,7 @@ public sealed class Library
     }
 
     public Book? Module { get; }
+    public IReadOnlyList<RandomTable> Tables { get; }
     public bool HasLore => _lore.Count > 0 || _stories.Count > 0;
     public IReadOnlyList<RuleText> Rules { get; }
     /// <summary>通用规则的默认检定方式，取第一本写明检定骰的规则书</summary>

@@ -13,6 +13,8 @@ struct PlayPanelsView: View {
     @State private var tab = 0
     @State private var bagSeat = ""
     @State private var bagSheet: BagSheet?
+    @State private var deskSheet: DeskSheet?
+    @State private var showWall = false
     @State private var noteText = ""
     @State private var summaryText = ""
     @State private var summaryRevealed = false
@@ -34,6 +36,7 @@ struct PlayPanelsView: View {
                 Picker("", selection: $tab) {
                     Text("角色").tag(0)
                     Text("背包").tag(4)
+                    Text("桌面").tag(5)
                     Text("线索").tag(1)
                     Text("笔记").tag(2)
                     Text("管理").tag(3)
@@ -47,6 +50,7 @@ struct PlayPanelsView: View {
                     case 1: cluesTab
                     case 2: notesTab
                     case 4: bagTab
+                    case 5: DeskTab(table: table, host: hostTable, version: version, sheet: $deskSheet)
                     default: manageTab
                     }
                 }
@@ -65,6 +69,12 @@ struct PlayPanelsView: View {
                 if let seat = currentBagSeat, let src = bagSource(seat) {
                     BagSheetView(source: src, sheet: s).environmentObject(app)
                 }
+            }
+            .sheet(item: $deskSheet) { s in
+                if let host = hostTable { DeskSheetView(host: host, sheet: s).environmentObject(app) }
+            }
+            .fullScreenCover(isPresented: $showWall) {
+                WallScreen(table: table, version: version).environmentObject(app)
             }
             .sheet(item: $patchTarget) { seat in
                 if let host = hostTable, let st = state.status[seat.id], let ch = seat.character {
@@ -215,6 +225,11 @@ struct PlayPanelsView: View {
 
     @ViewBuilder
     private var cluesTab: some View {
+        Section {
+            Button { showWall = true } label: { Label("打开线索墙（\(state.pins.count) 张）", systemImage: "point.3.connected.trianglepath.dotted") }
+        } footer: {
+            Text("把线索、人物和便签钉在一起，连上线，写下你们的推理。")
+        }
         if let cb = state.combat {
             Section("战斗顺序（第 \(cb.round) 轮）") {
                 ForEach(Array(cb.order.enumerated()), id: \.element.id) { i, c in
@@ -888,6 +903,8 @@ struct GameSettingsSheet: View {
     @State private var fallbackModel = ""
     @State private var visionModel = ""
     @State private var house = ""
+    @State private var lines = ""
+    @State private var veils = ""
 
     var body: some View {
         NavigationStack {
@@ -934,6 +951,7 @@ struct GameSettingsSheet: View {
                 Section("给 AI 的额外要求") {
                     TextEditor(text: $house).frame(minHeight: 80)
                 }
+                SafetyLimitsSection(lines: $lines, veils: $veils)
             }
             .navigationTitle("本局设置")
             .navigationBarTitleDisplayMode(.inline)
@@ -947,6 +965,8 @@ struct GameSettingsSheet: View {
                         next.bookIds = Array(bookIds)
                         next.campaignId = campaignId
                         next.house = house
+                        next.lines = lines
+                        next.veils = veils
                         var models = next.models
                         if kpModel.isEmpty { models.removeValue(forKey: TurnRole.kp.rawValue) } else { models[TurnRole.kp.rawValue] = kpModel }
                         if visionModel.isEmpty { models.removeValue(forKey: TurnRole.vision.rawValue) } else { models[TurnRole.vision.rawValue] = visionModel }
@@ -972,6 +992,8 @@ struct GameSettingsSheet: View {
                 fallbackModel = g.models["fallback"] ?? ""
                 visionModel = g.models[TurnRole.vision.rawValue] ?? ""
                 house = g.house
+                lines = g.lines ?? ""
+                veils = g.veils ?? ""
             }
         }
     }

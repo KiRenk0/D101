@@ -39,6 +39,8 @@ class RoomGuest(
     private val onToken: (String) -> Unit = {},
     /** 有人在地图上指了某个格子：名字和坐标 */
     private val onPoint: (String, String) -> Unit = { _, _ -> },
+    /** 倒计时：标题和剩余秒数，0 表示停止 */
+    private val onTimer: (String, Int) -> Unit = { _, _ -> },
     private val onChanged: () -> Unit = {},
 ) {
     // 局域网直连，不走系统代理
@@ -62,6 +64,8 @@ class RoomGuest(
     var seats: List<Seat> = emptyList()
         private set
     var log: List<GameEvent> = emptyList()
+        private set
+    var ballots: BallotsMsg? = null
         private set
     var draft: Draft? = null
         private set
@@ -170,6 +174,8 @@ class RoomGuest(
             is GateDoneMsg -> gates = gates.filter { it.id != m.id }
             is ErrorMsg -> onFailed(m.text)
             is PointedMsg -> onPoint(m.name, m.at)
+            is TimerMsg -> onTimer(m.title, m.seconds)
+            is BallotsMsg -> ballots = m
         }
         onChanged()
     }

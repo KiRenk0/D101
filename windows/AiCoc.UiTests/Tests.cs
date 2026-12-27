@@ -379,6 +379,7 @@ internal static class Tests
         await V09Flow(s, data);
         await V11Flow(s);
         await V12Flow(s);
+        await V13Flow(s);
         await Systems(s);
     }
 
@@ -753,6 +754,135 @@ internal static class Tests
         var worst = MapImages.Cut(raw.ToArray(), 60, 60).Tiles;
         Check("细节最多的底图也不超过上限", worst.Count == 3600 && worst.Values.Sum(t => t.Length) < 2_500_000, $"{worst.Values.Sum(t => t.Length) / 1024} KB，{clock.ElapsedMilliseconds} ms");
         canvas.State = small;
+        await Click("返回");
+    }
+
+    /// <summary>0.13 桌面工具：随机表与牌堆、进度钟、倒计时、投票、线索墙、安全牌。</summary>
+    private static async Task V13Flow(Services s)
+    {
+        var shen = s.Store.Character("sample-shen")!;
+        var gu = s.Store.Character("sample-gu")!;
+        const string gid = "v13-desk";
+        s.Store.Save(new Core.Data.Game
+        {
+            Id = gid, Title = "桌面测试",
+            Seats = [new() { Id = Seat.KpId, Name = "KP", Control = SeatControl.Local }, new() { Id = "p1", Name = "甲", Control = SeatControl.Local, Character = shen }, new() { Id = "p2", Name = "乙", Control = SeatControl.Local, Character = gu }],
+        });
+        s.Store.Append(gid,
+        [
+            new MessageEvent(Channel.Narration, "KP", "雨声盖过了脚步声。"), new MessageEvent(Channel.Npc, "老管家", "我整晚都没出门。"),
+            new ClueEvent("c1", "带泥的鞋", "鞋底的泥还是湿的。"), new ClueEvent("c2", "半封信", "落款被撕掉了。") { Vis = Core.Visibility.For("p1") },
+        ], Seat.KpId);
+        GameState Now() => GameLog.Replay(s.Store.Game(gid)!.Seats, s.Store.Log(gid));
+
+        // 资料库里新建一张随机表
+        await Click("资料库");
+        await Click("随机表");
+        await UntilText("还没有随机表");
+        await Click("载入示例");
+        await UntilText("塔罗牌");
+        await Shot("v13-tables");
+        await Click("新建");
+        await Fill("随机表名称", "街头见闻");
+        await Fill("随机表内容", "1-3：雨\n5-6：晴");
+        await Click("保存");
+        await UntilText("编号接不上");
+        await Fill("随机表内容", "1-3：雨\n4-5：阴\n6：晴");
+        await Shot("v13-table");
+        await Click("保存");
+        await Until(() => s.Store.Tables().Any(t => t is { Title: "街头见闻", Dice: "1D6" }), "随机表已保存");
+
+        await Click("模组");
+        await Click("跑团");
+        await Click("桌面测试");
+        await UntilText("雨声盖过了脚步声");
+        await Click("桌面");
+        await Click("放到桌上");
+        foreach (var name in new[] { "街头见闻（1D6）", "扑克牌（牌堆，54 张）" })
+        {
+            var box = await Find<CheckBox>(name);
+            box.IsChecked = true;
+            box.RaiseEvent(new(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        }
+        await Click("确定");
+        await Click("抽街头见闻");
+        await Until(() => Now().Events.OfType<DrawEvent>().Any(), "抽表");
+        await Click("暗抽扑克牌");
+        await UntilText("剩 53 / 54 张");
+        Check("暗抽只给 KP", Now().Events.OfType<DrawEvent>().Last().Vis.IsKp);
+        await Click("洗牌扑克牌");
+        await UntilText("剩 54 / 54 张");
+
+        await Click("新建");
+        await Fill("进度钟名称", "涨潮");
+        await Click("只有 KP 能看到");
+        await Click("新建");
+        await Until(() => Now().Clocks.Count == 1, "进度钟");
+        await Click("涨潮进一格");
+        await Click("涨潮进一格");
+        await Until(() => Now().Clocks[0].Clock.Filled == 2, "推进两格");
+        await Fill("倒计时名称", "沙漏");
+        await Click("开始计时");
+        await UntilText("沙漏");
+        await Click("笔记");
+        await UntilText("沙漏");
+        await Click("桌面");
+
+        await Click("发起投票");
+        await Fill("投票内容", "现在下地窖吗");
+        await Fill("投票选项", "下去\n等天亮");
+        await Click("开始");
+        await Click($"{shen.Name}投下去");
+        await UntilText("已投 1/2 人");
+        await Shot("v13-desk");
+        await Click($"{gu.Name}投等天亮");
+        await UntilText("下去 1 票、等天亮 1 票");
+        Check("人到齐就公布票数", Now().Vote is null);
+
+        // 线索墙
+        await Click("线索墙");
+        await UntilText("线索墙还是空的");
+        foreach (var x in new[] { "线索 · 带泥的鞋", "线索 · 半封信", "人物 · 老管家" }) await Choose("钉上线索墙", x);
+        await Until(() => Now().Pins.Count == 3, "钉上三张");
+        await Click("写便签");
+        await Fill("便签内容", "他在撒谎，鞋上的泥就是证据");
+        await Click("钉上去");
+        await Until(() => Now().Pins.Count == 4, "便签");
+        string Id(string title) => Now().Pins.First(p => p.Pin!.Title == title).Pin!.Id;
+        var wall = await Find<WallCanvas>("线索墙");
+        var (shoe, butler) = (Id("带泥的鞋"), Id("老管家"));
+        wall.Press(wall.ToScreen(butler));
+        wall.Drag(wall.ToScreen(butler) + new Vector(10, 60));
+        wall.Drag(wall.ToScreen(shoe) + new Vector(0, 190));
+        wall.Release(wall.ToScreen(shoe) + new Vector(0, 190));
+        await Until(() => Now().Pins.First(p => p.Pin!.Id == butler).Pin!.Y > 100, "拖动卡片");
+        await Click("连线");
+        wall.Press(wall.ToScreen(butler));
+        wall.Drag(wall.ToScreen(shoe));
+        wall.Release(wall.ToScreen(shoe));
+        await Fill("推理", "雨夜出过门");
+        await Click("连起来");
+        await Until(() => Now().Links.Count == 1, "连线");
+        await Settle(200);
+        await Shot("v13-wall");
+        Check("私密线索的卡不公开", Now().Pins.First(p => p.Pin!.Title == "半封信").Vis.Seats is ["p1"]);
+
+        // 安全牌
+        await Click("对话");
+        await Click("安全牌");
+        await Shot("v13-safety");
+        await Click("暂停");
+        await UntilText("有人按了“暂停”");
+        await Shot("v13-paused");
+        Check("记录里不写是谁按的", s.Store.Log(gid).OfType<SafetyEvent>().Single().By == Desk.Anyone);
+        await Click("继续");
+        await Until(() => !Now().Paused, "继续");
+
+        await Click("本局设置");
+        await Fill("不出现的内容", "虐待动物");
+        await Click("保存");
+        await Until(() => s.Store.Game(gid)!.Lines == "虐待动物", "安全边界已保存");
+        Check("改设置不会丢掉桌上的随机表", s.Store.Game(gid)!.TableIds?.Count == 2);
         await Click("返回");
     }
 

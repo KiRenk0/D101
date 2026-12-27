@@ -1018,6 +1018,7 @@ internal static class PlayDialogs
         var module = g.ModuleId ?? "";
         var campaign = g.CampaignId ?? "";
         var house = g.House;
+        var (lines, veils) = (g.Lines ?? "", g.Veils ?? "");
         var selected = new HashSet<string>(g.BookIds);
         var models = new Dictionary<string, string>(g.Models);
         var books = Program.Services.Store.Books().Where(b => b.System is null || b.System == g.System).ToList();
@@ -1043,13 +1044,35 @@ internal static class PlayDialogs
             Ui.Field("所属战役", Ui.Select(camps.Select(c => new Option(c.Id, c.Title)).Prepend(new("", "无")), campaign, v => campaign = v)),
             Choose("规则书", rules),
             Choose("故事书", stories),
-            Ui.Field("给 AI 的额外要求", Ui.Input(house, v => house = v, max: 4000, multiline: true))),
+            Ui.Field("给 AI 的额外要求", Ui.Input(house, v => house = v, max: 4000, multiline: true)),
+            Limits(lines, v => lines = v, veils, v => veils = v)),
             "保存", () =>
             {
-                t.UpdateGame(g with { Title = title, ModuleId = module.Length > 0 ? module : null, CampaignId = campaign.Length > 0 ? campaign : null, BookIds = [.. selected], Models = models, House = house });
+                t.UpdateGame(g with { Title = title, ModuleId = module.Length > 0 ? module : null, CampaignId = campaign.Length > 0 ? campaign : null, BookIds = [.. selected], Models = models, House = house, Lines = lines, Veils = veils });
                 Shell.Current.Toast("本局设置已保存，下一轮起生效");
                 return Task.CompletedTask;
             }, 600, "取消");
+    }
+
+    /// <summary>两栏安全边界，新开一局和本局设置共用。</summary>
+    public static Columns Limits(string lines, Action<string> setLines, string veils, Action<string> setVeils) => Ui.Fields(
+        Ui.Field("不出现的内容", Ui.Input(lines, setLines, "例如：虐待动物、自残", 1000, true).Name("不出现的内容")),
+        Ui.Field("淡化处理的内容", Ui.Input(veils, setVeils, "例如：血腥细节", 1000, true).Name("淡化处理的内容")));
+
+    /// <summary>安全牌。按下立即生效，不问原因，也不显示是谁按的。</summary>
+    public static async Task Safety(Table t)
+    {
+        Action close = () => { };
+        UIElement Row(SafetyKind kind, string hint) => Ui.Col(4, Ui.Btn(Desk.Name(kind), async () =>
+        {
+            close();
+            await t.Safety(kind);
+        }, Look.Primary), Ui.Muted(hint));
+        await Shell.Current.Dialog("安全牌", Ui.Col(14,
+            Ui.Muted("内容让你不舒服时随时可以按，不需要说明理由。按下后立刻停止生成，记录里不会写是谁按的。"),
+            t.View.State.Paused ? null : Row(SafetyKind.Pause, "先停下来，等大家准备好再继续"),
+            Row(SafetyKind.Soften, "一两句话带过这一段，不写细节"),
+            Row(SafetyKind.Skip, "直接跳到之后的场景")), width: 420, close: "取消", opened: x => close = x);
     }
 
     public static async Task Recap(HostTable t)

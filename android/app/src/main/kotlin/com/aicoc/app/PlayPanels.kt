@@ -134,7 +134,13 @@ class Composer(private val page: PlayScreen, private val onSend: () -> Unit) {
         val s = page.view.state
         val mine = s.seats.filter { it.id in t.mine }
         val me = mine.find { it.id == seat } ?: mine.firstOrNull()
-        if (me == null) return Muted(if (page.isSpectator) "旁观中（仅看公开内容，不能操作）" else "你不在座位上，只能旁观。", Modifier.padding(16.dp))
+        if (me == null) {
+            Row(Modifier.fillMaxWidth().padding(8.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                SafetyButton(page)
+                Muted(if (page.isSpectator) "旁观中（仅看公开内容，不能操作）" else "你不在座位上，只能旁观。")
+            }
+            return
+        }
         val kp = me.id == Seat.KP
         val modes = if (kp) listOf(Channel.Narration to "叙述", Channel.Npc to "NPC", Channel.Ooc to "场外") else listOf(Channel.Action to "行动", Channel.Say to "说话", Channel.Ooc to "场外")
         val now = modes.find { it.first == mode }?.first ?: modes[0].first
@@ -170,7 +176,8 @@ class Composer(private val page: PlayScreen, private val onSend: () -> Unit) {
             if (dice) Dice()
             if (!kp) Ideas(me)
             if (kp && now == Channel.Npc) Field("NPC 名字", npc, Modifier.padding(horizontal = 12.dp), max = 40) { npc = it }
-            Row(Modifier.padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp), Alignment.Bottom) {
+            Row(Modifier.padding(start = 4.dp, end = 12.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+                SafetyButton(page)
                 OutlinedTextField(
                     text, { text = it.take(20000) }, Modifier.weight(1f).semantics { contentDescription = "输入内容" }, textStyle = LocalTextStyle.current.story(), maxLines = 6, shape = MaterialTheme.shapes.extraLarge,
                     placeholder = { Text(if (kp) "叙述场景或扮演 NPC" else if (busy) "可以先写好，这一轮结束再发" else "${me.displayName}要做什么？", maxLines = 1) },

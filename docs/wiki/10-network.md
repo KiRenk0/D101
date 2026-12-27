@@ -35,8 +35,8 @@ sequenceDiagram
         H-->>G: welcome（只补发缺少的部分）
     end
     loop 游戏进行中
-        G->>H: say / check / roll / push / item / token / point / ready / advance
-        H-->>G: events / draft / busy / ready / gate
+        G->>H: say / check / roll / push / item / token / point / wall / safety / ballot / ready / advance
+        H-->>G: events / draft / busy / ready / gate / timer / ballots
     end
 ```
 
@@ -54,7 +54,7 @@ sequenceDiagram
 
 - 大厅中选择“旁观（不占座位）”会发送 `spectate`，房主为其分配保留座位 ID `spectator`（不占用空位、不计入 `seatedCount`、不视为在线玩家）。
 - `GameLog.ForDevice` / `logForDevice` 仅向 `spectator` 发送 `Visibility.Public` 的事件，去掉前情摘要、助理对话、私密线索与手书，并隐藏所有角色卡私密字段及敌人精确数值。
-- `RoomHost` 会拒绝来自旁观者的任何操作（`say`、`check`、`roll`、`push`、`ready`、`advance`、`gate`），返回 `ErrorMsg("旁观者只能观看，不能操作")`。
+- `RoomHost` 会拒绝来自旁观者的操作（`say`、`check`、`roll`、`push`、`ready`、`advance`、`gate`），返回 `ErrorMsg("旁观者只能观看，不能操作")`。唯一的例外是安全牌：旁观者可以按“暂停”“淡化”“跳过”，但不能点“继续”。
 
 ## “我说完了”（准备机制）
 
@@ -72,6 +72,9 @@ sequenceDiagram
 | `say` | 发言 | `welcome` | 入座成功，附带日志与 `ready` |
 | `check`、`roll`、`push` | 检定、掷骰、孤注一掷 | `events` | 新事件 |
 | `ready` | 切换“我说完了”状态 | `ready` | 当前已准备的座位列表 |
+| `item`、`token`、`point` | 整理物品、移动棋子、指一下地图 | `point` | 有人指了某个格子 |
+| `wall` | 改动线索墙 | `timer` | 倒计时的剩余秒数，0 为停止 |
+| `safety`、`ballot` | 按安全牌、投票 | `ballots` | 已投几人、共几人 |
 | `advance` | 请 KP 继续 | `draft`、`busy` | 正在生成的文字、是否忙碌 |
 | `gate` | 回答“是否掷骰、是否花幸运” | `gate`、`gateDone` | 请求确认、确认已结束 |
 | | | `error` | 操作失败的原因 |
@@ -97,11 +100,13 @@ sequenceDiagram
 
 移动棋子时，房主会重新检查路线、移动力和是否轮到他，加入者只能动自己的棋子。地图只发送过滤后的版本，见[事件与可见范围](04-events.md#地图的两个版本)。
 
+改动线索墙时，房主按座位核对，加入者只能动自己看得见的卡。安全牌只有消息本身，房主不记录也不转发是谁按的。
+
 加入者带来的角色卡会完整发给房主，因为房主要用它来判定。
 
 ## 修改协议
 
-所有客户端必须用相同的协议版本，目前是 **6**（0.8 起支持 `handout` 图片手书；0.9 起支持 `spectate` 旁观、`ready` 准备与 `WelcomeMsg.ready`；0.11 起支持 `item` 整理物品和 `stash` 公共物品；0.12 起支持 `map` 地图、`token` 移动棋子和 `point` 指一下）。改动消息格式时：
+所有客户端必须用相同的协议版本，目前是 **7**（0.8 起支持 `handout` 图片手书；0.9 起支持 `spectate` 旁观、`ready` 准备与 `WelcomeMsg.ready`；0.11 起支持 `item` 整理物品和 `stash` 公共物品；0.12 起支持 `map` 地图、`token` 移动棋子和 `point` 指一下；0.13 起支持桌面工具的五种事件，以及 `wall`、`safety`、`ballot`、`timer`、`ballots`）。改动消息格式时：
 
 1. 同步修改各端的消息定义。
 2. 提高版本号：`GuestMsg.Version`、`PROTOCOL_VERSION`、`roomProtocolVersion`。

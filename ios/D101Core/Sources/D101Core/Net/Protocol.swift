@@ -1,6 +1,6 @@
 import Foundation
 
-public let roomProtocolVersion = 6
+public let roomProtocolVersion = 7
 
 public struct CheckExtra: Codable, Equatable, Sendable {
     public var advantage: Int
@@ -124,6 +124,70 @@ public struct ItemMsg: Codable, Equatable, Sendable {
     }
 }
 
+/// 改动线索墙，含义同 wall 动作。只能动自己看得见的卡。
+public struct WallMsg: Codable, Equatable, Sendable {
+    public var action: String
+    public var id: String?
+    public var kind: PinKind?
+    /// 线索或手书的编号
+    public var ref: String?
+    public var title: String?
+    public var text: String?
+    public var x: Int?
+    public var y: Int?
+    public var from: String?
+    public var to: String?
+    public var secret: Bool
+
+    public init(
+        action: String, id: String? = nil, kind: PinKind? = nil, ref: String? = nil, title: String? = nil, text: String? = nil,
+        x: Int? = nil, y: Int? = nil, from: String? = nil, to: String? = nil, secret: Bool = false
+    ) {
+        self.action = action; self.id = id; self.kind = kind; self.ref = ref; self.title = title; self.text = text
+        self.x = x; self.y = y; self.from = from; self.to = to; self.secret = secret
+    }
+
+    enum CodingKeys: String, CodingKey { case action, id, kind, ref, title, text, x, y, from, to, secret }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        action = try c.decode(String.self, forKey: .action)
+        id = try c.decodeIfPresent(String.self, forKey: .id)
+        kind = try c.decodeIfPresent(PinKind.self, forKey: .kind)
+        ref = try c.decodeIfPresent(String.self, forKey: .ref)
+        title = try c.decodeIfPresent(String.self, forKey: .title)
+        text = try c.decodeIfPresent(String.self, forKey: .text)
+        x = try c.decodeIfPresent(Int.self, forKey: .x)
+        y = try c.decodeIfPresent(Int.self, forKey: .y)
+        from = try c.decodeIfPresent(String.self, forKey: .from)
+        to = try c.decodeIfPresent(String.self, forKey: .to)
+        secret = try c.decodeIfPresent(Bool.self, forKey: .secret) ?? false
+    }
+
+    /// 换成 wall 动作的参数。
+    func toArgs(seatId: String) -> [String: JsonValue] {
+        var args: [String: JsonValue] = ["seat": .string(seatId), "action": .string(action), "secret": .bool(secret)]
+        let texts: [(String, String?)] = [("id", id), ("kind", kind?.rawValue), ("ref", ref), ("title", title), ("text", text), ("from", from), ("to", to)]
+        for (key, value) in texts {
+            if let value { args[key] = .string(value) }
+        }
+        if let x { args["x"] = .number(Double(x)) }
+        if let y { args["y"] = .number(Double(y)) }
+        return args
+    }
+}
+
+/// 正在进行的投票已有几人投过，共几人。
+public struct Ballots: Codable, Equatable, Sendable {
+    public let voteId: String
+    public let count: Int
+    public let total: Int
+
+    public init(voteId: String, count: Int, total: Int) {
+        self.voteId = voteId; self.count = count; self.total = total
+    }
+}
+
 public enum GuestMsg: Codable, Equatable, Sendable {
     case join(v: Int, code: String, name: String, token: String?, lastSeq: Int)
     case seat(seatId: String, character: Character?)
@@ -140,9 +204,14 @@ public enum GuestMsg: Codable, Equatable, Sendable {
     case token(to: String)
     /// 在地图上指一下某个格子
     case point(at: String)
+    case wall(WallMsg)
+    /// 按安全牌。旁观者也可以；房主不记录是谁
+    case safety(SafetyKind)
+    /// 投票，结束前可以改投
+    case ballot(voteId: String, option: Int)
 
     private enum Keys: String, CodingKey {
-        case t, v, code, name, token, lastSeq, seatId, character, channel, text, secret, skill, extra, expr, checkId, how, id, ok, ready, to, at
+        case t, v, code, name, token, lastSeq, seatId, character, channel, text, secret, skill, extra, expr, checkId, how, id, ok, ready, to, at, kind, voteId, option
     }
 
     public init(from decoder: Decoder) throws {
@@ -181,6 +250,12 @@ public enum GuestMsg: Codable, Equatable, Sendable {
             self = .token(to: try c.decode(String.self, forKey: .to))
         case "point":
             self = .point(at: try c.decode(String.self, forKey: .at))
+        case "wall":
+            self = .wall(try WallMsg(from: decoder))
+        case "safety":
+            self = .safety(try c.decode(SafetyKind.self, forKey: .kind))
+        case "ballot":
+            self = .ballot(voteId: try c.decode(String.self, forKey: .voteId), option: try c.decode(Int.self, forKey: .option))
         default:
             throw DecodingError.dataCorruptedError(forKey: .t, in: c, debugDescription: "未知的 GuestMsg 类型：\(t)")
         }
@@ -217,6 +292,13 @@ public enum GuestMsg: Codable, Equatable, Sendable {
             try c.encode("token", forKey: .t); try c.encode(to, forKey: .to)
         case .point(let at):
             try c.encode("point", forKey: .t); try c.encode(at, forKey: .at)
+        case .wall(let m):
+            try c.encode("wall", forKey: .t)
+            try m.encode(to: encoder)
+        case .safety(let k):
+            try c.encode("safety", forKey: .t); try c.encode(k, forKey: .kind)
+        case .ballot(let voteId, let option):
+            try c.encode("ballot", forKey: .t); try c.encode(voteId, forKey: .voteId); try c.encode(option, forKey: .option)
         }
     }
 }
@@ -234,10 +316,13 @@ public enum HostMsg: Codable, Equatable, Sendable {
     case ready([String])
     /// 有人在地图上指了某个格子，只显示几秒
     case point(name: String, at: String)
+    /// 现实时间的倒计时。发剩余秒数而不是时刻，各设备的钟不必一致。0 表示停止
+    case timer(title: String, seconds: Int)
+    case ballots(Ballots)
     case error(text: String)
 
     private enum Keys: String, CodingKey {
-        case t, reason, title, seats, system, seatId, token, from, events, busy, check, ready, draft, gate, id, text, name, at
+        case t, reason, title, seats, system, seatId, token, from, events, busy, check, ready, draft, gate, id, text, name, at, seconds
     }
 
     public init(from decoder: Decoder) throws {
@@ -272,6 +357,8 @@ public enum HostMsg: Codable, Equatable, Sendable {
         case "gateDone": self = .gateDone(id: try c.decode(String.self, forKey: .id))
         case "ready": self = .ready(try c.decode([String].self, forKey: .ready))
         case "point": self = .point(name: try c.decode(String.self, forKey: .name), at: try c.decode(String.self, forKey: .at))
+        case "timer": self = .timer(title: try c.decode(String.self, forKey: .title), seconds: try c.decode(Int.self, forKey: .seconds))
+        case "ballots": self = .ballots(try Ballots(from: decoder))
         case "error": self = .error(text: try c.decode(String.self, forKey: .text))
         default:
             throw DecodingError.dataCorruptedError(forKey: .t, in: c, debugDescription: "未知的 HostMsg 类型：\(t)")
@@ -297,6 +384,10 @@ public enum HostMsg: Codable, Equatable, Sendable {
         case .gateDone(let id): try c.encode("gateDone", forKey: .t); try c.encode(id, forKey: .id)
         case .ready(let r): try c.encode("ready", forKey: .t); try c.encode(r, forKey: .ready)
         case .point(let name, let at): try c.encode("point", forKey: .t); try c.encode(name, forKey: .name); try c.encode(at, forKey: .at)
+        case .timer(let title, let seconds): try c.encode("timer", forKey: .t); try c.encode(title, forKey: .title); try c.encode(seconds, forKey: .seconds)
+        case .ballots(let b):
+            try c.encode("ballots", forKey: .t)
+            try b.encode(to: encoder)
         case .error(let text): try c.encode("error", forKey: .t); try c.encode(text, forKey: .text)
         }
     }

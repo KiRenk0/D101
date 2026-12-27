@@ -380,6 +380,11 @@ public enum GameEventKind: Equatable, Sendable {
     case combat(CombatBody)
     case stash(StashBody)
     case map(MapBody)
+    case clock(ClockBody)
+    case draw(DrawBody)
+    case wall(WallBody)
+    case safety(SafetyKind)
+    case vote(VoteBody)
     case summary(Summary)
     case assistant(AssistantBody)
     case seat(SeatBody)
@@ -449,6 +454,21 @@ public struct GameEvent: Codable, Equatable, Sendable, Identifiable {
     public static func map(_ body: MapBody) -> GameEvent {
         GameEvent(.map(body), vis: .kp, by: Seat.kp)
     }
+    public static func clock(_ body: ClockBody, vis: Visibility = .public) -> GameEvent {
+        GameEvent(.clock(body), vis: vis, by: Seat.kp)
+    }
+    public static func draw(_ body: DrawBody, vis: Visibility = .public) -> GameEvent {
+        GameEvent(.draw(body), vis: vis, by: Seat.kp)
+    }
+    public static func wall(_ body: WallBody, vis: Visibility = .public) -> GameEvent {
+        GameEvent(.wall(body), vis: vis, by: Seat.kp)
+    }
+    public static func safety(_ kind: SafetyKind) -> GameEvent {
+        GameEvent(.safety(kind), vis: .public, by: Desk.anyone)
+    }
+    public static func vote(_ body: VoteBody) -> GameEvent {
+        GameEvent(.vote(body), vis: .public, by: Seat.kp)
+    }
     public static func summary(upToSeq: Int, text: String) -> GameEvent {
         GameEvent(.summary(Summary(upToSeq: upToSeq, text: text)), vis: .kp, by: Seat.kp)
     }
@@ -480,6 +500,7 @@ public struct GameEvent: Codable, Equatable, Sendable, Identifiable {
         case role
         case seat, removed
         case fromSeq
+        case kind
     }
 
     public init(from decoder: Decoder) throws {
@@ -570,6 +591,16 @@ public struct GameEvent: Codable, Equatable, Sendable, Identifiable {
             ))
         case "map":
             kind = .map(try MapBody(from: decoder))
+        case "clock":
+            kind = .clock(try ClockBody(from: decoder))
+        case "draw":
+            kind = .draw(try DrawBody(from: decoder))
+        case "wall":
+            kind = .wall(try WallBody(from: decoder))
+        case "safety":
+            kind = .safety(try c.decode(SafetyKind.self, forKey: .kind))
+        case "vote":
+            kind = .vote(try VoteBody(from: decoder))
         case "summary":
             kind = .summary(Summary(
                 upToSeq: try c.decode(Int.self, forKey: .upToSeq),
@@ -662,6 +693,21 @@ public struct GameEvent: Codable, Equatable, Sendable, Identifiable {
         case .map(let b):
             try c.encode("map", forKey: .type)
             try b.encode(to: encoder)
+        case .clock(let b):
+            try c.encode("clock", forKey: .type)
+            try b.encode(to: encoder)
+        case .draw(let b):
+            try c.encode("draw", forKey: .type)
+            try b.encode(to: encoder)
+        case .wall(let b):
+            try c.encode("wall", forKey: .type)
+            try b.encode(to: encoder)
+        case .safety(let k):
+            try c.encode("safety", forKey: .type)
+            try c.encode(k, forKey: .kind)
+        case .vote(let b):
+            try c.encode("vote", forKey: .type)
+            try b.encode(to: encoder)
         case .summary(let b):
             try c.encode("summary", forKey: .type)
             try c.encode(b.upToSeq, forKey: .upToSeq)
@@ -699,8 +745,17 @@ public struct GameState: Codable, Equatable, Sendable {
     public var maps: [MapState] = []
     /// 当前展开的地图编号；空串表示没有
     public var activeMap = ""
+    /// 进度钟，是否公开看可见范围
+    public var clocks: [Posted<GameClock>] = []
+    /// 线索墙上的卡和连线
+    public var pins: [Posted<WallPin>] = []
+    public var links: [Posted<WallLink>] = []
+    /// 有人按了“暂停”
+    public var paused = false
+    /// 正在进行的投票
+    public var vote: VoteBody?
 
-    // 地图由日志推出，不写进 JSON
+    // 地图和桌面由日志推出，不写进 JSON
     enum CodingKeys: String, CodingKey { case events, seats, status, scene, clues, combat, summary, lastSeq }
 
     public var board: MapState? { activeMap.isEmpty ? nil : maps.first { $0.map.id == activeMap } }
@@ -745,6 +800,12 @@ public enum GameLog {
         return out
     }
 
+    /// 编号相同的换成最新的，否则加在最后。
+    private static func put<T: Identifiable & Equatable & Sendable>(_ list: inout [Posted<T>], _ value: T, _ e: GameEvent) {
+        let item = Posted(value, vis: e.vis, by: e.by)
+        if let i = list.firstIndex(where: { $0.value.id == value.id }) { list[i] = item } else { list.append(item) }
+    }
+
     public static func replay(base: [Seat], log: [GameEvent]) -> GameState {
         let events = live(log)
         var seats = base
@@ -755,6 +816,11 @@ public enum GameLog {
         var summary: Summary? = nil
         var maps: [MapState] = []
         var active = ""
+        var clocks: [Posted<GameClock>] = []
+        var pins: [Posted<WallPin>] = []
+        var links: [Posted<WallLink>] = []
+        var paused = false
+        var vote: VoteBody? = nil
         for s in seats {
             if let ch = s.character { status[s.id] = Status.initial(ch) }
         }
@@ -776,6 +842,19 @@ public enum GameLog {
                 let i = maps.firstIndex { $0.map.id == b.mapId }
                 if let i { maps[i] = MapState.apply(maps[i], b) } else if b.map != nil { maps.append(MapState.apply(nil, b)) }
                 if b.active || b.mapId.isEmpty { active = b.mapId }
+            case .clock(let b):
+                if b.removed { clocks.removeAll { $0.value.id == b.clock.id } } else { put(&clocks, b.clock, e) }
+            case .wall(let b):
+                if let p = b.pin { put(&pins, p, e) }
+                if let l = b.link { put(&links, l, e) }
+                if let id = b.removed {
+                    pins.removeAll { $0.value.id == id }
+                    links.removeAll { $0.value.id == id || $0.value.touches(id) }
+                }
+            case .safety(let k):
+                if k == .pause { paused = true } else if k == .resume { paused = false }
+            case .vote(let b):
+                if b.open { vote = b } else if vote?.voteId == b.voteId { vote = nil }
             case .summary(let sm):
                 summary = sm
             case .seat(let sb):
@@ -793,7 +872,13 @@ public enum GameLog {
                 break
             }
         }
-        return GameState(events: events, seats: seats, status: status, scene: scene, clues: clues, combat: combat, summary: summary, lastSeq: log.last?.seq ?? 0, maps: maps, activeMap: active)
+        var state = GameState(events: events, seats: seats, status: status, scene: scene, clues: clues, combat: combat, summary: summary, lastSeq: log.last?.seq ?? 0, maps: maps, activeMap: active)
+        state.clocks = clocks
+        state.pins = pins
+        state.links = links
+        state.paused = paused
+        state.vote = vote
+        return state
     }
 
     public static func visible(_ log: [GameEvent], viewer: String) -> [GameEvent] {

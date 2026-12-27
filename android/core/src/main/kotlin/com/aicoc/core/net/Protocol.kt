@@ -4,7 +4,9 @@ import com.aicoc.core.BagItem
 import com.aicoc.core.Channel
 import com.aicoc.core.Character
 import com.aicoc.core.GameEvent
+import com.aicoc.core.PinKind
 import com.aicoc.core.RuleSystem
+import com.aicoc.core.SafetyKind
 import com.aicoc.core.Seat
 import com.aicoc.core.engine.Draft
 import kotlinx.serialization.SerialName
@@ -19,7 +21,7 @@ import java.net.URLDecoder
 
 // 与 Windows 端通用的联机消息。改动这里要同时改 C# 版，并提高 PROTOCOL_VERSION。
 
-const val PROTOCOL_VERSION = 6
+const val PROTOCOL_VERSION = 7
 
 @Serializable
 @JsonClassDiscriminator("t")
@@ -84,6 +86,37 @@ data class TokenMsg(val to: String) : GuestMsg
 @Serializable
 @SerialName("point")
 data class PointMsg(val at: String) : GuestMsg
+
+/**
+ * 改动线索墙，含义同 wall 动作。只能动自己看得见的卡。
+ * @param ref 线索或手书的编号
+ */
+@Serializable
+@SerialName("wall")
+data class WallMsg(
+    val action: String, val id: String? = null, val kind: PinKind? = null, val ref: String? = null, val title: String? = null, val text: String? = null,
+    val x: Int? = null, val y: Int? = null, val from: String? = null, val to: String? = null, val secret: Boolean = false,
+) : GuestMsg {
+    /** 换成 wall 动作的参数。 */
+    internal fun toArgs(seatId: String): JsonObject = buildJsonObject {
+        put("seat", seatId)
+        put("action", action)
+        put("secret", secret)
+        for ((key, value) in listOf("id" to id, "kind" to kind?.name, "ref" to ref, "title" to title, "text" to text, "from" to from, "to" to to)) if (value != null) put(key, value)
+        x?.let { put("x", it) }
+        y?.let { put("y", it) }
+    }
+}
+
+/** 按安全牌。旁观者也可以；房主不记录是谁。 */
+@Serializable
+@SerialName("safety")
+data class SafetyMsg(val kind: SafetyKind) : GuestMsg
+
+/** 投票，结束前可以改投。 */
+@Serializable
+@SerialName("ballot")
+data class BallotMsg(val voteId: String, val option: Int) : GuestMsg
 
 /**
  * 整理自己的物品。含义同 move_item 动作，但不能凭空增加物品或改动名称和数量。
@@ -193,6 +226,16 @@ data class ReadyStateMsg(val ready: List<String>) : HostMsg
 @Serializable
 @SerialName("point")
 data class PointedMsg(val name: String, val at: String) : HostMsg
+
+/** 现实时间的倒计时。发剩余秒数而不是时刻，各设备的钟不必一致。0 表示停止。 */
+@Serializable
+@SerialName("timer")
+data class TimerMsg(val title: String, val seconds: Int) : HostMsg
+
+/** 正在进行的投票已有几人投过，共几人。 */
+@Serializable
+@SerialName("ballots")
+data class BallotsMsg(val voteId: String, val count: Int, val total: Int) : HostMsg
 
 @Serializable
 @SerialName("error")

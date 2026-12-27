@@ -193,6 +193,22 @@ public struct MapPoint: Equatable, Sendable {
     public let cell: Cell
 }
 
+/// 现实时间的倒计时。endsAt 按本机时间计（毫秒）；开机计时在手机休眠时会停，不能用。
+public struct Countdown: Equatable, Sendable {
+    public let title: String
+    public let total: Int
+    public let endsAt: Int64
+
+    init(title: String, seconds: Int) {
+        self.title = title
+        total = seconds
+        endsAt = Store.nowMs() + Int64(seconds) * 1000
+    }
+
+    /// 剩余秒数
+    public var left: Int { Int(max(0, (endsAt - Store.nowMs() + 999) / 1000)) }
+}
+
 /// 跑团界面统一抽象（不区分本机主持与加入房间）。
 @MainActor
 public protocol GameTable: AnyObject {
@@ -234,6 +250,18 @@ public protocol GameTable: AnyObject {
     func point(at: String) throws
     /// 有人刚指过的格子
     var pointed: MapPoint? { get }
+    /// 改动线索墙
+    func wall(seatId: String, _ m: WallMsg) async throws
+    /// 按安全牌：立刻停止生成，记录里不写是谁
+    func safety(_ kind: SafetyKind) async throws
+    /// 投票，结束前可以改投
+    func cast(seatId: String, voteId: String, option: Int) async throws
+    /// 本机座位投过什么，只在本机显示
+    func castBy(voteId: String, seatId: String) -> Int?
+    /// 这次投票已投几人、共几人；没有投票时为空
+    var ballots: Ballots? { get }
+    /// 现实时间的倒计时；没有时为空
+    var timer: Countdown? { get }
     func answer(gateId: String, ok: Bool)
     func close()
 }
@@ -253,6 +281,7 @@ public final class HostTable: ObservableObject, GameTable, Gates {
     @Published public var noticeText: String?
     @Published public private(set) var pointed: MapPoint?
     @Published public private(set) var joins: [JoinRequest] = []
+    @Published public private(set) var timer: Countdown?
     @Published public private(set) var roomRevision: Int = 0
 
     public private(set) var game: Game
@@ -271,6 +300,10 @@ public final class HostTable: ObservableObject, GameTable, Gates {
     private var ideasNow: (seatId: String, lastSeq: Int, items: [String])?
     private var pendingUsage: [(String, LlmProfile, TokenUsage)] = []
     private var readySet: [String] = []
+    /// 选票只在内存里，结束前谁也看不到
+    private var votes: [String: Int] = [:]
+    private var votesOf = ""
+    private var own: [String: Int] = [:]
     private var roomServer: RoomServer?
     private var roomHost: RoomHost?
     private var roomBeacon: RoomBeacon?
@@ -326,7 +359,8 @@ public final class HostTable: ObservableObject, GameTable, Gates {
             },
             system: game.system,
             campaignContext: campaign?.toContext() ?? "",
-            picture: { [weak self] s in await self?.services.drawPicture?(s) }
+            picture: { [weak self] s in await self?.services.drawPicture?(s) },
+            safety: game.limits
         ))
     }
 
@@ -335,7 +369,7 @@ public final class HostTable: ObservableObject, GameTable, Gates {
         let mod = game.moduleId.flatMap { services.store.book($0) }
         let books = game.bookIds.compactMap { services.store.book($0) }
         let camp = game.campaignId.flatMap { services.store.campaign($0) }
-        return HostTable(services: services, game: game, library: Library(module: mod, books: books), log: services.store.log(gameId), campaign: camp)
+        return HostTable(services: services, game: game, library: Library(module: mod, books: books, tables: (game.tableIds ?? []).compactMap { services.store.table($0) }), log: services.store.log(gameId), campaign: camp)
     }
 
     private func syncBeacon() {
@@ -492,7 +526,7 @@ public final class HostTable: ObservableObject, GameTable, Gates {
         }
         roomHost?.readyChanged(readySet)
         bump(logChanged: false)
-        if aiKp && !busy {
+        if aiKp && !busy && !session.state.paused {
             let targets = readyTargets
             if targets.count >= 2 && targets.allSatisfy({ readySet.contains($0) }) {
                 try await runTurnLoop()
@@ -517,10 +551,14 @@ public final class HostTable: ObservableObject, GameTable, Gates {
 
     public func confirmRoll(seat: Seat, what: String) async throws {
         _ = await gate(seat: seat, kind: .roll, text: what)
+        // 等的时候按了停止，就不再掷
+        try Task.checkCancellation()
     }
 
     public func offerLuck(seat: Seat, result: CheckResult, cost: Int) async throws -> Bool {
-        await gate(seat: seat, kind: .luck, text: "掷出 \(result.roll.value)，差 \(cost) 点", cost: cost)
+        let ok = await gate(seat: seat, kind: .luck, text: "掷出 \(result.roll.value)，差 \(cost) 点", cost: cost)
+        try Task.checkCancellation()
+        return ok
     }
 
     public func answer(gateId: String, ok: Bool) {
@@ -534,7 +572,7 @@ public final class HostTable: ObservableObject, GameTable, Gates {
     // MARK: - 回合控制
     private var aiKp: Bool { session.state.seat(Seat.kp)?.control == .ai }
     private var autoRun: Bool {
-        aiKp && !busy && session.state.investigators.filter { $0.control != .ai }.count == 1
+        aiKp && !busy && !session.state.paused && session.state.investigators.filter { $0.control != .ai }.count == 1
     }
 
     public var mates: [Seat] {
@@ -552,8 +590,10 @@ public final class HostTable: ObservableObject, GameTable, Gates {
         return mates.first(where: { $0.id == sid })
     }
 
-    private func work(_ body: @escaping () async throws -> Void) async throws {
+    /// - Parameter aside: 不推进剧情的事，暂停时也可以用
+    private func work(aside: Bool = false, _ body: @escaping () async throws -> Void) async throws {
         if busy { throw CocError("上一轮还在进行中") }
+        if session.state.paused && !aside { throw CocError("现在是暂停状态，点“继续”后再往下玩") }
         readySet.removeAll()
         roomHost?.readyChanged([])
         working = true
@@ -579,12 +619,12 @@ public final class HostTable: ObservableObject, GameTable, Gates {
         } catch let e as LlmError {
             if e.kind != .aborted {
                 lastError = TurnError(message: e.message, model: lastModel)
-                retryAction = { [weak self] in try await self?.work(body) }
+                retryAction = { [weak self] in try await self?.work(aside: aside, body) }
             }
             throw e
         } catch let e as CocError {
             lastError = TurnError(message: e.message, model: lastModel)
-            retryAction = { [weak self] in try await self?.work(body) }
+            retryAction = { [weak self] in try await self?.work(aside: aside, body) }
             throw e
         }
     }
@@ -663,20 +703,29 @@ public final class HostTable: ObservableObject, GameTable, Gates {
     }
 
     public func ask(_ question: String) async throws {
-        try await work { [self] in try await self.session.ask(question) }
+        try await work(aside: true) { [self] in try await self.session.ask(question) }
     }
 
-    public func stop() { session.stop() }
+    public func stop() {
+        guard session.busy else { return }
+        session.stop()
+        // 正在等掷骰确认时也要停得下来
+        let pending = waiting
+        waiting.removeAll()
+        for (_, cont) in pending { cont.resume(returning: false) }
+        roomHost?.releaseGates()
+    }
 
     public var canRewrite: Bool {
-        guard !busy, aiKp, let last = session.state.events.last else { return false }
+        guard !busy, aiKp, let last = session.state.events.last(where: { !Desk.aside($0) }) else { return false }
         if case .message(let m) = last.kind { return last.by == Seat.kp && m.channel != .ooc }
         return false
     }
 
     public func rewrite() async throws {
         if busy { throw CocError("上一轮还在进行中") }
-        let events = session.state.events
+        // 贴便签、投票这类事不打断叙述
+        let events = session.state.events.filter { !Desk.aside($0) }
         var i = events.count - 1
         while i >= 0 {
             if case .message(let m) = events[i].kind, events[i].by == Seat.kp && m.channel != .ooc {
@@ -704,7 +753,7 @@ public final class HostTable: ObservableObject, GameTable, Gates {
         })?.seq ?? 0
         if let first = events.first(where: {
             if case .seat = $0.kind { return false }
-            return $0.seq > lastNonKp
+            return $0.seq > lastNonKp && !Desk.aside($0)
         }) {
             try await session.retractFrom(seq: first.seq)
         }
@@ -725,14 +774,21 @@ public final class HostTable: ObservableObject, GameTable, Gates {
         next.models = updated.models
         next.house = updated.house
         next.campaignId = updated.campaignId
+        next.tableIds = (updated.tableIds?.isEmpty == false) ? updated.tableIds : nil
+        func limit(_ s: String?) -> String? {
+            let t = String((s ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(1000))
+            return t.isEmpty ? nil : t
+        }
+        next.lines = limit(updated.lines)
+        next.veils = limit(updated.veils)
         try services.store.save(next)
         let mod = next.moduleId.flatMap { services.store.book($0) }
         let books = next.bookIds.compactMap { services.store.book($0) }
         let camp = next.campaignId.flatMap { services.store.campaign($0) }
         game = next
-        library = Library(module: mod, books: books)
+        library = Library(module: mod, books: books, tables: (next.tableIds ?? []).compactMap { services.store.table($0) })
         campaign = camp
-        session.updateConfig(library: library, house: next.house, campaignContext: camp?.toContext() ?? "")
+        session.updateConfig(library: library, house: next.house, campaignContext: camp?.toContext() ?? "", safety: next.limits)
         lastError = nil
         bump(logChanged: true)
     }
@@ -788,6 +844,102 @@ public final class HostTable: ObservableObject, GameTable, Gates {
         guard let old = session.state.seats.first(where: { $0.id == seatId }) else { throw CocError("找不到这个座位") }
         roomHost?.release(seatId: seatId)
         try await session.setSeat(old, removed: true)
+    }
+
+    // MARK: - 桌面工具
+    public func wall(seatId: String, _ m: WallMsg) async throws {
+        try await session.act(name: "wall", args: m.toArgs(seatId: seatId), by: seatId)
+    }
+
+    public func safety(_ kind: SafetyKind) async throws {
+        if kind == .resume {
+            try await session.safety(kind)
+            return
+        }
+        while busy {
+            // 可能正好在两段生成之间，所以一直请求到真的停下
+            stop()
+            try? await Task.sleep(nanoseconds: 30_000_000)
+        }
+        try await session.safety(kind)
+        // AI 主持时直接换方向，不用再有人开口
+        if kind == .pause || !aiKp || busy || session.state.paused { return }
+        let hint = kind == .skip
+            ? "有人按了“跳过”。不要描述被跳过的内容，直接从之后的场景接着讲。"
+            : "有人按了“淡化”。用一两句话把当前内容带过，然后接着往下讲。"
+        try await work { [self] in
+            if try await self.session.kpTurn(hint: hint) {
+                self.noticeText = "这段叙述因为长度上限被截断，可以在设置里调大“最大输出”"
+            }
+        }
+    }
+
+    public func startTimer(title: String, seconds: Int) throws {
+        let t = String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
+        guard (1...86_400).contains(seconds) else { throw CocError("倒计时应在 1 秒到 24 小时之间") }
+        let made = Countdown(title: t.isEmpty ? "倒计时" : t, seconds: seconds)
+        timer = made
+        roomHost?.deskChanged(.timer(title: made.title, seconds: seconds))
+        bump(logChanged: false)
+    }
+
+    public func stopTimer() {
+        timer = nil
+        roomHost?.deskChanged(.timer(title: "", seconds: 0))
+        bump(logChanged: false)
+    }
+
+    /// 能投票的人就是 readyTargets：真人玩家。AI 队友和旁观者不投。
+    public var ballots: Ballots? {
+        guard let v = session.state.vote else { return nil }
+        return Ballots(voteId: v.voteId, count: votesOf == v.voteId ? votes.count : 0, total: readyTargets.count)
+    }
+
+    public func castBy(voteId: String, seatId: String) -> Int? { own["\(voteId)|\(seatId)"] }
+
+    public func startVote(title: String, options: [String]) async throws {
+        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        var list: [String] = []
+        for o in options.map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) }) where !o.isEmpty && !list.contains(o) { list.append(o) }
+        guard (1...80).contains(t.count) else { throw CocError("请写明要投票决定什么（1–80 字）") }
+        guard (2...8).contains(list.count), list.allSatisfy({ $0.count <= 40 }) else { throw CocError("需要 2–8 个不同的选项，每个最多 40 字") }
+        if session.state.vote != nil { throw CocError("上一次投票还没有结束") }
+        if readyTargets.isEmpty { throw CocError("没有可以投票的真人玩家") }
+        try await session.vote(VoteBody(voteId: CocChars.newId(), title: t, options: list))
+        ballotsChanged()
+    }
+
+    public func cast(seatId: String, voteId: String, option: Int) async throws {
+        guard let v = session.state.vote, v.voteId == voteId else { throw CocError("这次投票已经结束") }
+        let voters = readyTargets
+        guard voters.contains(seatId) else { throw CocError("只有真人玩家可以投票") }
+        guard v.options.indices.contains(option) else { throw CocError("没有这个选项") }
+        // 重开软件后内存里没有选票，需要大家重新投
+        if votesOf != voteId { votes.removeAll() }
+        votesOf = voteId
+        votes[seatId] = option
+        if mine.contains(seatId) { own["\(voteId)|\(seatId)"] = option }
+        ballotsChanged()
+        // 人到齐就公布，不用再点一次
+        if voters.allSatisfy({ votes[$0] != nil }) { try await endVote() }
+    }
+
+    /// - Parameter cancel: 作废，不公布票数
+    public func endVote(cancel: Bool = false) async throws {
+        guard var v = session.state.vote else { return }
+        let all = votesOf == v.voteId ? votes : [:]
+        let voters = readyTargets
+        if cancel { v.cancelled = true } else {
+            // 中途离场的人不计票
+            v.counts = v.options.indices.map { i in all.filter { $0.value == i && voters.contains($0.key) }.count }
+        }
+        try await session.vote(v)
+        votes.removeAll()
+    }
+
+    private func ballotsChanged() {
+        if let b = ballots { roomHost?.deskChanged(.ballots(b)) }
+        bump(logChanged: false)
     }
 
     // MARK: - 局域网房主
@@ -890,6 +1042,13 @@ public final class HostTable: ObservableObject, GameTable, Gates {
                 }
                 self.roomRevision += 1
                 self.bump(logChanged: false)
+            },
+            desk: { [weak self] in
+                guard let self else { return [] }
+                var out: [HostMsg] = []
+                if let t = self.timer, t.left > 0 { out.append(.timer(title: t.title, seconds: t.left)) }
+                if let b = self.ballots { out.append(.ballots(b)) }
+                return out
             }
         ))
         self.roomHost = host
@@ -954,6 +1113,13 @@ public final class HostTable: ObservableObject, GameTable, Gates {
             try await item(seatId: seatId, next)
         case .token(let to):
             try await stepToken(seatId: seatId, to: to)
+        case .wall(let m):
+            try await wall(seatId: seatId, m)
+        case .safety(let kind):
+            // 座位编号到此为止，不再往下传
+            try await safety(kind)
+        case .ballot(let voteId, let option):
+            try await cast(seatId: seatId, voteId: voteId, option: option)
         case .point(let at):
             try show(session.state.seat(seatId)?.displayName ?? "", at)
         case .say(let ch, let text, let secret):
@@ -1054,7 +1220,7 @@ public final class HostTable: ObservableObject, GameTable, Gates {
         let p = try services.profileFor(.player, game: game)
         let seq = state.lastSeq
         let limits = Limits(context: p.contextTokens, output: min(p.maxTokens, p.contextTokens / 3))
-        let req = Prompts.ideas(seats: state.seats, log: session.log, seatId: seatId, limits: limits, system: game.system, shared: mine.count > 1, avoid: ideasFor(seatId))
+        let req = Prompts.ideas(seats: state.seats, log: session.log, seatId: seatId, limits: limits, system: game.system, shared: mine.count > 1, avoid: ideasFor(seatId), safety: game.limits)
         let task = Task { @MainActor () throws -> String in
             var used: [(LlmProfile, TokenUsage)] = []
             let res = try await self.services.chatTracked(
@@ -1181,6 +1347,8 @@ public final class GuestTable: ObservableObject, GameTable {
     private var cachedView: TableView?
     private var lastLogCount = -1
     private var lastSeats: [Seat] = []
+    private var own: [String: Int] = [:]
+    @Published public private(set) var timer: Countdown?
 
     public init(services: Services, info: JoinInfo, retryMs: Int = 1000) {
         self.services = services
@@ -1196,6 +1364,9 @@ public final class GuestTable: ObservableObject, GameTable {
         self.guest.onPoint = { [weak self] name, at in
             guard let self, let cell = try? Cell.parse(at) else { return }
             self.pointed = MapPoint(id: (self.pointed?.id ?? 0) + 1, name: name, cell: cell)
+        }
+        self.guest.onTimer = { [weak self] title, seconds in
+            self?.timer = seconds > 0 ? Countdown(title: title, seconds: seconds) : nil
         }
     }
 
@@ -1274,6 +1445,15 @@ public final class GuestTable: ObservableObject, GameTable {
     public func item(seatId: String, _ m: ItemMsg) async throws { try guest.act(.item(m)) }
     public func stepToken(seatId: String, to: String) async throws { try guest.act(.token(to: to)) }
     public func point(at: String) throws { try guest.act(.point(at: at)) }
+    public func wall(seatId: String, _ m: WallMsg) async throws { try guest.act(.wall(m)) }
+    public func safety(_ kind: SafetyKind) async throws { try guest.act(.safety(kind)) }
+    public func cast(seatId: String, voteId: String, option: Int) async throws {
+        try guest.act(.ballot(voteId: voteId, option: option))
+        own["\(voteId)|\(seatId)"] = option
+        version += 1
+    }
+    public func castBy(voteId: String, seatId: String) -> Int? { own["\(voteId)|\(seatId)"] }
+    public var ballots: Ballots? { guest.ballots.flatMap { $0.voteId == view.state.vote?.voteId ? $0 : nil } }
     public func answer(gateId: String, ok: Bool) { try? guest.answer(id: gateId, ok: ok) }
     public func close() { guest.close() }
 }

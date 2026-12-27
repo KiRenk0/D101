@@ -9,6 +9,7 @@ import com.aicoc.core.Control
 import com.aicoc.core.GameEvent
 import com.aicoc.core.GameLog
 import com.aicoc.core.RuleSystem
+import com.aicoc.core.SafetyKind
 import com.aicoc.core.Seat
 import com.aicoc.core.engine.Draft
 import com.aicoc.core.json
@@ -50,6 +51,8 @@ class RoomHostOptions(
     val ready: () -> List<String> = { emptyList() },
     val onReady: suspend (String, Boolean) -> Unit = { _, _ -> },
     val changed: () -> Unit = {},
+    /** 新入座的人需要补发的倒计时和投票人数 */
+    val desk: () -> List<HostMsg> = { emptyList() },
 )
 
 /** 房主一侧的逻辑：鉴权、入座、旁观、准备、按可见范围分发。所有方法都在同一线程调用。 */
@@ -126,6 +129,10 @@ class RoomHost(private val o: RoomHostOptions) {
                 m.action in ItemMsg.allowed && filled(m.item, 210) && (m.count == null || m.count in 1..Backpack.MAX_COUNT) && (m.to?.length ?: 0) <= 80 &&
                     (m.container?.length ?: 0) <= 210 && (m.action == "edit") == (m.detail != null) && (m.detail == null || Backpack.valid(m.detail)),
             )
+            is WallMsg -> need(
+                m.action.length <= 20 && listOf(m.id, m.ref, m.title, m.from, m.to).all { (it?.length ?: 0) <= 80 } && (m.text?.length ?: 0) <= 500,
+            )
+            is SafetyMsg, is BallotMsg -> Unit
             is TokenMsg -> Cell.parse(m.to)
             is PointMsg -> Cell.parse(m.at)
             is AnswerMsg, AdvanceMsg, SpectateMsg, is ReadyMsg -> Unit
@@ -151,11 +158,16 @@ class RoomHost(private val o: RoomHostOptions) {
                     if (c.seatId == Seat.SPECTATOR) send(id, ErrorMsg("旁观者只能观看，不能操作"))
                     else gates[m.id]?.takeIf { it.info.seatId == c.seatId }?.done?.invoke(m.ok)
                 }
+                // 安全牌人人可按，包括旁观者；“继续”留给在座的人
+                m is SafetyMsg && c.stage == Stage.Seated -> {
+                    if (c.seatId == Seat.SPECTATOR && m.kind == SafetyKind.Resume) send(id, ErrorMsg("由在座的玩家决定何时继续"))
+                    else o.act(c.seatId, m)
+                }
                 m is ReadyMsg && c.stage == Stage.Seated -> {
                     if (c.seatId == Seat.SPECTATOR) send(id, ErrorMsg("旁观者只能观看，不能操作"))
                     else o.onReady(c.seatId, m.ready)
                 }
-                (m is SayMsg || m is CheckMsg || m is RollMsg || m is PushMsg || m is AdvanceMsg || m is ItemMsg || m is TokenMsg || m is PointMsg) && c.stage == Stage.Seated -> {
+                (m is SayMsg || m is CheckMsg || m is RollMsg || m is PushMsg || m is AdvanceMsg || m is ItemMsg || m is TokenMsg || m is PointMsg || m is WallMsg || m is BallotMsg) && c.stage == Stage.Seated -> {
                     if (c.seatId == Seat.SPECTATOR) send(id, ErrorMsg("旁观者只能观看，不能操作"))
                     else o.act(c.seatId, m)
                 }
@@ -246,6 +258,7 @@ class RoomHost(private val o: RoomHostOptions) {
         if (seatId != Seat.SPECTATOR) {
             gates.values.filter { it.info.seatId == seatId }.forEach { send(id, GateMsg(it.info)) }
         }
+        o.desk().forEach { send(id, it) }
         o.changed()
     }
 
@@ -270,6 +283,8 @@ class RoomHost(private val o: RoomHostOptions) {
     fun draftChanged(d: Draft?) {
         if (d?.private != true) broadcast(DraftMsg(d))
     }
+
+    fun deskChanged(m: HostMsg) = broadcast(m)
 
     fun point(name: String, at: String) = broadcast(PointedMsg(name, at))
 

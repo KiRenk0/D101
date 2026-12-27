@@ -22,7 +22,7 @@ public struct JoinInfo: Codable, Equatable, Sendable {
     }
 }
 
-/// 局域网加入者客户端（使用系统 `URLSessionWebSocketTask`，支持自动重连与 Protocol v4）。
+/// 局域网加入者客户端（使用系统 `URLSessionWebSocketTask`，支持自动重连）。
 @MainActor
 public final class RoomGuest: ObservableObject {
     @Published public private(set) var status: GuestStatus = .connecting
@@ -38,6 +38,7 @@ public final class RoomGuest: ObservableObject {
     @Published public private(set) var busy: Bool = false
     @Published public private(set) var ready: [String] = []
     @Published public private(set) var gates: [GateInfo] = []
+    @Published public private(set) var ballots: Ballots?
 
     public private(set) var token: String?
     public let info: JoinInfo
@@ -46,6 +47,8 @@ public final class RoomGuest: ObservableObject {
     public var onChanged: (() -> Void)?
     /// 有人在地图上指了某个格子：名字和坐标
     public var onPoint: ((String, String) -> Void)?
+    /// 倒计时：标题和剩余秒数，0 表示停止
+    public var onTimer: ((String, Int) -> Void)?
 
     private var ws: URLSessionWebSocketTask?
     private var session: URLSession?
@@ -176,6 +179,10 @@ public final class RoomGuest: ObservableObject {
             onFailed?(text)
         case .point(let name, let at):
             onPoint?(name, at)
+        case .timer(let title, let seconds):
+            onTimer?(title, seconds)
+        case .ballots(let b):
+            ballots = b
         }
         onChanged?()
     }

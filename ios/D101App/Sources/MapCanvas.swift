@@ -181,15 +181,49 @@ struct MapRoute {
     let good: Bool
 }
 
-/// 地图的缩放位置和正在进行的操作。
+/// 可缩放画布的位置，地图和线索墙共用。
 @MainActor
-final class MapStage: ObservableObject {
-    /// 每格几点，与左上角的位置
+class ZoomStage: ObservableObject {
+    private let least: CGFloat
+    private let most: CGFloat
+    /// 每单位几点，与左上角的位置
     @Published var scale: CGFloat = 0
     @Published var origin: CGPoint = .zero
     /// 用户还没有自己缩放或平移，画布变化时继续显示整张地图
     @Published var auto = true
     @Published var selected: String?
+
+    init(least: CGFloat, most: CGFloat) {
+        self.least = least
+        self.most = most
+    }
+
+    /// 放弃正在进行的操作
+    func clear() {}
+
+    func zoom(_ by: CGFloat, _ at: CGPoint) {
+        guard scale > 0 else { return }
+        let next = min(most, max(least, scale * by))
+        let k = next / scale
+        origin = CGPoint(x: at.x - (at.x - origin.x) * k, y: at.y - (at.y - origin.y) * k)
+        scale = next
+        auto = false
+    }
+
+    func pan(_ d: CGPoint) {
+        origin = CGPoint(x: origin.x + d.x, y: origin.y + d.y)
+        auto = false
+    }
+
+    /// 换算成画布里的单位，可以带小数
+    func toMap(_ p: CGPoint) -> CGPoint {
+        scale > 0 ? CGPoint(x: (p.x - origin.x) / scale, y: (p.y - origin.y) / scale) : CGPoint(x: -1, y: -1)
+    }
+}
+
+/// 地图的缩放位置和正在进行的操作，每格为一个单位。
+@MainActor
+final class MapStage: ZoomStage {
     @Published var highlight: Set<Cell> = []
     @Published var route: MapRoute?
     /// 正在画的矩形
@@ -197,7 +231,9 @@ final class MapStage: ObservableObject {
     @Published var ping: MapPoint?
     private var size: CGSize = .zero
 
-    func clear() {
+    init() { super.init(least: 4, most: 120) }
+
+    override func clear() {
         highlight = []
         route = nil
         box = nil
@@ -215,25 +251,6 @@ final class MapStage: ObservableObject {
         size = next
         if auto || scale <= 0 { fit(next, m) }
     }
-
-    func zoom(_ by: CGFloat, _ at: CGPoint) {
-        guard scale > 0 else { return }
-        let next = min(120, max(4, scale * by))
-        let k = next / scale
-        origin = CGPoint(x: at.x - (at.x - origin.x) * k, y: at.y - (at.y - origin.y) * k)
-        scale = next
-        auto = false
-    }
-
-    func pan(_ d: CGPoint) {
-        origin = CGPoint(x: origin.x + d.x, y: origin.y + d.y)
-        auto = false
-    }
-
-    /// 换算成以格为单位的坐标，可以带小数
-    func toMap(_ p: CGPoint) -> CGPoint {
-        scale > 0 ? CGPoint(x: (p.x - origin.x) / scale, y: (p.y - origin.y) / scale) : CGPoint(x: -1, y: -1)
-    }
 }
 
 func cellAt(_ p: CGPoint) -> Cell { Cell(Int(p.x.rounded(.down)), Int(p.y.rounded(.down))) }
@@ -242,8 +259,8 @@ func cellAt(_ p: CGPoint) -> Cell { Cell(Int(p.x.rounded(.down)), Int(p.y.rounde
 
 /// 单指操作交给使用者，没有接手时平移；双指缩放和平移。
 struct MapTouch: UIViewRepresentable {
-    let stage: MapStage
-    /// 按下并开始操作时调用，坐标以格为单位，返回 true 表示接手
+    let stage: ZoomStage
+    /// 按下并开始操作时调用，坐标已换算成画布里的单位，返回 true 表示接手
     let grab: (CGPoint) -> Bool
     let drag: (CGPoint) -> Void
     let drop: (CGPoint) -> Void

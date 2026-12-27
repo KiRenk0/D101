@@ -1,4 +1,3 @@
-using System.Windows.Input;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -13,21 +12,15 @@ internal sealed record TokenLook(string Color, bool Current, bool Down, double? 
 /// 地图画布：底图、墙、迷雾画在底层，棋子和路线画在上层，拖动时只重画上层。
 /// 只负责显示和换算坐标，做什么由使用者通过事件决定。
 /// </summary>
-internal sealed class MapCanvas : FrameworkElement
+internal sealed class MapCanvas : ZoomCanvas
 {
     /// <summary>画布内部的单位：每格 40</summary>
     public const double Unit = 40;
 
-    private readonly VisualCollection _layers;
-    private readonly DrawingVisual _base = new(), _top = new();
-    private readonly MatrixTransform _view = new();
     /// <summary>解码过的小图。内容也要对上，换底图后才不会沿用旧图</summary>
     private readonly Dictionary<string, (string Data, BitmapImage? Image)> _tiles = [];
     private string _head = "";
     private MapState? _state;
-    /// <summary>用户还没有自己缩放或平移，画布变大变小时继续显示整张地图</summary>
-    private bool _auto = true;
-    private Point? _pan;
     private (string Name, Cell At)? _ping;
     private readonly DispatcherTimer _pingTimer = new() { Interval = TimeSpan.FromSeconds(4) };
 
@@ -40,11 +33,6 @@ internal sealed class MapCanvas : FrameworkElement
     public (Cell From, IReadOnlyList<Cell> Cells, string Text, bool Good)? Route { get; set; }
     /// <summary>正在画的矩形，用于编辑和揭开迷雾</summary>
     public (Cell A, Cell B)? Box { get; set; }
-
-    /// <summary>按下、拖动和松开，坐标为格子（可以带小数，用来判断靠近哪条边）</summary>
-    public event Action<Point>? Pressed, Dragged, Released;
-    /// <summary>返回 true 表示这次按下由使用者处理，否则用来平移画面</summary>
-    public Func<Point, bool>? Grab { get; set; }
 
     public MapState? State
     {
@@ -59,27 +47,19 @@ internal sealed class MapCanvas : FrameworkElement
                 _tiles.Clear();
                 _head = value.TileHead;
             }
-            if (other) _auto = true;
             DrawBase();
             DrawTop();
-            if (other) Fit();
+            if (other) ResetView();
         }
     }
 
+    /// <summary>坐标以格为单位，可以带小数，用来判断靠近哪条边</summary>
+    protected override double Step => Unit;
+    protected override Rect? Extent => _state is { Map: { Width: > 0 } m } ? new(-Unit / 2, -Unit / 2, (m.Width + 1) * Unit, (m.Height + 1) * Unit) : null;
+
     public MapCanvas()
     {
-        _layers = new(this) { _base, _top };
-        _base.Transform = _top.Transform = _view;
-        RenderOptions.SetBitmapScalingMode(_base, BitmapScalingMode.LowQuality);
-        ClipToBounds = true;
-        Focusable = true;
-        FocusVisualStyle = null;
-        SizeChanged += (_, _) =>
-        {
-            if (_auto) Fit();
-        };
-        Theme.Changed += Redraw;
-        Unloaded += (_, _) => Theme.Changed -= Redraw;
+        RenderOptions.SetBitmapScalingMode(Base, BitmapScalingMode.LowQuality);
         _pingTimer.Tick += (_, _) =>
         {
             _pingTimer.Stop();
@@ -88,110 +68,11 @@ internal sealed class MapCanvas : FrameworkElement
         };
     }
 
-    protected override int VisualChildrenCount => _layers.Count;
-    protected override Visual GetVisualChild(int index) => _layers[index];
-    protected override void OnRender(DrawingContext dc) => dc.DrawRectangle(Res("Panel2"), null, new(0, 0, ActualWidth, ActualHeight));
-
-    private static Brush Res(string key) => (Brush)Application.Current.Resources[$"Coc.{key}"];
-    private static Brush Fade(string key, double opacity)
-    {
-        var b = Res(key).Clone();
-        b.Opacity = opacity;
-        return b;
-    }
     private static Brush Shade(byte alpha) => new SolidColorBrush(Color.FromArgb(alpha, 12, 12, 16));
 
-    private void Redraw()
-    {
-        InvalidateVisual();
-        DrawBase();
-        DrawTop();
-    }
-
-    // ---------- 缩放 ----------
-
-    public void Fit()
-    {
-        if (_state is not { } s || ActualWidth < 40 || ActualHeight < 40) return;
-        var k = Math.Min(ActualWidth / ((s.Map.Width + 1) * Unit), ActualHeight / ((s.Map.Height + 1) * Unit));
-        _view.Matrix = new(k, 0, 0, k, (ActualWidth - s.Map.Width * Unit * k) / 2, (ActualHeight - s.Map.Height * Unit * k) / 2);
-        _auto = true;
-    }
-
-    public void Zoom(double by, Point? at = null)
-    {
-        var m = _view.Matrix;
-        var k = Math.Clamp(m.M11 * by, 0.12, 3);
-        var p = at ?? new(ActualWidth / 2, ActualHeight / 2);
-        m.ScaleAt(k / m.M11, k / m.M11, p.X, p.Y);
-        _view.Matrix = m;
-        _auto = false;
-    }
-
-    private Point ToMap(Point p)
-    {
-        var m = _view.Matrix;
-        m.Invert();
-        var q = m.Transform(p);
-        return new(q.X / Unit, q.Y / Unit);
-    }
-
     /// <summary>格子中心在画布上的位置，界面测试用。</summary>
-    public Point ToScreen(Cell c) => _view.Matrix.Transform(new Point((c.X + 0.5) * Unit, (c.Y + 0.5) * Unit));
+    public Point ToScreen(Cell c) => ToOuter(new((c.X + 0.5) * Unit, (c.Y + 0.5) * Unit));
     public static Cell CellAt(Point p) => new((int)Math.Floor(p.X), (int)Math.Floor(p.Y));
-
-    // ---------- 鼠标 ----------
-
-    protected override void OnMouseWheel(MouseWheelEventArgs e)
-    {
-        Zoom(e.Delta > 0 ? 1.2 : 1 / 1.2, e.GetPosition(this));
-        e.Handled = true;
-    }
-
-    protected override void OnMouseDown(MouseButtonEventArgs e)
-    {
-        Focus();
-        var at = e.GetPosition(this);
-        if (e.ChangedButton == MouseButton.Left) Press(at);
-        else _pan = at;
-        CaptureMouse();
-        e.Handled = true;
-    }
-
-    protected override void OnMouseMove(MouseEventArgs e)
-    {
-        if (IsMouseCaptured) Drag(e.GetPosition(this));
-    }
-
-    protected override void OnMouseUp(MouseButtonEventArgs e)
-    {
-        if (!IsMouseCaptured) return;
-        ReleaseMouseCapture();
-        Release(e.GetPosition(this));
-    }
-
-    internal void Press(Point at)
-    {
-        var p = ToMap(at);
-        if (Grab?.Invoke(p) == true) Pressed?.Invoke(p);
-        else _pan = at;
-    }
-    internal void Drag(Point at)
-    {
-        if (_pan is { } from)
-        {
-            var m = _view.Matrix;
-            m.Translate(at.X - from.X, at.Y - from.Y);
-            _view.Matrix = m;
-            (_pan, _auto) = (at, false);
-        }
-        else Dragged?.Invoke(ToMap(at));
-    }
-    internal void Release(Point at)
-    {
-        if (_pan is null) Released?.Invoke(ToMap(at));
-        _pan = null;
-    }
 
     // ---------- 绘制 ----------
 
@@ -205,9 +86,9 @@ internal sealed class MapCanvas : FrameworkElement
 
     private static Rect RectOf(Cell c, int size = 1) => new(c.X * Unit, c.Y * Unit, size * Unit, size * Unit);
 
-    private void DrawBase()
+    protected override void DrawBase()
     {
-        using var dc = _base.RenderOpen();
+        using var dc = Base.RenderOpen();
         if (_state is not { } s) return;
         var m = s.Map;
         var picture = s.Tiles.Count > 0;
@@ -269,17 +150,9 @@ internal sealed class MapCanvas : FrameworkElement
         }
     }
 
-    private static void Sign(DrawingContext dc, string text, Point center, string color, double size = 13)
+    public override void DrawTop()
     {
-        var f = MapImages.Text(text, size, Res(color));
-        dc.DrawRoundedRectangle(Fade("Panel", 0.82), null, new(center.X - f.Width / 2 - 4, center.Y - f.Height / 2 - 1, f.Width + 8, f.Height + 2), 4, 4);
-        dc.DrawText(f, new(center.X - f.Width / 2, center.Y - f.Height / 2));
-    }
-
-    /// <summary>选中、路线等变化后调用。</summary>
-    public void DrawTop()
-    {
-        using var dc = _top.RenderOpen();
+        using var dc = Top.RenderOpen();
         if (_state is not { } s) return;
         if (Highlight is { } h)
         {

@@ -158,6 +158,11 @@ public sealed record StatusPatch
 [JsonDerivedType(typeof(CombatEvent), "combat")]
 [JsonDerivedType(typeof(StashEvent), "stash")]
 [JsonDerivedType(typeof(MapEvent), "map")]
+[JsonDerivedType(typeof(ClockEvent), "clock")]
+[JsonDerivedType(typeof(DrawEvent), "draw")]
+[JsonDerivedType(typeof(WallEvent), "wall")]
+[JsonDerivedType(typeof(SafetyEvent), "safety")]
+[JsonDerivedType(typeof(VoteEvent), "vote")]
 [JsonDerivedType(typeof(SummaryEvent), "summary")]
 [JsonDerivedType(typeof(AssistantEvent), "assistant")]
 [JsonDerivedType(typeof(SeatEvent), "seat")]
@@ -216,6 +221,15 @@ public sealed class GameState
     /// <summary>当前展开的地图；空串表示没有</summary>
     [JsonIgnore] public string ActiveMap { get; set; } = "";
     [JsonIgnore] public MapState? Board => Maps.GetValueOrDefault(ActiveMap);
+    /// <summary>进度钟的最新事件，是否公开看 Vis</summary>
+    [JsonIgnore] public List<ClockEvent> Clocks { get; } = [];
+    /// <summary>线索墙上的卡和连线，各自的最新事件</summary>
+    [JsonIgnore] public List<WallEvent> Pins { get; } = [];
+    [JsonIgnore] public List<WallEvent> Links { get; } = [];
+    /// <summary>有人按了“暂停”</summary>
+    [JsonIgnore] public bool Paused { get; set; }
+    /// <summary>正在进行的投票</summary>
+    [JsonIgnore] public VoteEvent? Vote { get; set; }
     public Summary? Summary { get; set; }
     public int LastSeq { get; init; }
 }
@@ -234,6 +248,14 @@ public static class GameLog
             else result.Add(e);
         }
         return result;
+    }
+
+    private static void Put<T>(List<T> list, T item, Predicate<T> same, bool remove = false)
+    {
+        var i = list.FindIndex(same);
+        if (remove) list.RemoveAll(same);
+        else if (i >= 0) list[i] = item;
+        else list.Add(item);
     }
 
     public static GameState Replay(IEnumerable<Seat> seats, IReadOnlyList<GameEvent> log)
@@ -268,6 +290,26 @@ public static class GameLog
                 case MapEvent e:
                     if (e.MapId.Length > 0) s.Maps[e.MapId] = MapState.Apply(s.Maps.GetValueOrDefault(e.MapId), e);
                     if (e.Active || e.MapId.Length == 0) s.ActiveMap = e.MapId;
+                    break;
+                case ClockEvent e:
+                    Put(s.Clocks, e, x => x.Clock.Id == e.Clock.Id, e.Removed);
+                    break;
+                case WallEvent { Pin: { } pin } e:
+                    Put(s.Pins, e, x => x.Pin!.Id == pin.Id);
+                    break;
+                case WallEvent { Link: { } link } e:
+                    Put(s.Links, e, x => x.Link!.Id == link.Id);
+                    break;
+                case WallEvent { Removed: { } id }:
+                    s.Pins.RemoveAll(x => x.Pin!.Id == id);
+                    s.Links.RemoveAll(x => x.Link!.Id == id || x.Link.From == id || x.Link.To == id);
+                    break;
+                case SafetyEvent { Kind: SafetyKind.Pause or SafetyKind.Resume } e:
+                    s.Paused = e.Kind == SafetyKind.Pause;
+                    break;
+                case VoteEvent e:
+                    if (e.Open) s.Vote = e;
+                    else if (s.Vote?.VoteId == e.VoteId) s.Vote = null;
                     break;
                 case SummaryEvent e:
                     s.Summary = new(e.UpToSeq, e.Text);

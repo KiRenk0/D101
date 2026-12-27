@@ -1181,6 +1181,166 @@ class FlowTest {
         shot("v12-player")
     }
 
+    /** 0.13 桌面：随机表、进度钟、倒计时、投票、线索墙、安全牌和安全边界。 */
+    @Test fun v13() {
+        seed()
+        val gid = "v13-desk"
+        val shen = store.character("sample-shen")!!
+        val gu = store.character("sample-gu")!!
+        store.save(com.aicoc.core.data.Game(gid, "桌面测试", listOf(Seat(Seat.KP, "KP", Control.Local), Seat("p1", "甲", Control.Local, shen), Seat("p2", "乙", Control.Local, gu))))
+        store.append(
+            gid,
+            listOf(
+                MessageEvent(com.aicoc.core.Channel.Narration, "KP", "雨声盖过了脚步声。"), MessageEvent(com.aicoc.core.Channel.Npc, "老管家", "我整晚都没出门。"),
+                com.aicoc.core.ClueEvent("c1", "带泥的鞋", "鞋底的泥还是湿的。"),
+                com.aicoc.core.ClueEvent("c2", "半封信", "落款被撕掉了。", vis = com.aicoc.core.Visibility.Seats(listOf("p1"))),
+            ),
+            Seat.KP,
+        )
+        fun now() = com.aicoc.core.GameLog.replay(store.game(gid)!!.seats, store.log(gid))
+
+        // 资料库里新建一张随机表；编号有误时留在编辑页
+        tap("资料库")
+        tap("随机表")
+        see("还没有随机表")
+        tap("载入示例")
+        see("塔罗牌")
+        shot("v13-tables")
+        tap("新建随机表")
+        type("随机表名称", "街头见闻")
+        type("随机表内容", "1-3：雨\n5-6：晴")
+        tap("保存")
+        see("编号接不上")
+        type("随机表内容", "1-3：雨\n4-5：阴\n6：晴")
+        shot("v13-table")
+        tap("保存")
+        wait("随机表已保存") { store.tables().any { it.title == "街头见闻" && it.dice == "1D6" } }
+
+        tap("跑团")
+        tap("桌面测试")
+        tap("桌面")
+        tap("放到桌上")
+        tap("街头见闻（1D6）")
+        tap("扑克牌（牌堆，54 张）")
+        tap("确定")
+        tap("抽街头见闻")
+        wait("抽表") { now().events.any { it is com.aicoc.core.DrawEvent } }
+        tap("暗抽扑克牌")
+        see("剩 53 / 54 张")
+        assertEquals(com.aicoc.core.Visibility.Kp, now().events.last().vis)
+        tap("洗牌扑克牌")
+        see("剩 54 / 54 张")
+
+        tap("新建进度钟")
+        tap("新建")
+        see("进度钟的名字应为")
+        type("进度钟名称", "涨潮")
+        tap("只有 KP 能看到")
+        tap("新建")
+        wait("进度钟") { now().clocks.size == 1 }
+        tap("涨潮进一格")
+        tap("涨潮进一格")
+        wait("推进两格") { now().clocks[0].clock.filled == 2 }
+        type("倒计时名称", "沙漏")
+        tap("开始计时")
+        see("沙漏")
+
+        tap("发起投票")
+        type("投票内容", "现在下地窖吗")
+        type("投票选项", "下去\n等天亮")
+        tap("开始")
+        tap("${shen.name}投下去")
+        see("已投 1/2 人")
+        shot("v13-desk")
+        tap("${gu.name}投等天亮")
+        wait("人到齐就公布") { now().vote == null }
+        tap("对话")
+        see("下去 1 票、等天亮 1 票")
+        see("沙漏")
+
+        // 线索墙
+        tap("线索墙")
+        see("线索墙还是空的")
+        for (x in listOf("线索 · 带泥的鞋", "线索 · 半封信", "人物 · 老管家")) {
+            find(hasContentDescription("钉上线索墙")).performClick()
+            ui.waitForIdle()
+            ui.onAllNodesWithText(x).onLast().performClick()
+            ui.waitForIdle()
+        }
+        wait("钉上三张") { now().pins.size == 3 }
+        tap("写便签")
+        type("便签内容", "他在撒谎，鞋上的泥就是证据")
+        tap("钉上去")
+        wait("便签") { now().pins.size == 4 }
+        fun pin(title: String) = now().pins.map { it.pin!! }.first { it.title == title }
+
+        // 画布上的位置：四张卡排成两列，居中显示时按同样的办法算
+        fun SemanticsNodeInteraction.drag(from: Pair<Float, Float>, to: Pair<Float, Float>) = performTouchInput {
+            val d = ui.density.density
+            val pins = now().pins.map { it.pin!! }
+            val left = pins.minOf { it.x } - 16f
+            val top = pins.minOf { it.y } - 16f
+            val w = pins.maxOf { it.x } + 190 + 16f - left
+            val h = pins.maxOf { it.y } + 120 + 16f - top
+            val k = minOf(width / w, height / h, 1.1f * d)
+            fun spot(p: Pair<Float, Float>) = androidx.compose.ui.geometry.Offset(width / 2f + (p.first - left - w / 2) * k, height / 2f + (p.second - top - h / 2) * k)
+            down(spot(from))
+            for (n in 1..6) {
+                advanceEventTime(16)
+                moveTo(spot(from.first + (to.first - from.first) * n / 6 to from.second + (to.second - from.second) * n / 6))
+            }
+            up()
+        }.also { ui.waitForIdle() }
+        val wall = find(hasContentDescription("线索墙画布"))
+        val shoe = pin("带泥的鞋")
+        val butler = pin("老管家")
+        tap("连线")
+        wall.drag(shoe.x + 95f to shoe.y + 60f, butler.x + 95f to butler.y + 60f)
+        type("推理", "泥是他带进来的")
+        tap("连起来")
+        wait("连线") { now().links.singleOrNull()?.link?.text == "泥是他带进来的" }
+        tap("移动")
+        val before = store.log(gid).size
+        wall.drag(butler.x + 95f to butler.y + 60f, butler.x + 125f to butler.y + 90f)
+        wait("拖动卡片") { pin("老管家").let { it.x == butler.x + 30 && it.y == butler.y + 30 } }
+        assertEquals("一次拖动只写一条", before + 1, store.log(gid).size)
+        shot("v13-wall")
+
+        // 安全牌：暂停后要有人点继续
+        tap("对话")
+        tap("安全牌")
+        shot("v13-safety")
+        tap("暂停")
+        see("有人按了“暂停”")
+        assertEquals(com.aicoc.core.Desk.ANYONE, now().events.last().by)
+        shot("v13-paused")
+        tap("继续")
+        wait("继续") { !now().paused }
+
+        // 公开的钟改成只给 KP
+        tap("桌面")
+        tap("修改涨潮")
+        tap("只有 KP 能看到")
+        tap("保存")
+        wait("只给 KP") { now().clocks.single().vis == com.aicoc.core.Visibility.Kp }
+
+        tap("更多")
+        tap("本局设置")
+        type("不出现的内容", "虐待动物")
+        shot("v13-limits")
+        tap("保存")
+        wait("安全边界") { store.game(gid)!!.let { it.lines == "虐待动物" && it.tableIds?.size == 2 } }
+        tap("返回")
+
+        // 换成玩家来看：看不到只给 KP 的钟和随机表的内容
+        store.save(store.game(gid)!!.let { g -> g.copy(seats = listOf(g.seats[0].copy(control = Control.Ai), g.seats[1], g.seats[2].copy(control = Control.Ai))) })
+        tap("桌面测试")
+        tap("桌面")
+        see("用几格进度表示")
+        assertEquals(0, count(hasText("暗抽")))
+        shot("v13-player")
+    }
+
     /** 0.9 一起玩：手机当房主、二维码、我说完了、旁观界面、外部文件打开/分享导入。 */
     @Test fun v09() {
         seed()

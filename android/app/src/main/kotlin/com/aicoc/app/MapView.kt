@@ -62,15 +62,34 @@ class TokenLook(val color: Tint, val current: Boolean = false, val down: Boolean
 
 class Route(val from: Cell, val cells: List<Cell>, val text: String, val good: Boolean)
 
-/** 地图的缩放位置和正在进行的操作。 */
-class MapStage {
-    /** 每格几个像素，与左上角的位置 */
+/**
+ * 可缩放画布的位置，地图和线索墙共用。
+ * @param least 最小与最大缩放，按每单位几个 dp 计
+ */
+abstract class ZoomStage(private val least: Float, private val most: Float) {
+    /** 每单位几个像素，与左上角的位置 */
     var scale by mutableStateOf(0f)
     var origin by mutableStateOf(Offset.Zero)
 
     /** 用户还没有自己缩放或平移，画布变化时继续显示整张地图 */
     var auto by mutableStateOf(true)
     var selected by mutableStateOf<String?>(null)
+
+    /** 放弃正在进行的操作 */
+    abstract fun clear()
+
+    fun zoom(by: Float, at: Offset, density: Float) {
+        val next = (scale * by).coerceIn(least * density, most * density)
+        origin = at - (at - origin) * (next / scale)
+        scale = next
+        auto = false
+    }
+
+    fun toMap(p: Offset): Offset = (p - origin) / scale
+}
+
+/** 地图的缩放位置和正在进行的操作，每格为一个单位。 */
+class MapStage : ZoomStage(4f, 120f) {
     var highlight by mutableStateOf<Set<Cell>>(emptySet())
     var route by mutableStateOf<Route?>(null)
 
@@ -78,7 +97,7 @@ class MapStage {
     var box by mutableStateOf<Pair<Cell, Cell>?>(null)
     var ping by mutableStateOf<Pair<String, Cell>?>(null)
 
-    fun clear() {
+    override fun clear() {
         highlight = emptySet()
         route = null
         box = null
@@ -91,15 +110,6 @@ class MapStage {
         auto = true
     }
 
-    fun zoom(by: Float, at: Offset, density: Float) {
-        val next = (scale * by).coerceIn(4 * density, 120 * density)
-        origin = at - (at - origin) * (next / scale)
-        scale = next
-        auto = false
-    }
-
-    fun toMap(p: Offset): Offset = (p - origin) / scale
-
     /** 格子中心在画布上的位置 */
     fun center(c: Cell): Offset = origin + Offset(c.x + 0.5f, c.y + 0.5f) * scale
 }
@@ -107,10 +117,56 @@ class MapStage {
 fun cellAt(p: Offset) = Cell(floor(p.x).toInt(), floor(p.y).toInt())
 
 /**
- * 画出地图并处理手势。单指操作交给使用者，没有接手时平移；双指缩放和平移。
- * 坐标以格为单位，可以带小数，用来判断靠近哪条边。
- * @param all 不按玩家视角：没探索的地方只蒙一层，仍看得见内容
+ * 处理画布的手势。单指操作交给使用者，没有接手时平移；双指缩放和平移。坐标已换算成画布里的单位。
  * @param grab 手指按下并开始操作时调用，返回 true 表示接手
+ */
+@Composable
+fun Modifier.zoomable(stage: ZoomStage, grab: (Offset) -> Boolean, onDrag: (Offset) -> Unit, onDrop: (Offset) -> Unit): Modifier {
+    val onGrab by rememberUpdatedState(grab)
+    val dragged by rememberUpdatedState(onDrag)
+    val dropped by rememberUpdatedState(onDrop)
+    return pointerInput(stage) {
+        awaitEachGesture {
+            val down = awaitFirstDown()
+            val start = down.position
+            var last = start
+            // 先等一等：第二根手指落下说明要缩放，这时不能误画一笔
+            var held: Boolean? = null
+            var pinch = false
+            while (true) {
+                val e = awaitPointerEvent()
+                val fingers = e.changes.count { it.pressed }
+                if (fingers >= 2) {
+                    if (held == true) {
+                        stage.clear()
+                        held = false
+                    }
+                    pinch = true
+                    stage.zoom(e.calculateZoom(), e.calculateCentroid(false).takeIf { it != Offset.Unspecified } ?: last, density)
+                    stage.origin += e.calculatePan()
+                } else {
+                    val c = e.changes.first()
+                    last = c.position
+                    if (!pinch) {
+                        if (held == null && (fingers == 0 || (last - start).getDistance() > viewConfiguration.touchSlop)) held = onGrab(stage.toMap(start))
+                        if (held == true && fingers > 0) dragged(stage.toMap(last))
+                    }
+                    if ((held == false || pinch) && fingers > 0) {
+                        stage.origin += e.calculatePan()
+                        stage.auto = false
+                    }
+                }
+                e.changes.forEach { if (it.positionChanged()) it.consume() }
+                if (fingers == 0) break
+            }
+            if (held == true && !pinch) dropped(stage.toMap(last))
+        }
+    }
+}
+
+/**
+ * 画出地图。坐标以格为单位，可以带小数，用来判断靠近哪条边。
+ * @param all 不按玩家视角：没探索的地方只蒙一层，仍看得见内容
  */
 @Composable
 fun MapView(
@@ -122,9 +178,6 @@ fun MapView(
     LaunchedEffect(s.tileHead, s.tiles, s.map.width, s.map.height) { if (sheet.update(s)) painted++ }
     var size by remember { mutableStateOf(Size.Zero) }
     LaunchedEffect(size, s.map.id, s.map.width, s.map.height, stage.auto) { if (stage.auto) stage.fit(size, s.map) }
-    val onGrab by rememberUpdatedState(grab)
-    val dragged by rememberUpdatedState(onDrag)
-    val dropped by rememberUpdatedState(onDrop)
 
     val scheme = MaterialTheme.colorScheme
     val coc = LocalCoc.current
@@ -137,43 +190,7 @@ fun MapView(
     val text = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER } }
 
     Canvas(
-        modifier.clipToBounds().onSizeChanged { size = Size(it.width.toFloat(), it.height.toFloat()) }.semantics { contentDescription = label }.pointerInput(Unit) {
-            awaitEachGesture {
-                val down = awaitFirstDown()
-                val start = down.position
-                var last = start
-                // 先等一等：第二根手指落下说明要缩放，这时不能误画一笔
-                var held: Boolean? = null
-                var pinch = false
-                while (true) {
-                    val e = awaitPointerEvent()
-                    val fingers = e.changes.count { it.pressed }
-                    if (fingers >= 2) {
-                        if (held == true) {
-                            stage.clear()
-                            held = false
-                        }
-                        pinch = true
-                        stage.zoom(e.calculateZoom(), e.calculateCentroid(false).takeIf { it != Offset.Unspecified } ?: last, density)
-                        stage.origin += e.calculatePan()
-                    } else {
-                        val c = e.changes.first()
-                        last = c.position
-                        if (!pinch) {
-                            if (held == null && (fingers == 0 || (last - start).getDistance() > viewConfiguration.touchSlop)) held = onGrab(stage.toMap(start))
-                            if (held == true && fingers > 0) dragged(stage.toMap(last))
-                        }
-                        if ((held == false || pinch) && fingers > 0) {
-                            stage.origin += e.calculatePan()
-                            stage.auto = false
-                        }
-                    }
-                    e.changes.forEach { if (it.positionChanged()) it.consume() }
-                    if (fingers == 0) break
-                }
-                if (held == true && !pinch) dropped(stage.toMap(last))
-            }
-        },
+        modifier.clipToBounds().onSizeChanged { size = Size(it.width.toFloat(), it.height.toFloat()) }.semantics { contentDescription = label }.zoomable(stage, grab, onDrag, onDrop),
     ) {
         val k = stage.scale
         if (k <= 0f) return@Canvas

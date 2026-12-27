@@ -4,6 +4,7 @@ import com.aicoc.core.Character
 import com.aicoc.core.CocException
 import com.aicoc.core.GameEvent
 import com.aicoc.core.GameLog
+import com.aicoc.core.RandomTable
 import com.aicoc.core.RuleSystem
 import com.aicoc.core.Seat
 import com.aicoc.core.engine.Book
@@ -98,7 +99,14 @@ data class Game(
     val updatedAt: Long = 0,
     @EncodeDefault(EncodeDefault.Mode.NEVER) val system: RuleSystem = RuleSystem.Coc7,
     @EncodeDefault(EncodeDefault.Mode.NEVER) val campaignId: String? = null,
-)
+    /** 放到桌上的随机表和牌堆 */
+    val tableIds: List<String>? = null,
+    /** 安全边界：不出现的内容、只能淡化处理的内容 */
+    val lines: String? = null,
+    val veils: String? = null,
+) {
+    val limits: String get() = com.aicoc.core.Desk.limits(lines.orEmpty(), veils.orEmpty())
+}
 
 data class Stamped<T>(val value: T, val updated: Long)
 
@@ -186,6 +194,14 @@ class Store(private val db: Sql) : AutoCloseable {
         if (used.isNotEmpty()) throw CocException("还有存档在使用它：${used.joinToString("、") { it.title }}")
         remove(BOOK, id)
     }
+
+    fun tables(): List<RandomTable> = all<RandomTable>("table", "rowid DESC").map { it.value }
+    fun table(id: String): RandomTable? = one<RandomTable>("table", id)?.value
+    fun save(t: RandomTable) = put("table", t.id, json.encodeToString(t), now())
+    fun deleteTable(id: String) = remove("table", id)
+
+    /** 随程序附带的牌堆和随机表。 */
+    fun installTables() = transaction { for (t in RandomTable.samples()) save(t.copy(createdAt = now())) }
 
     fun campaigns(): List<Campaign> = all<Campaign>(CAMPAIGN, "updated DESC, rowid DESC").map { it.value.copy(updatedAt = it.updated) }
     fun campaign(id: String): Campaign? = one<Campaign>(CAMPAIGN, id)?.let { it.value.copy(updatedAt = it.updated) }

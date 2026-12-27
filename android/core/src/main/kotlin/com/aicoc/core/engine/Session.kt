@@ -55,6 +55,8 @@ class SessionOptions(
     val campaign: Campaign? = null,
     /** 把当前地图画成带坐标的图片（data: URL）。由界面提供，没有底图或做不到时返回空 */
     val picture: (suspend (MapState) -> String?)? = null,
+    /** 安全边界的说明，见 Desk.limits */
+    val safety: String = "",
 )
 
 /** 一局游戏的回合流程。所有方法都在同一线程（界面线程）调用。 */
@@ -66,7 +68,8 @@ class Session(private val o: SessionOptions) {
     private var library = o.library
     private var house = o.house
     private var campaign = o.campaign
-    private fun tools(): List<ToolDef> = Actions.toolsFor(o.system, library.rules.isNotEmpty(), o.picture != null && state.board?.tiles?.isNotEmpty() == true)
+    private var safety = o.safety
+    private fun tools(): List<ToolDef> = Actions.toolsFor(o.system, library.rules.isNotEmpty(), o.picture != null && state.board?.tiles?.isNotEmpty() == true, library.tables.isNotEmpty())
     private fun lookupTools(): List<ToolDef> = tools().filter { it.name.startsWith("lookup_") }
 
     var log: List<GameEvent> = o.log
@@ -97,7 +100,7 @@ class Session(private val o: SessionOptions) {
         if (wrote) o.onChanged()
     }
 
-    private fun context(by: String = Seat.KP): ActionContext = ActionContext({ state }, { emit(it, by) }, o.rng, o.gates, { library.searchModule(it, 5) }, { library.searchLore(it, 5) }, o.system, { library.searchRules(it, 5) }, library.check, { update(by, it) }, ::lookMap)
+    private fun context(by: String = Seat.KP): ActionContext = ActionContext({ state }, { emit(it, by) }, o.rng, o.gates, { library.searchModule(it, 5) }, { library.searchLore(it, 5) }, o.system, { library.searchRules(it, 5) }, library.check, { update(by, it) }, ::lookMap, library.tables)
 
     /** 带着问题看一次底图。结果只交给 KP，不写进记录。 */
     private suspend fun lookMap(question: String): String {
@@ -107,7 +110,8 @@ class Session(private val o: SessionOptions) {
     }
 
     /** 开局后更换模组、故事书、规则书、战役或额外要求，下一轮起生效。 */
-    fun updateConfig(library: Library, house: String, campaign: Campaign? = null) {
+    fun updateConfig(library: Library, house: String, campaign: Campaign? = null, safety: String = "") {
+        this.safety = safety
         this.library = library
         this.house = house
         this.campaign = campaign
@@ -144,10 +148,28 @@ class Session(private val o: SessionOptions) {
         return Actions.push(context(), checkId)
     }
 
+    /** 撤回到某条之前。线索墙、投票和安全牌不随剧情撤回，按原来的发起者重新写入。 */
     suspend fun retractFrom(seq: Int) {
         if (busy) throw CocException("请先停止正在进行的生成")
-        emit(listOf(RetractEvent(seq)))
+        withContext(NonCancellable) {
+            writing.withLock {
+                val kept = Desk.kept(state.events, seq)
+                log = log + o.append(listOf(RetractEvent(seq)), Seat.KP)
+                for (e in kept) log = log + o.append(listOf(e), e.by)
+                cached = null
+            }
+            o.onChanged()
+        }
     }
+
+    /** 安全牌。不记发起者。 */
+    suspend fun safety(kind: SafetyKind) = update(Desk.ANYONE) { s ->
+        val same = (kind == SafetyKind.Pause && s.paused) || (kind == SafetyKind.Resume && !s.paused)
+        if (same) emptyList() else listOf(SafetyEvent(kind))
+    }
+
+    /** 投票的开始和结束由房主写入，票数在外面算好。 */
+    suspend fun vote(e: VoteEvent) = emit(listOf(e))
 
     suspend fun setSeat(seat: Seat, removed: Boolean = false) {
         if (busy) throw CocException("请先停止正在进行的生成")
@@ -204,6 +226,8 @@ class Session(private val o: SessionOptions) {
         "combat" -> "更新战斗"
         "give_clue" -> "记录线索"
         "move_item" -> "整理物品"
+        "clock" -> "推进进度钟"
+        "draw_table" -> "抽表"
         "look_map" -> "看地图"
         "draw_map" -> "画地图"
         "move_token", "map_area", "map_door", "reveal_map", "switch_map" -> "更新地图"
@@ -264,7 +288,7 @@ class Session(private val o: SessionOptions) {
     /** AI KP 推进一轮：叙述与工具调用交替，直到把行动权交回玩家。返回叙述是否被长度上限截断。 */
     suspend fun kpTurn(hint: String? = null, allowTools: Boolean = true): Boolean = turn {
         summarize()
-        val request = Prompts.kp(state, library, house, o.limits(Role.Kp), hint, o.system, campaign)
+        val request = Prompts.kp(state, library, house, o.limits(Role.Kp), hint, o.system, campaign, safety)
         val activeTools = if (allowTools) tools() else emptyList()
         val added = mutableListOf<ChatMessage>()
         var spoke = false
@@ -298,7 +322,7 @@ class Session(private val o: SessionOptions) {
         val prefix = Regex("\\A${Regex.escape(seat.displayName)}$S*[:：]$S*")
         suspend fun save(t: String) = say(seat.id, Channel.Action, t.trim().replace(prefix, ""))
         setProgress("等待 ${seat.displayName} 行动")
-        val r = stream(Role.Player, Prompts.player(o.seats, log, seat.id, o.limits(Role.Player), o.system, campaign), seat.id) { save(it) }
+        val r = stream(Role.Player, Prompts.player(o.seats, log, seat.id, o.limits(Role.Player), o.system, campaign, safety), seat.id) { save(it) }
         if (r.text.isBlank()) throw LlmException(LlmErrorKind.Protocol, "模型没有输出内容，可以重试")
         save(r.text)
     }
@@ -308,7 +332,7 @@ class Session(private val o: SessionOptions) {
         val q = question.trim()
         if (q.isEmpty()) return
         turn {
-            val request = Prompts.assistant(state, library, house, o.limits(Role.Kp), q, o.system, campaign)
+            val request = Prompts.assistant(state, library, house, o.limits(Role.Kp), q, o.system, campaign, safety)
             val allTools = tools()
             val lookups = lookupTools()
             emit(listOf(AssistantEvent("user", q)))
@@ -336,7 +360,7 @@ class Session(private val o: SessionOptions) {
     /** 对话接近上限时，把较早的部分压缩成摘要。原始记录不删除。 */
     private suspend fun summarize() {
         val s = state
-        val budget = Prompts.historyBudget(s, library, house, o.limits(Role.Kp), o.system, campaign)
+        val budget = Prompts.historyBudget(s, library, house, o.limits(Role.Kp), o.system, campaign, safety)
         val pending = Prompts.unsummarized(s)
         val sizes = pending.map { Retrieval.estimateTokens(Prompts.eventText(it, s.seats)) + 4 }
         if (sizes.sum() <= budget * 0.8) return

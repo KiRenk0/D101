@@ -133,6 +133,19 @@ class SpecTest {
         "mapArea" -> named(x.grid().area(x.at("shape"), x.spot("origin"), x.int("length"), x.opt<String>("toward")?.let(Cell::parse)))
         "mapPlan" -> out(x.to<MapPlan>().build())
 
+        "deskTable" -> RandomTable.parse(x.at("text"), x.at("deck")).let { obj("dice" to out(it.dice), "rows" to out(it.rows), "text" to out(it.toText())) }
+        "deskDraw" -> RandomTable.parse(x.at("text"), x.at("deck")).draw(x.at("drawn"), r).let { obj("text" to out(it.text), "left" to out(it.left), "shuffled" to out(it.shuffled), "total" to out(it.roll?.total)) }
+        "deskMeet" -> Desk.meet(x.at("a"), x.at("b"))?.let { out(it) } ?: JsonNull
+        "deskState" -> GameLog.replay(emptyList(), logForDevice(x.at("log"), x.at("viewer"))).let { s ->
+            obj(
+                "clocks" to out(s.clocks.map { "${it.clock.title} ${it.clock.filled}/${it.clock.size}${if (it.vis == Visibility.Kp) " kp" else ""}" }),
+                "pins" to out(s.pins.map { it.pin!!.id }), "links" to out(s.links.map { it.link!!.id }), "paused" to out(s.paused), "vote" to out(s.vote?.voteId),
+            )
+        }
+        "deskKept" -> out(Desk.kept(x.at("log"), x.int("from")).map { it.seq })
+        "deskDrawn" -> out(Desk.drawn(x.at("log"), x.at("table")))
+        "deskLimits" -> out(Desk.limits(x.at("lines"), x.at("veils")))
+
         "rollAttrs" -> out(Chargen.rollAttrs(r))
         "rollLuck" -> JsonPrimitive(Chargen.rollLuck(x.jsonPrimitive.int, r))
         "checkPointBuy" -> out(Chargen.checkPointBuy(x.to()))
@@ -273,6 +286,7 @@ class SpecTest {
     @Test fun rpg() = matches("rpg")
     @Test fun bag() = matches("bag")
     @Test fun map() = matches("map")
+    @Test fun desk() = matches("desk")
     @Test fun update() = matches("update")
     @Test fun ideas() = matches("ideas")
 }

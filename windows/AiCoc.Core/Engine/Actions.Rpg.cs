@@ -12,10 +12,11 @@ public static partial class Actions
     private static readonly ToolDef RulesTool = Json.Read<ToolDef>(GameData.Text("tool-rules.json"));
     /// <param name="rules">本局选用了规则书，另给查阅工具</param>
     /// <param name="picture">当前地图有底图，另给看图工具</param>
-    public static ToolDef[] ToolsFor(RuleSystem s, bool rules = false, bool picture = false)
+    /// <param name="tables">桌上有随机表或牌堆，另给抽表工具</param>
+    public static ToolDef[] ToolsFor(RuleSystem s, bool rules = false, bool picture = false, bool tables = false)
     {
         var all = s == RuleSystem.Coc7 ? Tools : RpgTools[s];
-        return [.. all, .. rules ? [RulesTool] : Array.Empty<ToolDef>(), .. picture ? [LookTool] : Array.Empty<ToolDef>()];
+        return [.. all, .. rules ? [RulesTool] : Array.Empty<ToolDef>(), .. picture ? [LookTool] : Array.Empty<ToolDef>(), .. tables ? [DrawTool] : Array.Empty<ToolDef>()];
     }
 
     /// <summary>通用规则没有指明掷法时按规则书。</summary>

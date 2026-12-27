@@ -185,8 +185,32 @@ public abstract class Table : IDisposable
     /// <summary>有人指了某个格子：名字和坐标</summary>
     public event Action<string, string>? Pointed;
     protected void ShowPoint(string name, string at) => Pointed?.Invoke(name, at);
+    /// <summary>改动线索墙</summary>
+    public abstract Task Wall(string seatId, WallMsg m);
+    /// <summary>按安全牌：立刻停止生成，记录里不写是谁</summary>
+    public abstract Task Safety(SafetyKind kind);
+    /// <summary>投票，结束前可以改投</summary>
+    public abstract Task Cast(string seatId, string voteId, int option);
+    /// <summary>这次投票已投几人、共几人；没有投票时为空</summary>
+    public abstract BallotsMsg? Ballots { get; }
+    /// <summary>本机座位投过什么，只在本机显示</summary>
+    protected Dictionary<(string Vote, string Seat), int> Own { get; } = [];
+    public int? CastBy(string voteId, string seatId) => Own.TryGetValue((voteId, seatId), out var i) ? i : null;
+    /// <summary>现实时间的倒计时；没有时为空</summary>
+    public Countdown? Timer { get; private set; }
+    protected void SetTimer(string title, int seconds)
+    {
+        Timer = seconds > 0 ? new(title, seconds, Environment.TickCount64 + seconds * 1000L) : null;
+        Bump();
+    }
     public abstract void Answer(string gateId, bool ok);
     public abstract void Dispose();
+}
+
+/// <param name="EndsAt">按本机开机时间计，不受调整系统时间影响</param>
+public sealed record Countdown(string Title, int Total, long EndsAt)
+{
+    public int Left => (int)Math.Max(0, (EndsAt - Environment.TickCount64 + 999) / 1000);
 }
 
 /// <param name="Reply">true 为同意</param>
@@ -202,6 +226,8 @@ public sealed class HostTable : Table, IGates
     private RoomBeacon? _beacon;
     private readonly HashSet<string> _ready = [];
     private bool _working;
+    private readonly Dictionary<string, int> _ballots = [];
+    private string _ballotVote = "";
     private TurnProgress? _progress;
     private TurnError? _lastError;
     private Func<Task>? _retry;
@@ -244,7 +270,7 @@ public sealed class HostTable : Table, IGates
         Session? created = null;
         created = new(new()
         {
-            System = Game.System, Seats = Game.Seats, Log = s.Store.Log(gameId), Library = Library, House = Game.House,
+            System = Game.System, Seats = Game.Seats, Log = s.Store.Log(gameId), Library = Library, House = Game.House, Safety = Game.Limits,
             Campaign = Game.CampaignId is { } cid ? s.Store.Campaign(cid) : null, Gates = this,
             Append = (items, by) => Task.Run<IReadOnlyList<GameEvent>>(() => s.Store.Append(gameId, items, by)),
             Chat = (role, r, onText, ct) =>
@@ -314,7 +340,7 @@ public sealed class HostTable : Table, IGates
         Bump();
     }
 
-    private Library BuildLibrary(Game g) => new(g.ModuleId is { } m ? _s.Store.Book(m) : null, [.. g.BookIds.Select(_s.Store.Book).OfType<Book>()]);
+    private Library BuildLibrary(Game g) => new(g.ModuleId is { } m ? _s.Store.Book(m) : null, [.. g.BookIds.Select(_s.Store.Book).OfType<Book>()], [.. (g.TableIds ?? []).Select(_s.Store.Table).OfType<RandomTable>()]);
 
     /// <summary>开局后修改存档名称、模型、模组、故事书、规则书或额外要求，下一轮起生效。</summary>
     public void UpdateGame(Game updated)
@@ -329,11 +355,15 @@ public sealed class HostTable : Table, IGates
             Models = new(updated.Models),
             House = updated.House,
             CampaignId = updated.CampaignId,
+            TableIds = updated.TableIds is { Count: > 0 } ts ? [.. ts] : null,
+            Lines = Limit(updated.Lines),
+            Veils = Limit(updated.Veils),
         };
+        static string? Limit(string? s) => s?.Trim() is { Length: > 0 } t ? t[..Math.Min(1000, t.Length)] : null;
         _s.Store.Save(next);
         Game = next;
         Library = BuildLibrary(next);
-        Session.UpdateConfig(Library, next.House, next.CampaignId is { } cid ? _s.Store.Campaign(cid) : null);
+        Session.UpdateConfig(Library, next.House, next.CampaignId is { } cid ? _s.Store.Campaign(cid) : null, next.Limits);
         _lastError = null;
         Bump();
     }
@@ -380,7 +410,7 @@ public sealed class HostTable : Table, IGates
             Room?.ReadyChanged(ReadySeats);
             Bump();
         }
-        if (AiKp && !Busy)
+        if (AiKp && !Busy && !Session.State.Paused)
         {
             var targets = ReadyTargets;
             if (targets.Count >= 2 && targets.All(_ready.Contains)) return Run();
@@ -472,7 +502,7 @@ public sealed class HostTable : Table, IGates
             throw new CocException("只能为本机操作的角色想点子");
         var p = _s.ProfileFor(Role.Player, Game);
         var seq = state.LastSeq;
-        var req = Prompts.Ideas(state.Seats, Session.Log.ToArray(), seatId, new(p.ContextTokens, Math.Min(p.MaxTokens, p.ContextTokens / 3)), Game.System, Mine.Count > 1, IdeasFor(seatId));
+        var req = Prompts.Ideas(state.Seats, Session.Log.ToArray(), seatId, new(p.ContextTokens, Math.Min(p.MaxTokens, p.ContextTokens / 3)), Game.System, Mine.Count > 1, IdeasFor(seatId), Game.Limits);
         using var cts = new CancellationTokenSource();
         _ponder = cts;
         Bump();
@@ -599,12 +629,14 @@ public sealed class HostTable : Table, IGates
 
     private bool AiKp => Session.State.Seats.Find(s => s.Id == Seat.KpId)?.Control == Control.Ai;
     /// <summary>只有一名真人玩家时，发言后自动推进；多人则由大家说完再点“KP 继续”。</summary>
-    private bool AutoRun => AiKp && !Busy && Actions.Investigators(Session.State).Count(s => s.Control != Control.Ai) == 1;
+    private bool AutoRun => AiKp && !Busy && !Session.State.Paused && Actions.Investigators(Session.State).Count(s => s.Control != Control.Ai) == 1;
 
     /// <summary>占用整桌直到完成，期间其他人不能推进。</summary>
-    private async Task Work(Func<Task> run)
+    /// <param name="aside">不推进剧情，暂停时也可以用</param>
+    private async Task Work(Func<Task> run, bool aside = false)
     {
         if (Busy) throw new CocException("上一轮还在进行中");
+        if (Session.State.Paused && !aside) throw new CocException("现在是暂停状态，点“继续”后再往下玩");
         ClearReady();
         _working = true;
         _lastError = null;
@@ -624,7 +656,7 @@ public sealed class HostTable : Table, IGates
         catch (Exception e) when (e is not (LlmException { Kind: LlmErrorKind.Aborted } or OperationCanceledException))
         {
             _lastError = new(e.Message, _lastModel);
-            _retry = () => Work(run);
+            _retry = () => Work(run, aside);
             throw;
         }
         finally
@@ -702,11 +734,11 @@ public sealed class HostTable : Table, IGates
         foreach (var m in Mates) await Session.PlayerTurn(m.Id);
     });
     public Task MateTurn(string seatId) => Work(() => Session.PlayerTurn(seatId));
-    public Task Ask(string question) => Work(() => Session.Ask(question));
+    public Task Ask(string question) => Work(() => Session.Ask(question), true);
     public void Stop() => Session.Stop();
 
     /// <summary>当前末尾有连续的 KP 叙述，可以“换个说法”而不重掷骰子。</summary>
-    public bool CanRewrite => !Busy && AiKp && Session.State.Events.LastOrDefault() is MessageEvent { By: Seat.KpId, Channel: not Channel.Ooc };
+    public bool CanRewrite => !Busy && AiKp && Session.State.Events.LastOrDefault(e => !Desk.Aside(e)) is MessageEvent { By: Seat.KpId, Channel: not Channel.Ooc };
 
     /// <summary>玩家最后一次发言。整理物品不算发言，否则“整轮重来”会找不到要重来的内容。</summary>
     private static int LastSpoken(IReadOnlyList<GameEvent> events) => events.LastOrDefault(e => e is MessageEvent && e.By != Seat.KpId)?.Seq ?? 0;
@@ -718,7 +750,7 @@ public sealed class HostTable : Table, IGates
         {
             var events = Session.State.Events;
             var last = LastSpoken(events);
-            return events.Any(e => e.Seq > last && e is RollEvent or CheckEvent or TestEvent or SanEvent or StatusEvent or StashEvent or MapEvent or ClueEvent or SceneEvent or CombatEvent);
+            return events.Any(e => e.Seq > last && e is RollEvent or CheckEvent or TestEvent or SanEvent or StatusEvent or StashEvent or MapEvent or ClockEvent or DrawEvent or ClueEvent or SceneEvent or CombatEvent);
         }
     }
 
@@ -727,10 +759,10 @@ public sealed class HostTable : Table, IGates
     {
         if (Busy) throw new CocException("上一轮还在进行中");
         var events = Session.State.Events;
-        var i = events.Count - 1;
-        while (i >= 0 && events[i] is MessageEvent { By: Seat.KpId, Channel: not Channel.Ooc }) i--;
-        if (i == events.Count - 1) throw new CocException("当前没有可以重写的叙述");
-        await Session.RetractFrom(events[i + 1].Seq);
+        // 贴便签、投票这类事不打断叙述
+        var tail = events.Reverse().Where(e => !Desk.Aside(e)).TakeWhile(e => e is MessageEvent { By: Seat.KpId, Channel: not Channel.Ooc }).ToList();
+        if (tail.Count == 0) throw new CocException("当前没有可以重写的叙述");
+        await Session.RetractFrom(tail[^1].Seq);
         await Work(async () =>
         {
             if (await Session.KpTurn("请根据以上已经发生的结果，换一种写法重新叙述这一段。不要重复之前已经写过的段落，也不要要求新的检定、掷骰或改动数值。", allowTools: false))
@@ -744,7 +776,7 @@ public sealed class HostTable : Table, IGates
         if (Busy) throw new CocException("上一轮还在进行中");
         var events = Session.State.Events;
         var last = LastSpoken(events);
-        if (events.FirstOrDefault(e => e.Seq > last && e is not SeatEvent) is { } first) await Session.RetractFrom(first.Seq);
+        if (events.FirstOrDefault(e => e.Seq > last && e is not SeatEvent && !Desk.Aside(e)) is { } first) await Session.RetractFrom(first.Seq);
         await Work(async () =>
         {
             if (await Session.KpTurn()) Notify("这段叙述因为长度上限被截断，可以在设置里调大“最大输出”");
@@ -775,6 +807,101 @@ public sealed class HostTable : Table, IGates
         Room?.Point(name, at);
     }
 
+    // ---------- 桌面工具 ----------
+
+    public override Task Wall(string seatId, WallMsg m) => Session.Act("wall", m.ToArgs(seatId), seatId);
+
+    public override async Task Safety(SafetyKind kind)
+    {
+        if (kind == SafetyKind.Resume)
+        {
+            await Session.Safety(kind);
+            return;
+        }
+        while (Busy)
+        {
+            // 可能正好在两段生成之间，所以一直请求到真的停下
+            Stop();
+            await Task.Delay(30);
+        }
+        await Session.Safety(kind);
+        // AI 主持时直接换方向，不用再有人开口
+        if (kind == SafetyKind.Pause || !AiKp || Busy || Session.State.Paused) return;
+        await Work(async () =>
+        {
+            if (await Session.KpTurn(kind == SafetyKind.Skip ? "有人按了“跳过”。不要描述被跳过的内容，直接从之后的场景接着讲。" : "有人按了“淡化”。用一两句话把当前内容带过，然后接着往下讲。"))
+                Notify("这段叙述因为长度上限被截断，可以在设置里调大“最大输出”");
+        });
+    }
+
+    public void StartTimer(string title, int seconds)
+    {
+        var t = title.Trim() is { Length: > 0 } x ? x[..Math.Min(40, x.Length)] : "倒计时";
+        if (seconds is < 1 or > 24 * 3600) throw new CocException("倒计时应在 1 秒到 24 小时之间");
+        SetTimer(t, seconds);
+        Room?.DeskChanged(new TimerMsg(t, seconds));
+    }
+
+    public void StopTimer()
+    {
+        SetTimer("", 0);
+        Room?.DeskChanged(new TimerMsg("", 0));
+    }
+
+    /// <summary>能投票的人：真人玩家。AI 队友和旁观者不投。</summary>
+    private List<string> Voters => [.. ReadyTargets];
+
+    public override BallotsMsg? Ballots => Session.State.Vote is { } v ? new(v.VoteId, Votes(v).Count, Voters.Count) : null;
+
+    /// <summary>重开软件后内存里没有选票，需要大家重新投。</summary>
+    private Dictionary<string, int> Votes(VoteEvent v)
+    {
+        if (_ballotVote != v.VoteId) _ballots.Clear();
+        _ballotVote = v.VoteId;
+        return _ballots;
+    }
+
+    public async Task StartVote(string title, IReadOnlyList<string> options)
+    {
+        var (t, list) = (title.Trim(), options.Select(o => o.Trim()).Where(o => o.Length > 0).Distinct().ToList());
+        if (t.Length is 0 or > 80) throw new CocException("请写明要投票决定什么（1–80 字）");
+        if (list.Count is < 2 or > 8 || list.Any(o => o.Length > 40)) throw new CocException("需要 2–8 个不同的选项，每个最多 40 字");
+        if (Session.State.Vote is not null) throw new CocException("上一次投票还没有结束");
+        if (Voters.Count == 0) throw new CocException("没有可以投票的真人玩家");
+        await Session.Vote(new(Guid.NewGuid().ToString(), t, list));
+        BallotsChanged();
+    }
+
+    public override Task Cast(string seatId, string voteId, int option)
+    {
+        if (Session.State.Vote is not { } v || v.VoteId != voteId) throw new CocException("这次投票已经结束");
+        if (!Voters.Contains(seatId)) throw new CocException("只有真人玩家可以投票");
+        if (option < 0 || option >= v.Options.Count) throw new CocException("没有这个选项");
+        var all = Votes(v);
+        all[seatId] = option;
+        if (Mine.Contains(seatId)) Own[(voteId, seatId)] = option;
+        BallotsChanged();
+        // 人到齐就公布，不用再点一次
+        return Voters.All(all.ContainsKey) ? EndVote() : Task.CompletedTask;
+    }
+
+    /// <param name="cancel">作废，不公布票数</param>
+    public async Task EndVote(bool cancel = false)
+    {
+        if (Session.State.Vote is not { } v) return;
+        var all = Votes(v);
+        // 中途离场的人不计票
+        var counts = v.Options.Select((_, i) => all.Count(x => x.Value == i && Voters.Contains(x.Key))).ToList();
+        await Session.Vote(v with { Counts = cancel ? null : counts, Cancelled = cancel });
+        all.Clear();
+    }
+
+    private void BallotsChanged()
+    {
+        if (Ballots is { } b) Room?.DeskChanged(b);
+        Bump();
+    }
+
     // ---------- 房间 ----------
 
     public void OpenRoom(int port, int discoveryPort = Discovery.DefaultPort, IEnumerable<string>? beaconTargets = null)
@@ -791,6 +918,7 @@ public sealed class HostTable : Table, IGates
             Send = (id, data) => _server?.Send(id, data), Kick = id => _server?.Kick(id),
             System = Game.System, Check = () => DefaultCheck, Title = () => Game.Title, BaseSeats = () => Game.Seats, Seats = () => Session.State.Seats, Log = () => Session.Log, Busy = () => Busy,
             Ready = () => ReadySeats,
+            Desk = () => [.. Timer is { Left: > 0 } t ? [new TimerMsg(t.Title, t.Left)] : Array.Empty<HostMsg>(), .. Ballots is { } b ? [b] : Array.Empty<HostMsg>()],
             OnReady = SetReady,
             Approve = (id, name, address) =>
             {
@@ -839,6 +967,10 @@ public sealed class HostTable : Table, IGates
             case PointMsg m:
                 Point(Session.State.Seats.Find(s => s.Id == seatId)?.DisplayName ?? "", m.At);
                 return Task.CompletedTask;
+            case WallMsg m: return Wall(seatId, m);
+            // 座位编号到此为止，不再往下传
+            case SafetyMsg m: return Safety(m.Kind);
+            case BallotMsg m: return Cast(seatId, m.VoteId, m.Option);
             case AdvanceMsg: return AiKp ? Advance() : throw new CocException("由 KP 决定何时推进");
             case PushMsg m:
                 return Session.State.Events.OfType<CheckEvent>().Any(e => e.CheckId == m.CheckId && e.SeatId == seatId && !e.Vis.IsKp)
@@ -944,6 +1076,7 @@ public sealed class GuestTable : Table
         };
         Guest.Failed += Notify;
         Guest.Pointed += ShowPoint;
+        Guest.Timer += SetTimer;
         Guest.TokenReceived += token => s.Store.SetSetting("lastRoom", info with { Token = token });
     }
 
@@ -1024,6 +1157,14 @@ public sealed class GuestTable : Table
     public override Task Item(string seatId, ItemMsg m) => Act(m);
     public override Task StepToken(string seatId, string to) => Act(new TokenMsg(to));
     public override void Point(string at) => Guest.Act(new PointMsg(at));
+    public override Task Wall(string seatId, WallMsg m) => Act(m);
+    public override Task Safety(SafetyKind kind) => Act(new SafetyMsg(kind));
+    public override Task Cast(string seatId, string voteId, int option)
+    {
+        Own[(voteId, seatId)] = option;
+        return Act(new BallotMsg(voteId, option));
+    }
+    public override BallotsMsg? Ballots => View.State.Vote is { } v && Guest.Ballots is { } b && b.VoteId == v.VoteId ? b : null;
     public override void Answer(string gateId, bool ok) => Guest.Answer(gateId, ok);
     public override void Dispose() => Guest.Dispose();
 }

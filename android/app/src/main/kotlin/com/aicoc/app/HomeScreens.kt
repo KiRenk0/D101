@@ -221,6 +221,8 @@ class NewGameScreen(app: AppModel, private val initialCampaignId: String? = null
     private var module by mutableStateOf("")
     private var campaignId by mutableStateOf(initialCampaignId.orEmpty())
     private var house by mutableStateOf("")
+    private var lines by mutableStateOf("")
+    private var veils by mutableStateOf("")
     private var model by mutableStateOf("")
     private val chosenBooks = mutableStateListOf<String>()
     private var initializedCamp = false
@@ -306,6 +308,12 @@ class NewGameScreen(app: AppModel, private val initialCampaignId: String? = null
                     Field("给 AI 的额外要求", house, placeholder = if (system == RuleSystem.Custom) "例如：检定掷 2D6 加属性，10 以上完全成功，7–9 有代价地成功，6 以下失败。" else "例如：节奏慢一点；多描写气味；不要出现枪战。", max = 4000, lines = 3) { house = it }
                 }
             }
+            item("limits") {
+                Panel("安全边界") {
+                    Muted("可以不填。AI 主持和 AI 队友都会遵守；开局后可以在“本局设置”里修改。")
+                    Limits(lines, { lines = it }, veils) { veils = it }
+                }
+            }
             item("go") { Btn("开始", Look.Primary, Icons.Play, Modifier.fillMaxWidth()) { start(cards, books) } }
         }
     }
@@ -337,7 +345,7 @@ class NewGameScreen(app: AppModel, private val initialCampaignId: String? = null
             listOf(Seat(Seat.KP, "KP", if (aiKp) Control.Ai else Control.Local)) +
                 chosen.map { (s, c) -> Seat("p${s.n}", if (s.ai) "AI" else s.name.trim().ifEmpty { "玩家" }, if (s.ai) Control.Ai else Control.Local, c) },
             module.ifEmpty { null }, chosenBooks.toList(), if (model.isEmpty()) emptyMap() else mapOf("kp" to model), house, now, now,
-            system = system, campaignId = campaignId.ifEmpty { null },
+            system = system, campaignId = campaignId.ifEmpty { null }, lines = lines.trim().ifEmpty { null }, veils = veils.trim().ifEmpty { null },
         )
         io {
             store.save(game)

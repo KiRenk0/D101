@@ -633,6 +633,54 @@
   }
  },
  {
+  "name": "clock",
+  "description": "用进度钟记录会随时间逼近的事，如仪式、追兵、洪水。start 新建；advance 推进（by 为负数时退回）；edit 改格数、是否公开或每轮推进；remove 移除。填满时要让对应的事发生。",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "action": {
+     "type": "string",
+     "enum": [
+      "start",
+      "advance",
+      "edit",
+      "remove"
+     ]
+    },
+    "title": {
+     "type": "string",
+     "description": "名字，公开时玩家能看到，不要剧透"
+    },
+    "size": {
+     "type": "integer",
+     "minimum": 2,
+     "maximum": 24,
+     "description": "总格数，默认 6"
+    },
+    "by": {
+     "type": "integer",
+     "minimum": -24,
+     "maximum": 24,
+     "description": "推进几格，默认 1"
+    },
+    "each_round": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 24,
+     "description": "战斗每过一轮自动推进几格，默认 0"
+    },
+    "hidden": {
+     "type": "boolean",
+     "description": "只有你能看到"
+    }
+   },
+   "required": [
+    "action",
+    "title"
+   ]
+  }
+ },
+ {
   "name": "draw_map",
   "description": "画一张方格地图并展开给玩家。只在站位重要时使用：战斗、追逐、潜入。坐标写作 C5，列用字母、行用数字，左上角为 A1。房间之外都是实心，相邻房间之间自动有墙，要用 doors 连通；不写 rooms 则是一片空地。角色没写位置时自动放在第一个房间。",
   "parameters": {

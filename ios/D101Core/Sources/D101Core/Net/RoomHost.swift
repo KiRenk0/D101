@@ -39,6 +39,8 @@ public struct RoomHostOptions {
     public let assign: (String, String, Character?) async throws -> Void
     public let act: (String, GuestMsg) async throws -> Void
     public let changed: () -> Void
+    /// 新入座的人需要补发的倒计时和投票人数
+    public let desk: () -> [HostMsg]
 
     public init(
         save: RoomSave,
@@ -57,7 +59,8 @@ public struct RoomHostOptions {
         approve: @escaping (String, String, String) async -> Bool,
         assign: @escaping (String, String, Character?) async throws -> Void,
         act: @escaping (String, GuestMsg) async throws -> Void,
-        changed: @escaping () -> Void = {}
+        changed: @escaping () -> Void = {},
+        desk: @escaping () -> [HostMsg] = { [] }
     ) {
         self.save = save
         self.saveChanged = saveChanged
@@ -76,6 +79,7 @@ public struct RoomHostOptions {
         self.assign = assign
         self.act = act
         self.changed = changed
+        self.desk = desk
     }
 }
 
@@ -213,7 +217,10 @@ public final class RoomHost {
             _ = try Cell.parse(to)
         case .point(let at):
             _ = try Cell.parse(at)
-        case .gate, .advance, .spectate, .ready:
+        case .wall(let w):
+            let short = [w.id, w.ref, w.title, w.from, w.to].allSatisfy { ($0?.count ?? 0) <= 80 }
+            try need(w.action.count <= 20 && short && (w.text?.count ?? 0) <= 500)
+        case .gate, .advance, .spectate, .ready, .safety, .ballot:
             break
         }
     }
@@ -255,7 +262,14 @@ public final class RoomHost {
                 } else {
                     try await opts.onReady(c.seatId, r)
                 }
-            case .say, .check, .roll, .push, .advance, .item, .token, .point:
+            case .safety(let kind) where c.stage == .seated:
+                // 安全牌人人可按，包括旁观者；“继续”留给在座的人
+                if c.seatId == Seat.spectator && kind == .resume {
+                    send(id, .error(text: "由在座的玩家决定何时继续"))
+                } else {
+                    try await opts.act(c.seatId, msg)
+                }
+            case .say, .check, .roll, .push, .advance, .item, .token, .point, .wall, .ballot:
                 guard c.stage == .seated else { return }
                 if c.seatId == Seat.spectator {
                     send(id, .error(text: "旁观者只能观看，不能操作"))
@@ -366,6 +380,7 @@ public final class RoomHost {
                 send(id, .gate(g.info))
             }
         }
+        for m in opts.desk() { send(id, m) }
         opts.changed()
     }
 
@@ -388,6 +403,13 @@ public final class RoomHost {
 
     public func draftChanged(_ d: Draft?) {
         if d?.isPrivate != true { broadcast(.draft(d)) }
+    }
+
+    public func deskChanged(_ msg: HostMsg) { broadcast(msg) }
+
+    /// 停止生成时，把还在等确认的掷骰一并放行。
+    public func releaseGates() {
+        for g in Array(gates.values) { g.done(false) }
     }
 
     public func point(name: String, at: String) {

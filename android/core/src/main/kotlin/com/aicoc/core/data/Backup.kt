@@ -4,6 +4,7 @@ import com.aicoc.core.Character
 import com.aicoc.core.CocException
 import com.aicoc.core.GameEvent
 import com.aicoc.core.HandoutEvent
+import com.aicoc.core.RandomTable
 import com.aicoc.core.engine.Book
 import com.aicoc.core.json
 import com.aicoc.core.llm.LlmProfile
@@ -48,6 +49,8 @@ object Backup {
         val profiles: List<LlmProfile> = emptyList(),
         val notes: Map<String, String> = emptyMap(),
         val worldNotes: Map<String, WorldNotes> = emptyMap(),
+        /** 随机表与牌堆；旧版导入时会忽略 */
+        val tables: List<RandomTable> = emptyList(),
     )
 
     private fun extOfMime(mime: String): String = when (mime.lowercase()) {
@@ -106,6 +109,7 @@ object Backup {
             profiles = if (gameId == null) store.profiles().map { it.copy(hasKey = false) } else emptyList(),
             notes = notes,
             worldNotes = worlds,
+            tables = store.tables().filter { t -> gameId == null || games.any { t.id in it.tableIds.orEmpty() } },
         )
         val out = ByteArrayOutputStream()
         ZipOutputStream(out).use { zip ->
@@ -193,6 +197,7 @@ object Backup {
             val data = json.decodeFromString<Payload>(body)
             if (data.format != FORMAT || (data.version != 1 && data.version != 2)) throw bad()
             data.characters.forEach { it.character.validated() }
+            data.tables.forEach { it.checked() }
             data.games.forEach { g -> g.seats.forEach { it.character?.validated() } }
             return data to assets
         } catch (_: IOException) {
@@ -267,6 +272,19 @@ object Backup {
                     copied++
                 }
             }
+            val tableId = mutableMapOf<String, String>()
+            for (t in data.tables.asReversed()) {
+                val old = store.table(t.id)
+                if (old == null) {
+                    store.save(t)
+                    added++
+                } else if (onlyMissing || old.copy(createdAt = t.createdAt) == t) skipped++ else {
+                    val id = newId()
+                    tableId[t.id] = id
+                    store.save(t.copy(id = id, title = "${t.title}（导入）"))
+                    copied++
+                }
+            }
             for (g in data.games) {
                 val log = events[g.id].orEmpty().sortedBy { it.seq }
                 val exists = store.game(g.id) != null
@@ -280,6 +298,7 @@ object Backup {
                         id = id, title = if (exists) "${g.title}（导入）" else g.title,
                         moduleId = g.moduleId?.let { bookId[it] ?: it },
                         bookIds = g.bookIds.map { bookId[it] ?: it },
+                        tableIds = g.tableIds?.map { tableId[it] ?: it },
                         campaignId = g.campaignId?.let { campId[it] ?: it },
                     ),
                     g.updatedAt,

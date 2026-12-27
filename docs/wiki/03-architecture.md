@@ -61,7 +61,7 @@ flowchart TB
 `main` 分支维护 Windows、Android 和 iOS 16+ 三端（iOS 6 已独立至 `iOS_classic` 分支，后续改动默认不同步）。各端语言不同，没有共用的核心代码。为了不走样：
 
 - 规则表、提示词、工具定义和示例放在 `shared/data`，改一次各端都生效。
-- 同一组输入在各端必须得到同样的结果，由 `shared/spec` 里的 2067 条用例检查。
+- 同一组输入在各端必须得到同样的结果，由 `shared/spec` 里的 2124 条用例检查。
 - 各端的文件和类型尽量同名，方便对照。
 
 ## 三端对照
@@ -72,9 +72,10 @@ flowchart TB
 | 其他规则 | `Rpg/` | `rpg/` | `Rpg` |
 | 事件与状态 | `Events` | `Events` | `Events` |
 | 回合流程 | `Engine/Session` | `engine/Session` | `Session` |
-| 执行动作 | `Engine/Actions` `Actions.Rpg` `Actions.Items` `Actions.Map` | `engine/Actions` `RpgActions` `ItemActions` `MapActions` | `Actions` |
+| 执行动作 | `Engine/Actions` `Actions.Rpg` `Actions.Items` `Actions.Map` `Actions.Desk` | `engine/Actions` `RpgActions` `ItemActions` `MapActions` `DeskActions` | `Actions` |
 | 背包 | `Backpack` | `Backpack` | 没有 |
 | 战棋地图 | `Battle/` | `battle/` | 没有 |
+| 桌面工具 | `Desk/` | `desk/` | 没有 |
 | 提示词 | `Engine/Prompts` | `engine/Prompts` | `Prompts` |
 | 资料与规则书 | `Engine/Library` `RuleBook` `Retrieval` | `engine/Library` `RuleBook` `Retrieval` | `RuleBook` `Coc` |
 | AI 车卡与整理 | `Engine/AiLibrary*` | `engine/AiLibrary` `RpgLibrary` | `Ai` |

@@ -100,6 +100,18 @@ public partial class SpecTests
         ["mapArea"] = (x, _) => Names(Map(x).Area(Get<string>(x, "shape"), At(x, "origin"), Int(x, "length"), x.TryGetProperty("toward", out var t) ? At(x, "toward") : null)),
         ["mapPlan"] = (x, _) => Get<MapPlan>(x).Build(),
 
+        ["deskTable"] = (x, _) => RandomTable.Parse(Get<string>(x, "text"), Get<bool>(x, "deck")) is var t ? new { t.Dice, t.Rows, Text = t.ToText() } : null,
+        ["deskDraw"] = (x, r) => RandomTable.Parse(Get<string>(x, "text"), Get<bool>(x, "deck")).Draw(Get<List<string>>(x, "drawn"), r) is var d ? new { d.Text, d.Left, d.Shuffled, Total = d.Roll?.Total } : null,
+        ["deskMeet"] = (x, _) => Desk.Meet(Get<Visibility>(x, "a"), Get<Visibility>(x, "b")),
+        ["deskState"] = (x, _) => GameLog.Replay([], GameLog.ForDevice(Get<List<GameEvent>>(x, "log"), Get<string>(x, "viewer"))) is var s ? new
+        {
+            Clocks = s.Clocks.Select(c => $"{c.Clock.Title} {c.Clock.Filled}/{c.Clock.Size}{(c.Vis.IsKp ? " kp" : "")}"),
+            Pins = s.Pins.Select(p => p.Pin!.Id), Links = s.Links.Select(l => l.Link!.Id), s.Paused, Vote = s.Vote?.VoteId,
+        } : null,
+        ["deskKept"] = (x, _) => Desk.Kept(Get<List<GameEvent>>(x, "log"), Int(x, "from")).Select(e => e.Seq),
+        ["deskDrawn"] = (x, _) => Desk.Drawn(Get<List<GameEvent>>(x, "log"), Get<string>(x, "table")),
+        ["deskLimits"] = (x, _) => Desk.Limits(Get<string>(x, "lines"), Get<string>(x, "veils")),
+
         ["rollAttrs"] = (_, r) => Chargen.RollAttrs(r),
         ["rollLuck"] = (x, r) => Chargen.RollLuck(x.GetInt32(), r),
         ["checkPointBuy"] = (x, _) => Chargen.CheckPointBuy(Get<Attrs>(x)),
@@ -210,6 +222,7 @@ public partial class SpecTests
     [InlineData("retrieval")]
     [InlineData("import")]
     [InlineData("events")]
+    [InlineData("desk")]
     [InlineData("thinking")]
     [InlineData("update")]
     [InlineData("ideas")]

@@ -21,6 +21,8 @@ public sealed class SessionOptions
     public required Library Library { get; init; }
     public string House { get; init; } = "";
     public Campaign? Campaign { get; init; }
+    /// <summary>安全边界的说明，见 Desk.Limits</summary>
+    public string Safety { get; init; } = "";
     /// <summary>写入存储，返回带序号的事件。第二个参数是发起者座位。</summary>
     public required Func<IReadOnlyList<GameEvent>, string, Task<IReadOnlyList<GameEvent>>> Append { get; init; }
     public required Func<Role, ChatRequest, Action<string>?, CancellationToken, Task<ChatResult>> Chat { get; init; }
@@ -40,7 +42,7 @@ public sealed class Session(SessionOptions o)
     private readonly Rng _rng = o.Rng ?? Dice.Crypto;
     private readonly SemaphoreSlim _writing = new(1);
     private Library _library = o.Library;
-    private string _house = o.House;
+    private string _house = o.House, _safety = o.Safety;
     private Campaign? _campaign = o.Campaign;
     private GameState? _state;
     private CancellationTokenSource? _running;
@@ -70,6 +72,8 @@ public sealed class Session(SessionOptions o)
         "look_map" => "看地图",
         "draw_map" => "画地图",
         "move_token" or "map_area" or "map_door" or "reveal_map" or "switch_map" => "更新地图",
+        "clock" => "推进进度钟",
+        "draw_table" => "抽表",
         "set_scene" => "切换场景",
         _ => "执行工具",
     };
@@ -104,14 +108,15 @@ public sealed class Session(SessionOptions o)
     {
         System = o.System, State = () => State, Emit = items => Emit(items, by), Update = build => Update(build, by), Rng = _rng, Gates = o.Gates, Ct = ct,
         LookupModule = q => _library.SearchModule(q, 5), LookupLore = q => _library.SearchLore(q, 5),
-        LookupRules = q => _library.SearchRules(q, 5), Check = _library.Check, LookMap = q => LookMap(q, ct),
+        LookupRules = q => _library.SearchRules(q, 5), Check = _library.Check, LookMap = q => LookMap(q, ct), Tables = _library.Tables,
     };
 
     /// <summary>开局后更换模组、故事书、规则书、战役或额外要求，下一轮起生效。</summary>
-    public void UpdateConfig(Library library, string house, Campaign? campaign = null)
+    public void UpdateConfig(Library library, string house, Campaign? campaign = null, string safety = "")
     {
         _library = library;
         _house = house;
+        _safety = safety;
         _campaign = campaign;
         Changed?.Invoke();
     }
@@ -144,7 +149,30 @@ public sealed class Session(SessionOptions o)
         return await Actions.Push(Context(), checkId);
     }
 
-    public Task RetractFrom(int seq) => Busy ? throw new CocException("请先停止正在进行的生成") : Emit([new RetractEvent(seq)]);
+    /// <summary>撤回到某条之前。线索墙、投票和安全牌不随剧情撤回，按原来的发起者重新写入。</summary>
+    public async Task RetractFrom(int seq)
+    {
+        if (Busy) throw new CocException("请先停止正在进行的生成");
+        await _writing.WaitAsync();
+        try
+        {
+            var kept = Desk.Kept(State.Events, seq);
+            _log.AddRange(await o.Append([new RetractEvent(seq)], Seat.KpId));
+            foreach (var e in kept) _log.AddRange(await o.Append([e], e.By));
+            _state = null;
+        }
+        finally
+        {
+            _writing.Release();
+        }
+        Changed?.Invoke();
+    }
+
+    /// <summary>安全牌。不记发起者。</summary>
+    public Task Safety(SafetyKind kind) => Update(s => kind is SafetyKind.Pause or SafetyKind.Resume && s.Paused == (kind == SafetyKind.Pause) ? [] : [new SafetyEvent(kind)], Desk.Anyone);
+
+    /// <summary>投票的开始和结束由房主写入，票数在外面算好。</summary>
+    public Task Vote(VoteEvent e) => Emit([e]);
     public Task SetSeat(Seat seat, bool removed = false) => Busy ? throw new CocException("请先停止正在进行的生成") : Emit([new SeatEvent(seat) { Removed = removed }]);
 
     /// <summary>房主手动修正数值，不触发伤害或昏迷检定。</summary>
@@ -237,8 +265,8 @@ public sealed class Session(SessionOptions o)
     public Task<bool> KpTurn(string? hint = null, bool allowTools = true) => Turn(async ct =>
     {
         await Summarize(ct);
-        var request = Prompts.Kp(State, _library, _house, o.Limits(Role.Kp), hint, o.System, _campaign);
-        var tools = allowTools ? Actions.ToolsFor(o.System, _library.Rules.Count > 0, o.Picture is not null && State.Board is { Tiles.Count: > 0 }) : [];
+        var request = Prompts.Kp(State, _library, _house, o.Limits(Role.Kp), hint, o.System, _campaign, _safety);
+        var tools = allowTools ? Actions.ToolsFor(o.System, _library.Rules.Count > 0, o.Picture is not null && State.Board is { Tiles.Count: > 0 }, _library.Tables.Count > 0) : [];
         var added = new List<ChatMessage>();
         bool spoke = false, truncated = false;
         for (var step = 0; step < MaxSteps; step++)
@@ -280,7 +308,7 @@ public sealed class Session(SessionOptions o)
         if (st.Life != LifeState.Ok || st.Sanity == Sanity.Permanent) throw new CocException($"{seat.DisplayName}目前无法行动");
         Task Save(string t) => Say(seat.Id, Channel.Action, Regex.Replace(t.Trim(), $@"^{Regex.Escape(seat.DisplayName)}\s*[:：]\s*", ""));
         SetProgress($"等待 {seat.DisplayName} 行动");
-        var r = await Stream(Role.Player, Prompts.Player(o.Seats, _log, seat.Id, o.Limits(Role.Player), o.System, _campaign), seat.Id, ct, Save);
+        var r = await Stream(Role.Player, Prompts.Player(o.Seats, _log, seat.Id, o.Limits(Role.Player), o.System, _campaign, _safety), seat.Id, ct, Save);
         if (r.Text.Trim().Length == 0) throw new LlmException(LlmErrorKind.Protocol, "模型没有输出内容，可以重试");
         await Save(r.Text);
         return true;
@@ -301,7 +329,7 @@ public sealed class Session(SessionOptions o)
     {
         var q = question.Trim();
         if (q.Length == 0) return true;
-        var request = Prompts.Assistant(State, _library, _house, o.Limits(Role.Kp), q, o.System, _campaign);
+        var request = Prompts.Assistant(State, _library, _house, o.Limits(Role.Kp), q, o.System, _campaign, _safety);
         await Emit([new AssistantEvent("user", q)]);
         Task Save(string t) => Emit([new AssistantEvent("assistant", t)]);
         var added = new List<ChatMessage>();
@@ -338,7 +366,7 @@ public sealed class Session(SessionOptions o)
     private async Task Summarize(CancellationToken ct)
     {
         var s = State;
-        var budget = Prompts.HistoryBudget(s, _library, _house, o.Limits(Role.Kp), o.System, _campaign);
+        var budget = Prompts.HistoryBudget(s, _library, _house, o.Limits(Role.Kp), o.System, _campaign, _safety);
         var pending = Prompts.Unsummarized(s);
         var sizes = pending.Select(e => Retrieval.EstimateTokens(Prompts.EventText(e, s.Seats)) + 4).ToArray();
         if (sizes.Sum() <= budget * 0.8) return;

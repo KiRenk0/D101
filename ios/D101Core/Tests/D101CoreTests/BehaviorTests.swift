@@ -499,6 +499,173 @@ final class BehaviorTests: XCTestCase {
         XCTAssertEqual(notes.count, 1)
     }
 
+    /// 0.13 桌面：抽牌不重复、进度钟按轮推进、线索墙不泄露、选票保密、随备份迁移。
+    @MainActor
+    func testDeskToolsKeepSecretsAndSurviveRetract() async throws {
+        let (store, dir) = try makeStore()
+        defer { store.close(); try? FileManager.default.removeItem(at: dir) }
+        let secrets = MemorySecretStore()
+        let services = Services(store: store, secrets: secrets, llm: LlmClient(secrets: secrets))
+        try store.installTables()
+        try store.save(Game(id: "g-desk", title: "桌", seats: [
+            Seat(id: Seat.kp, name: "KP", control: .local),
+            Seat(id: "p1", name: "甲", control: .local, character: Character.create(name: "林默")),
+            Seat(id: "p2", name: "乙", control: .local, character: Character.create(name: "周岚")),
+        ], tableIds: ["sample-poker", "sample-night"], lines: "虐待动物", veils: "血腥"))
+        let table = try HostTable.open(services: services, gameId: "g-desk")
+        func run(_ name: String, _ json: String) async throws -> String {
+            guard case .object(let args) = try JsonValue.parse(json) else { return "" }
+            return try await table.session.act(name: name, args: args)
+        }
+        func sent(_ viewer: String) throws -> String { try JsonCodec.encodeString(Privacy.logForDevice(table.session.log, viewer: viewer)) }
+        func fails(_ part: String, _ body: () async throws -> Void) async {
+            do {
+                try await body()
+                XCTFail("应当失败：\(part)")
+            } catch {
+                let text = (error as? CocError)?.message ?? "\(error)"
+                XCTAssertTrue(text.contains(part), text)
+            }
+        }
+
+        // 牌堆抽完之前不重复，暗抽玩家看不到
+        for _ in 0..<6 { _ = try await run("draw_table", "{\"table\":\"扑克牌\",\"count\":9,\"hidden\":true}") }
+        let drawn = Desk.drawn(table.session.state.events, "sample-poker")
+        XCTAssertEqual(Set(drawn).count, 54)
+        XCTAssertFalse(try sent("p1").contains("\"draw\""))
+        let next = try await run("draw_table", "{\"table\":\"扑克牌\",\"text\":\"大王\"}")
+        XCTAssertTrue(next.contains("重新洗牌") && next.contains("还剩 53 张"), next)
+
+        // 进度钟随战斗的轮数推进，只给 KP 的不外传
+        _ = try await run("clock", "{\"action\":\"start\",\"title\":\"SECRET_RITUAL\",\"size\":3,\"each_round\":1,\"hidden\":true}")
+        _ = try await run("combat", "{\"action\":\"start\",\"npcs\":[{\"name\":\"食尸鬼\",\"dex\":1}]}")
+        for _ in 0..<3 { _ = try await run("combat", "{\"action\":\"next\"}") }
+        XCTAssertEqual(table.session.state.clocks.first?.value.filled, 1)
+        XCTAssertFalse(try sent("p1").contains("SECRET_RITUAL"))
+        let kp = Prompts.kp(table.session.state, lib: table.library, house: "", limits: Limits(context: 32000, output: 1000), safety: table.game.limits)
+        XCTAssertTrue(kp.system.contains("绝不出现，也不要暗示：虐待动物"))
+        XCTAssertTrue("\(kp.messages)".contains("SECRET_RITUAL 1/3（仅KP）"))
+
+        // 线索墙：私密线索不能连到别人的私密线索，推理也不外传
+        _ = try await run("give_clue", "{\"title\":\"CLUE_A\",\"text\":\"TEXT_A\",\"to\":[\"林默\"]}")
+        _ = try await run("give_clue", "{\"title\":\"CLUE_B\",\"text\":\"TEXT_B\",\"to\":[\"周岚\"]}")
+        try await table.session.narrate("一段叙述")
+        let clues = table.session.state.clueList.map(\.clueId)
+        try await table.wall(seatId: "p1", WallMsg(action: "pin", kind: .clue, ref: clues[0], x: 10, y: 20))
+        try await table.wall(seatId: "p2", WallMsg(action: "pin", kind: .clue, ref: clues[1], x: 10, y: 20))
+        try await table.wall(seatId: "p1", WallMsg(action: "pin", kind: .note, text: "管家在说谎"))
+        func id(_ title: String) -> String { table.session.state.pins.first { $0.value.title == title }?.value.id ?? "" }
+        await fails("找不到") { try await table.wall(seatId: "p1", WallMsg(action: "pin", kind: .clue, ref: clues[1])) }
+        await fails("泄露") { try await table.wall(seatId: Seat.kp, WallMsg(action: "link", from: id("CLUE_A"), to: id("CLUE_B"))) }
+        try await table.wall(seatId: "p1", WallMsg(action: "link", text: "LINK_A", from: id("CLUE_A"), to: id("")))
+        let other = try sent("p2")
+        for word in ["CLUE_A", "TEXT_A", "LINK_A"] { XCTAssertFalse(other.contains(word), word) }
+        XCTAssertTrue(other.contains("管家在说谎"))
+        // 撤回叙述后，墙上的东西和钉它的人都不变
+        let said = try XCTUnwrap(table.session.state.events.last { if case .message = $0.kind { return true }; return false })
+        try await table.session.retractFrom(seq: said.seq)
+        XCTAssertEqual(table.session.state.pins.count, 3)
+        XCTAssertEqual(table.session.state.links.count, 1)
+        XCTAssertTrue(table.session.state.pins.contains { $0.by == "p2" })
+
+        // 选票结束前只有人数，人到齐自动公布
+        try await table.startVote(title: "往哪走", options: ["左", "右", "右"])
+        let vote = try XCTUnwrap(table.session.state.vote)
+        try await table.cast(seatId: "p1", voteId: vote.voteId, option: 0)
+        try await table.cast(seatId: "p1", voteId: vote.voteId, option: 1)
+        XCTAssertEqual(table.ballots, Ballots(voteId: vote.voteId, count: 1, total: 2))
+        XCTAssertFalse(try sent("p2").contains("counts"))
+        try await table.cast(seatId: "p2", voteId: vote.voteId, option: 1)
+        XCTAssertNil(table.session.state.vote)
+        XCTAssertTrue(try sent("p2").contains("\"counts\":[0,2]"))
+
+        // 消息往返
+        let guests: [GuestMsg] = [.wall(WallMsg(action: "move", id: "a", x: 1, y: 2)), .safety(.skip), .ballot(voteId: "v", option: 1)]
+        for m in guests { XCTAssertEqual(try JsonCodec.decode(GuestMsg.self, from: try JsonCodec.encodeString(m)), m) }
+        let hosts: [HostMsg] = [.timer(title: "沙漏", seconds: 90), .ballots(Ballots(voteId: "v", count: 1, total: 2))]
+        for m in hosts { XCTAssertEqual(try JsonCodec.decode(HostMsg.self, from: try JsonCodec.encodeString(m)), m) }
+
+        // 随机表跟着备份走，重名的另存一份
+        let (store2, dir2) = try makeStore()
+        defer { store2.close(); try? FileManager.default.removeItem(at: dir2) }
+        try store2.save(try RandomTable.parse("晴\n雨", deck: false, id: "sample-night", title: "别的表"))
+        _ = try Backup.import(store2, file: try Backup.export(store, gameId: "g-desk"))
+        let moved = try XCTUnwrap(store2.game("g-desk"))
+        XCTAssertEqual(store2.table(moved.tableIds?.last ?? "")?.title, "雨夜的小插曲（导入）")
+        XCTAssertEqual(moved.lines, "虐待动物")
+    }
+
+    /// 安全牌：立刻停下正在进行的生成，记录里没有是谁；暂停后不能推进。
+    @MainActor
+    func testSafetyStopsGenerationAndNeverSaysWho() async throws {
+        final class SlowTransport: LlmTransport, @unchecked Sendable {
+            private let lock = NSLock()
+            private var count = 0
+            private var last = ""
+            var calls: Int { lock.withLock { count } }
+            var body: String { lock.withLock { last } }
+
+            private func piece(_ text: String, end: Bool) -> String {
+                let tail = end ? ",\"finish_reason\":\"stop\"" : ""
+                return "data: {\"choices\":[{\"delta\":{\"content\":\"\(text)\"}\(tail)}]}\n\n"
+            }
+
+            func stream(url: String, headers: [String: String], body: String?, onChunk: @escaping (Int, String) -> Void) async throws {
+                let n: Int = lock.withLock {
+                    count += 1
+                    last = body ?? ""
+                    return count
+                }
+                if n == 1 {
+                    for _ in 0..<500 {
+                        onChunk(200, piece("长长的叙述。", end: false))
+                        try await Task.sleep(nanoseconds: 20_000_000)
+                    }
+                }
+                onChunk(200, piece("画面一转，天亮了。", end: true) + "data: [DONE]\n\n")
+            }
+        }
+
+        let (store, dir) = try makeStore()
+        defer { store.close(); try? FileManager.default.removeItem(at: dir) }
+        let secrets = MemorySecretStore()
+        secrets.set("llm-m1", value: "sk-mock")
+        try store.save(LlmProfile(id: "m1", name: "模拟模型", kind: .openai, baseUrl: "https://mock.local/v1", model: "mock-1", hasKey: true))
+        try store.save(Game(id: "g-safe", title: "安全", seats: [
+            Seat(id: Seat.kp, name: "KP", control: .ai),
+            Seat(id: "p1", name: "甲", control: .local, character: Character.create(name: "林默")),
+        ]))
+        let transport = SlowTransport()
+        let services = Services(store: store, secrets: secrets, llm: LlmClient(transport: transport, secrets: secrets, retries: 0))
+        let table = try HostTable.open(services: services, gameId: "g-safe")
+        let turn = Task { @MainActor in try await table.advance() }
+        let started = await waitUntil { table.draft != nil }
+        XCTAssertTrue(started, "没有开始输出")
+        try await table.safety(.skip)
+        do {
+            try await turn.value
+            XCTFail("第一段生成应当被中断")
+        } catch {}
+        XCTAssertEqual(transport.calls, 2)
+        XCTAssertTrue(transport.body.contains("有人按了“跳过”"))
+        let raw = try JsonCodec.encodeString(table.session.log)
+        XCTAssertTrue(raw.contains("\"by\":\"\(Desk.anyone)\""))
+        XCTAssertTrue(Transcript.toMarkdown(title: "t", system: .coc7, seats: table.game.seats, log: table.session.log).contains("安全牌：跳过"))
+
+        try await table.safety(.pause)
+        XCTAssertTrue(table.session.state.paused)
+        do {
+            try await table.advance()
+            XCTFail("暂停时不能推进")
+        } catch let e as CocError { XCTAssertTrue(e.message.contains("暂停")) }
+        XCTAssertEqual(transport.calls, 2)
+        try await table.safety(.resume)
+        XCTAssertFalse(table.session.state.paused)
+        for e in table.session.log {
+            if case .safety = e.kind { XCTAssertEqual(e.by, Desk.anyone) }
+        }
+    }
+
     @MainActor
     func testSeatManagementManualPatchAndCampaignDraft() async throws {
         let (store, dir) = try makeStore()

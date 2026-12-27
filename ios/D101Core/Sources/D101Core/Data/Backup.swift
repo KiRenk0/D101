@@ -32,11 +32,13 @@ public enum Backup {
         var profiles: [LlmProfile] = []
         var notes: [String: String] = [:]
         var worldNotes: [String: WorldNotes] = [:]
+        /// 随机表与牌堆；旧版导入时会忽略
+        var tables: [RandomTable] = []
 
-        init(format: String, version: Int, characters: [CharacterRow] = [], books: [Book] = [], campaigns: [Campaign] = [], games: [Game] = [], events: [[String: JsonValue]] = [], profiles: [LlmProfile] = [], notes: [String: String] = [:], worldNotes: [String: WorldNotes] = [:]) {
+        init(format: String, version: Int, characters: [CharacterRow] = [], books: [Book] = [], campaigns: [Campaign] = [], games: [Game] = [], events: [[String: JsonValue]] = [], profiles: [LlmProfile] = [], notes: [String: String] = [:], worldNotes: [String: WorldNotes] = [:], tables: [RandomTable] = []) {
             self.format = format; self.version = version; self.characters = characters; self.books = books
             self.campaigns = campaigns; self.games = games; self.events = events; self.profiles = profiles
-            self.notes = notes; self.worldNotes = worldNotes
+            self.notes = notes; self.worldNotes = worldNotes; self.tables = tables
         }
 
         init(from decoder: Decoder) throws {
@@ -51,6 +53,7 @@ public enum Backup {
             profiles = try c.decodeIfPresent([LlmProfile].self, forKey: .profiles) ?? []
             notes = try c.decodeIfPresent([String: String].self, forKey: .notes) ?? [:]
             worldNotes = try c.decodeIfPresent([String: WorldNotes].self, forKey: .worldNotes) ?? [:]
+            tables = try c.decodeIfPresent([RandomTable].self, forKey: .tables) ?? []
         }
     }
 
@@ -117,7 +120,8 @@ public enum Backup {
         let books = store.books().filter { gameId == nil || neededBooks.contains($0.id) }
         let camps = store.campaigns().filter { gameId == nil || neededCamps.contains($0.id) }
         let profiles: [LlmProfile] = gameId == nil ? store.profiles().map { var c = $0; c.hasKey = false; return c } : []
-        let payload = Payload(format: format, version: 2, characters: chars, books: books, campaigns: camps, games: games, events: eventObjs, profiles: profiles, notes: notes, worldNotes: worlds)
+        let tables = store.tables().filter { t in gameId == nil || games.contains { ($0.tableIds ?? []).contains(t.id) } }
+        let payload = Payload(format: format, version: 2, characters: chars, books: books, campaigns: camps, games: games, events: eventObjs, profiles: profiles, notes: notes, worldNotes: worlds, tables: tables)
         let jsonBytes = try JsonCodec.encode(payload)
         var entries = [ZipUtil.Entry(name: fileName, data: jsonBytes)]
         for (path, data) in assets.sorted(by: { $0.key < $1.key }) {
@@ -150,6 +154,7 @@ public enum Backup {
             data = try JsonCodec.decode(Payload.self, from: bodyData)
             if data.format != format || (data.version != 1 && data.version != 2) { throw bad() }
             for row in data.characters { _ = try row.character.validated() }
+            for t in data.tables { try t.checked() }
             for g in data.games {
                 for s in g.seats { if let ch = s.character { _ = try ch.validated() } }
             }
@@ -236,6 +241,26 @@ public enum Backup {
                     added += 1
                 }
             }
+            var tableIdMap: [String: String] = [:]
+            for var t in data.tables.reversed() {
+                if let old = store.table(t.id) {
+                    var normOld = old
+                    normOld.createdAt = t.createdAt
+                    if onlyMissing || normOld == t {
+                        skipped += 1
+                    } else {
+                        let newId = CocChars.newId()
+                        tableIdMap[t.id] = newId
+                        t.id = newId
+                        t.title = "\(t.title)（导入）"
+                        try store.save(t)
+                        copied += 1
+                    }
+                } else {
+                    try store.save(t)
+                    added += 1
+                }
+            }
             for var g in data.games {
                 let log = (groupedEvents[g.id] ?? []).sorted { $0.seq < $1.seq }
                 let oldGame = store.game(g.id)
@@ -251,6 +276,7 @@ public enum Backup {
                 g.moduleId = g.moduleId.map { bookIdMap[$0] ?? $0 }
                 g.bookIds = g.bookIds.map { bookIdMap[$0] ?? $0 }
                 g.campaignId = g.campaignId.map { campIdMap[$0] ?? $0 }
+                g.tableIds = g.tableIds?.map { tableIdMap[$0] ?? $0 }
                 try store.save(g, updated: g.updatedAt)
                 try store.addRaw(id, log)
                 if let n = data.notes[oldId], !n.isEmpty { store.setSetting("notes:\(id)", n) }

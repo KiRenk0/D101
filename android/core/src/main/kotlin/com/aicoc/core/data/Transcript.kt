@@ -30,6 +30,10 @@ object Transcript {
         is StatusEvent -> "${who(seats, ev.seatId)}：${ev.note}"
         is StashEvent -> if (ev.note.isEmpty()) "" else "公共物品：${ev.note}"
         is MapEvent -> ev.note.orEmpty()
+        is ClockEvent -> ev.note
+        is DrawEvent -> Desk.text(ev)
+        is SafetyEvent -> "安全牌：${Desk.name(ev.kind)}"
+        is VoteEvent -> Desk.text(ev)
         is ClueEvent -> "线索 · ${ev.title}\n${ev.text}"
         is HandoutEvent -> if (ev.caption.isNotEmpty()) "手书 · ${ev.title}\n${ev.caption}" else "手书 · ${ev.title}"
         is SceneEvent -> "${ev.title}${if (ev.time.isNullOrEmpty()) "" else "（${ev.time}）"}${if (ev.description.isEmpty()) "" else "\n${ev.description}"}"
@@ -48,7 +52,7 @@ object Transcript {
         val checks = live.filterIsInstance<CheckEvent>().groupBy { it.checkId }
         return live.filter { e ->
             when {
-                e is SummaryEvent || e is AssistantEvent || e is SeatEvent -> false
+                e is SummaryEvent || e is AssistantEvent || e is SeatEvent || e is WallEvent || (e is ClockEvent && e.note.isEmpty()) -> false
                 // 地图事件只给 KP，但“展开地图”这样的说明是公开的
                 e is MapEvent -> e.note != null
                 !includePrivate && e.vis != Visibility.Public -> false
@@ -214,6 +218,9 @@ object Transcript {
             val kind = when (ev) {
                 is StashEvent -> "物品"
                 is MapEvent -> "地图"
+                is ClockEvent -> "进度钟"
+                is DrawEvent -> "抽取"
+                is VoteEvent -> "投票"
                 is ClueEvent -> "线索"
                 is HandoutEvent -> "手书"
                 is SceneEvent -> "场景"

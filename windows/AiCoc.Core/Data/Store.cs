@@ -66,6 +66,12 @@ public sealed record Game
     public List<Seat> Seats { get; init; } = [];
     public string? ModuleId { get; init; }
     public List<string> BookIds { get; init; } = [];
+    /// <summary>放到桌上的随机表和牌堆</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<string>? TableIds { get; init; }
+    /// <summary>安全边界：不出现的内容、只能淡化处理的内容</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Lines { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Veils { get; init; }
+    [JsonIgnore] public string Limits => Desk.Limits(Lines ?? "", Veils ?? "");
     /// <summary>键为 kp、player、summary；没有的用设置里的默认模型</summary>
     public Dictionary<string, string> Models { get; init; } = [];
     /// <summary>额外的主持要求，如风格、尺度</summary>
@@ -78,7 +84,7 @@ public sealed record Game
 /// <summary>本地 SQLite 数据库。可在任意线程调用。</summary>
 public sealed class Store : IDisposable
 {
-    private const string CharacterKind = "character", BookKindName = "book", GameKind = "game", ProfileKind = "profile", CampaignKind = "campaign";
+    private const string CharacterKind = "character", BookKindName = "book", GameKind = "game", ProfileKind = "profile", CampaignKind = "campaign", TableKind = "table";
 
     private readonly SqliteConnection _db;
     private readonly Lock _lock = new();
@@ -208,6 +214,18 @@ public sealed class Store : IDisposable
     public Campaign? Campaign(string id) => One<Campaign>(CampaignKind, id) is { } x ? x.Value with { UpdatedAt = x.Updated } : null;
     public void Save(Campaign c, long? updated = null) => Put(CampaignKind, c.Id, c, updated);
     public void DeleteCampaign(string id) => Remove(CampaignKind, id);
+
+    public List<RandomTable> Tables() => [.. All<RandomTable>(TableKind, "rowid DESC").Select(x => x.Value)];
+    public RandomTable? Table(string id) => One<RandomTable>(TableKind, id)?.Value;
+    public void Save(RandomTable t) => Put(TableKind, t.Id, t);
+    public void DeleteTable(string id) => Remove(TableKind, id);
+
+    /// <summary>随程序附带的牌堆和随机表。</summary>
+    public void InstallTables() => Transaction(() =>
+    {
+        foreach (var t in Json.Read<List<RandomTable>>(GameData.Text("tables.json"))) Save(t.Checked() with { CreatedAt = Now });
+        return 0;
+    });
 
     public List<Game> Games() => [.. All<Game>(GameKind, "updated DESC, rowid DESC").Select(x => x.Value with { UpdatedAt = x.Updated })];
     public Game? Game(string id) => One<Game>(GameKind, id) is { } x ? x.Value with { UpdatedAt = x.Updated } : null;

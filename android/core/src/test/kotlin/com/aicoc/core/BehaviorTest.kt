@@ -1069,7 +1069,8 @@ class DataTest {
         host.session.sendHandout("私密手书", "不可外传", img, Visibility.Seats(listOf("p1")))
 
         val discoPort = 48919
-        val netScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
+        // 房间的收发必须与界面在同一线程，应用里也是这样
+        val netScope = kotlinx.coroutines.CoroutineScope(coroutineContext + kotlinx.coroutines.SupervisorJob())
         try {
             host.openRoom(0, netScope, discoPort, listOf("127.0.0.1"))
             val code = host.roomSave!!.code
@@ -1089,7 +1090,7 @@ class DataTest {
             try {
                 val buf = ByteArray(2048)
                 val pkt = java.net.DatagramPacket(buf, buf.size)
-                rawSock.receive(pkt)
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { rawSock.receive(pkt) }
                 val rawText = String(pkt.data, pkt.offset, pkt.length, Charsets.UTF_8)
                 lacks(code, rawText)
             } finally {

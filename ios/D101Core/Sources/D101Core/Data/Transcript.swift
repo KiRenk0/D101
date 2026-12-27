@@ -54,6 +54,14 @@ public enum Transcript {
             return b.note.isEmpty ? "" : "公共物品：\(b.note)"
         case .map(let b):
             return b.note ?? ""
+        case .clock(let b):
+            return b.note
+        case .draw(let b):
+            return Desk.text(b)
+        case .safety(let k):
+            return "安全牌：\(Desk.name(k))"
+        case .vote(let b):
+            return Desk.text(b)
         case .clue(let cl):
             return "线索 · \(cl.title)\n\(cl.text)"
         case .handout(let ho):
@@ -93,6 +101,9 @@ public enum Transcript {
             case .combat: kindLabel = "战斗"
             case .stash: kindLabel = "物品"
             case .map: kindLabel = "地图"
+            case .clock: kindLabel = "进度钟"
+            case .draw: kindLabel = "抽取"
+            case .vote: kindLabel = "投票"
             default: kindLabel = "记录"
             }
             let start = text.index(range.lowerBound, offsetBy: -20, limitedBy: text.startIndex) ?? text.startIndex
@@ -128,6 +139,8 @@ public enum Transcript {
             if case .map(let b) = e.kind { return b.note != nil }
             if !includePrivate && e.vis != .public { return false }
             if case .status(let st) = e.kind, st.note.isEmpty { return false }
+            if case .wall = e.kind { return false }
+            if case .clock(let b) = e.kind, b.note.isEmpty { return false }
             if case .check(let c) = e.kind, (c.luckSpent ?? 0) <= 0, luckSpentIds.contains(c.checkId) { return false }
             return true
         }

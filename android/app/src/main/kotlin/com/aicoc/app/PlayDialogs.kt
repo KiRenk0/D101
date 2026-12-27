@@ -156,12 +156,14 @@ class GameSettingsScreen(app: AppModel, private val host: HostTable) : Screen(ap
     private var module by mutableStateOf(g.moduleId.orEmpty())
     private var campaignId by mutableStateOf(g.campaignId.orEmpty())
     private var house by mutableStateOf(g.house)
+    private var lines by mutableStateOf(g.lines.orEmpty())
+    private var veils by mutableStateOf(g.veils.orEmpty())
     private val selected = mutableStateListOf<String>().apply { addAll(g.bookIds) }
     private val models = mutableStateMapOf<String, String>().apply { putAll(g.models) }
 
     @Composable
     override fun Actions(row: RowScope) = Btn("保存", Look.Primary, Icons.Save) {
-        host.updateGame(g.copy(title = name, moduleId = module.ifEmpty { null }, campaignId = campaignId.ifEmpty { null }, bookIds = selected.toList(), models = LinkedHashMap(models), house = house))
+        host.updateGame(g.copy(title = name, moduleId = module.ifEmpty { null }, campaignId = campaignId.ifEmpty { null }, bookIds = selected.toList(), models = LinkedHashMap(models), house = house, tableIds = host.game.tableIds, lines = lines, veils = veils))
         app.say("本局设置已保存，下一轮起生效")
         app.close(this@GameSettingsScreen)
     }
@@ -191,6 +193,12 @@ class GameSettingsScreen(app: AppModel, private val host: HostTable) : Screen(ap
                     Choose("规则书", books.filter { it.role == BookRole.Rules })
                     Choose("故事书", books.filter { it.role == BookRole.Story })
                     Field("给 AI 的额外要求", house, max = 4000, lines = 4) { house = it }
+                }
+            }
+            item("limits") {
+                Panel("安全边界") {
+                    Muted("AI 主持和 AI 队友都会遵守。")
+                    Limits(lines, { lines = it }, veils) { veils = it }
                 }
             }
         }

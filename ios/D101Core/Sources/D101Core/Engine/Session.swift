@@ -35,6 +35,8 @@ public final class SessionOptions {
     public let campaignContext: String
     /// 把当前地图画成带坐标的图片（data: URL）。由界面提供，没有底图或做不到时返回空
     public let picture: ((MapState) async -> String?)?
+    /// 安全边界的说明，见 Desk.limits
+    public let safety: String
 
     public init(
         seats: [Seat], log: [GameEvent], library: Library, house: String,
@@ -48,12 +50,14 @@ public final class SessionOptions {
         onProgress: @escaping (TurnProgress?) -> Void = { _ in },
         system: RuleSystem = .coc7,
         campaignContext: String = "",
-        picture: ((MapState) async -> String?)? = nil
+        picture: ((MapState) async -> String?)? = nil,
+        safety: String = ""
     ) {
         self.seats = seats; self.log = log; self.library = library; self.house = house
         self.append = append; self.chat = chat; self.limits = limits; self.gates = gates
         self.rng = rng; self.onChanged = onChanged; self.onDraft = onDraft
         self.picture = picture
+        self.safety = safety
         self.onProgress = onProgress; self.system = system; self.campaignContext = campaignContext
     }
 }
@@ -65,6 +69,7 @@ public final class Session {
     private var library: Library
     private var house: String
     private var campaignContext: String
+    private var safetyText: String
 
     public private(set) var log: [GameEvent]
     private var cached: GameState?
@@ -76,6 +81,7 @@ public final class Session {
         self.library = options.library
         self.house = options.house
         self.campaignContext = options.campaignContext
+        self.safetyText = options.safety
         self.log = options.log
     }
 
@@ -92,7 +98,7 @@ public final class Session {
         activeTask?.cancel()
     }
 
-    private func tools() -> [ToolDef] { Actions.toolsFor(o.system, rules: !library.rules.isEmpty, picture: o.picture != nil && state.board?.tiles.isEmpty == false) }
+    private func tools() -> [ToolDef] { Actions.toolsFor(o.system, rules: !library.rules.isEmpty, picture: o.picture != nil && state.board?.tiles.isEmpty == false, tables: !library.tables.isEmpty) }
     private func lookupTools() -> [ToolDef] { tools().filter { $0.name.hasPrefix("lookup_") } }
 
     // 写入排队进行：等待存储期间别的操作可能插进来，不排队会按旧状态计算
@@ -139,11 +145,13 @@ public final class Session {
             lookupRules: { [unowned self] q in self.library.searchRules(q, limit: 5) },
             check: library.check,
             update: { [unowned self] build in try await self.update(by: by, build) },
-            lookMap: { [unowned self] question in try await self.lookMap(question) }
+            lookMap: { [unowned self] question in try await self.lookMap(question) },
+            tables: library.tables
         )
     }
 
-    public func updateConfig(library: Library, house: String, campaignContext: String = "") {
+    public func updateConfig(library: Library, house: String, campaignContext: String = "", safety: String = "") {
+        safetyText = safety
         self.library = library
         self.house = house
         self.campaignContext = campaignContext
@@ -192,7 +200,32 @@ public final class Session {
 
     public func retractFrom(seq: Int) async throws {
         if busy { throw CocError("请先停止正在进行的生成") }
-        try await emit([.retract(fromSeq: seq)])
+        await beginWrite()
+        defer { endWrite() }
+        // 线索墙、投票和安全牌不随剧情撤回，按原来的发起者重新写入
+        let kept = Desk.kept(state.events, from: seq)
+        let first = try await o.append([.retract(fromSeq: seq)], Seat.kp)
+        log.append(contentsOf: first)
+        cached = nil
+        for e in kept {
+            let again = try await o.append([e], e.by)
+            log.append(contentsOf: again)
+        }
+        cached = nil
+        o.onChanged()
+    }
+
+    /// 安全牌。不记发起者。
+    public func safety(_ kind: SafetyKind) async throws {
+        try await update(by: Desk.anyone) { s in
+            let same = (kind == .pause && s.paused) || (kind == .resume && !s.paused)
+            return same ? [] : [.safety(kind)]
+        }
+    }
+
+    /// 投票的开始和结束由房主写入，票数在外面算好。
+    public func vote(_ body: VoteBody) async throws {
+        try await emit([.vote(body)])
     }
 
     public func setSeat(_ seat: Seat, removed: Bool = false) async throws {
@@ -270,6 +303,8 @@ public final class Session {
         case "combat": return "更新战斗"
         case "give_clue": return "记录线索"
         case "move_item": return "整理物品"
+        case "clock": return "推进进度钟"
+        case "draw_table": return "抽表"
         case "look_map": return "看地图"
         case "draw_map": return "画地图"
         case "move_token", "map_area", "map_door", "reveal_map", "switch_map": return "更新地图"
@@ -347,7 +382,7 @@ public final class Session {
     public func kpTurn(hint: String? = nil, allowTools: Bool = true) async throws -> Bool {
         try await runTurn { [self] in
             try await self.summarizeIfNeeded()
-            let request = Prompts.kp(self.state, lib: self.library, house: self.house, limits: self.o.limits(.kp), hint: hint, system: self.o.system, campaignContext: self.campaignContext)
+            let request = Prompts.kp(self.state, lib: self.library, house: self.house, limits: self.o.limits(.kp), hint: hint, system: self.o.system, campaignContext: self.campaignContext, safety: self.safetyText)
             let activeTools = allowTools ? self.tools() : []
             var added: [ChatMessage] = []
             var spoke = false
@@ -390,7 +425,7 @@ public final class Session {
                 try await self.say(seatId: seat.id, channel: .action, text: clean)
             }
             self.setProgress("等待 \(seat.displayName) 行动")
-            let req = Prompts.player(seats: self.o.seats, log: self.log, seatId: seat.id, limits: self.o.limits(.player), system: self.o.system, campaignContext: self.campaignContext)
+            let req = Prompts.player(seats: self.o.seats, log: self.log, seatId: seat.id, limits: self.o.limits(.player), system: self.o.system, campaignContext: self.campaignContext, safety: self.safetyText)
             let r = try await self.stream(role: .player, request: req, seatId: seat.id) { t in
                 try await save(t)
             }
@@ -405,7 +440,7 @@ public final class Session {
         let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
         try await runTurn { [self] in
-            let request = Prompts.assistant(self.state, lib: self.library, house: self.house, limits: self.o.limits(.kp), question: q, system: self.o.system, campaignContext: self.campaignContext)
+            let request = Prompts.assistant(self.state, lib: self.library, house: self.house, limits: self.o.limits(.kp), question: q, system: self.o.system, campaignContext: self.campaignContext, safety: self.safetyText)
             let allTools = self.tools()
             let lookups = self.lookupTools()
             try await self.emit([.assistant(role: "user", text: q)])
@@ -440,7 +475,7 @@ public final class Session {
 
     private func summarizeIfNeeded() async throws {
         let s = state
-        let budget = Prompts.historyBudget(s, lib: library, house: house, limits: o.limits(.kp), system: o.system, campaignContext: campaignContext)
+        let budget = Prompts.historyBudget(s, lib: library, house: house, limits: o.limits(.kp), system: o.system, campaignContext: campaignContext, safety: safetyText)
         let pending = Prompts.unsummarized(s)
         let sizes = pending.map { Retrieval.estimateTokens(Prompts.eventText($0, seats: s.seats)) + 4 }
         if Double(sizes.reduce(0, +)) <= Double(budget) * 0.8 { return }

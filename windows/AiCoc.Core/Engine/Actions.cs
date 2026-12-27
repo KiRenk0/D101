@@ -29,6 +29,8 @@ public sealed class ActionContext
     /// <summary>规则书给出的默认检定方式，只用于通用规则</summary>
     public RuleSheet? Check { get; init; }
     public Func<string, Task<string>>? LookMap { get; init; }
+    /// <summary>放到桌上的随机表和牌堆</summary>
+    public IReadOnlyList<RandomTable> Tables { get; init; } = [];
     public CancellationToken Ct { get; init; }
 }
 
@@ -312,6 +314,7 @@ public static partial class Actions
     {
         var a = new Args(args);
         if (MapActions.Contains(name)) return RunMap(ctx, name, a);
+        if (DeskActions.Contains(name)) return RunDesk(ctx, name, a);
         if (name is "attack" or "npc_attack") return WithHint(ctx, name, a);
         return RunRules(ctx, name, a);
     }
@@ -926,6 +929,11 @@ public static partial class Actions
                 if (ticked.Expired.Count > 0) expiredNotes.Add($"{x.Name}的「{string.Join('、', ticked.Expired)}」已到期");
                 return x with { Conditions = ticked.Conditions.Count > 0 ? ticked.Conditions : null, ConditionRounds = ticked.Rounds };
             })];
+            foreach (var clock in TickClocks(s))
+            {
+                eventsToEmit.Add(clock);
+                expiredNotes.Add(clock.Note);
+            }
         }
         eventsToEmit.Insert(0, new CombatEvent(new Combat(round, turn, orderNow)));
         await ctx.Emit(eventsToEmit);

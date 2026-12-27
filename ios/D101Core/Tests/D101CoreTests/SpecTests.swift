@@ -368,6 +368,32 @@ final class SpecTests: XCTestCase {
             return named(try grid(x).area(try at(x, "shape"), try spot(x, "origin"), intVal(x, "length"), toward: try toward.map { try Cell.parse($0) }))
         case "mapPlan": return try enc(try MapPlan(x).build())
 
+        case "deskTable":
+            let t = try RandomTable.parse(try at(x, "text"), deck: try at(x, "deck"))
+            return .object(["dice": .string(t.dice), "rows": try enc(t.rows), "text": .string(t.toText())])
+        case "deskDraw":
+            let d = try RandomTable.parse(try at(x, "text"), deck: try at(x, "deck")).draw(try at(x, "drawn"), rng: rng)
+            return .object([
+                "text": .string(d.text), "left": d.left.map { .number(Double($0)) } ?? .null,
+                "shuffled": .bool(d.shuffled), "total": d.roll.map { .number(Double($0.total)) } ?? .null,
+            ])
+        case "deskMeet":
+            guard let v = Desk.meet(try at(x, "a"), try at(x, "b")) else { return .null }
+            return try enc(v)
+        case "deskState":
+            let s = GameLog.replay(base: [], log: Privacy.logForDevice(try at(x, "log"), viewer: try at(x, "viewer")))
+            let clocks = s.clocks.map { p in "\(p.value.title) \(p.value.filled)/\(p.value.size)\(p.vis == .kp ? " kp" : "")" }
+            return .object([
+                "clocks": try enc(clocks), "pins": try enc(s.pins.map(\.value.id)), "links": try enc(s.links.map(\.value.id)),
+                "paused": .bool(s.paused), "vote": s.vote.map { .string($0.voteId) } ?? .null,
+            ])
+        case "deskKept":
+            return try enc(Desk.kept(try at(x, "log"), from: intVal(x, "from")).map(\.seq))
+        case "deskDrawn":
+            return try enc(Desk.drawn(try at(x, "log"), try at(x, "table")))
+        case "deskLimits":
+            return .string(Desk.limits(try at(x, "lines"), try at(x, "veils")))
+
         case "replay":
             let seats: [Seat] = try at(x, "seats")
             let log: [GameEvent] = try at(x, "log")
@@ -510,4 +536,5 @@ final class SpecTests: XCTestCase {
     func testIdeas() throws { try matches("ideas") }
     func testBag() throws { try matches("bag") }
     func testMap() throws { try matches("map") }
+    func testDesk() throws { try matches("desk") }
 }

@@ -35,6 +35,7 @@ public sealed class PlayPage : PageView
     private readonly HashSet<string> _opened = [];
     private readonly Composer _composer;
     private readonly MapPane _map;
+    private readonly WallPane _wall;
     private readonly Grid _center = new();
     private readonly ContentControl _viewBar = new() { Focusable = false, Margin = new(16, 8, 16, 0) };
     private string _view = "talk", _lastMap = "";
@@ -75,6 +76,7 @@ public sealed class PlayPage : PageView
             UpdateToBottom();
         };
         _map = new(table);
+        _wall = new(table);
         _composer = new(table, () =>
         {
             _stick = true;
@@ -183,6 +185,7 @@ public sealed class PlayPage : PageView
         if (_host is not null && isKp) _panels.Add(("tools", "主持", new KpToolsPanel(_host)));
         _panels.Add(("sheet", "角色", new SheetPanel(_t, OpenBag)));
         _panels.Add(("bag", "背包", new BagPanel(_t)));
+        _panels.Add(("desk", "桌面", new DeskPanel(_t)));
         _panels.Add(("clues", "线索", new CluesPanel(_t)));
         _panels.Add(("world", "人物地点", new WorldPanel(_t, SearchFor)));
         _panels.Add(("notes", "笔记", new NotesPanel(_t)));
@@ -213,6 +216,7 @@ public sealed class PlayPage : PageView
         _panel = _panels.Find(p => p.Id == id).Panel;
         _panel.Update(_t.View);
         _side.Content = _panel.View;
+        UpdateBanner();
     }
 
     private void OpenBag(string seatId)
@@ -288,6 +292,7 @@ public sealed class PlayPage : PageView
         _center.RowDefinitions.Add(new());
         Grid.SetRow(logHost, 1);
         _center.Children.Add(_map.View);
+        _center.Children.Add(_wall.View);
         _center.Children.Add(logHost);
 
         var talk = new DockPanel();
@@ -308,13 +313,14 @@ public sealed class PlayPage : PageView
         return g;
     }
 
-    /// <summary>中间区域：只看对话、只看地图，或上下并排。</summary>
+    /// <summary>中间区域：对话、地图、线索墙，或对话与地图上下并排。</summary>
     private void SetView(string view)
     {
         _view = view;
         _center.RowDefinitions[0].Height = view == "talk" ? new(0) : new(view == "both" ? 1.8 : 1, GridUnitType.Star);
-        _center.RowDefinitions[1].Height = view == "map" ? new(0) : new(1, GridUnitType.Star);
-        _map.View.Visibility = view == "talk" ? Visibility.Collapsed : Visibility.Visible;
+        _center.RowDefinitions[1].Height = view is "map" or "wall" ? new(0) : new(1, GridUnitType.Star);
+        _map.View.Visibility = view is "map" or "both" ? Visibility.Visible : Visibility.Collapsed;
+        _wall.View.Visibility = view == "wall" ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void UpdateMap(View v)
@@ -324,20 +330,23 @@ public sealed class PlayPage : PageView
         if (id != _lastMap)
         {
             if (id.Length > 0 && _view == "talk") SetView("both");
-            else if (id.Length == 0 && _host is null) SetView("talk");
+            else if (id.Length == 0 && _host is null && _view is "map" or "both") SetView("talk");
             (_lastMap, _bar) = (id, false);
         }
         if (!_bar)
         {
             _bar = true;
-            _viewBar.Content = id.Length == 0 && _host is null ? null : Ui.Segments([new("talk", "对话"), new("map", "地图"), new("both", "并排")], _view, x =>
+            var map = id.Length > 0 || _host is not null;
+            _viewBar.Content = Ui.Segments([new("talk", "对话"), .. map ? [new Option("map", "地图"), new("both", "并排")] : Array.Empty<Option>(), new("wall", "线索墙")], _view, x =>
             {
                 SetView(x);
                 _map.Update();
+                _wall.Update();
                 if (_stick) _scroll.ScrollToEnd();
             });
         }
-        if (_view != "talk") _map.Update();
+        if (_view is "map" or "both") _map.Update();
+        if (_view == "wall") _wall.Update();
     }
 
     // ---------- 更新 ----------
@@ -376,7 +385,7 @@ public sealed class PlayPage : PageView
             UpdateParty(v.State);
             _panel.Update(v);
         }
-        else if (_panel is HelperPanel) _panel.Update(v);
+        else if (_panel is HelperPanel or DeskPanel) _panel.Update(v);
         var head = $"{Title}|{Subtitle}|{_host?.Room?.SeatedCount}|{_host?.Room?.SpectatorCount}";
         if (head == _headSig) return;
         _headSig = head;
@@ -387,10 +396,15 @@ public sealed class PlayPage : PageView
     {
         var denied = (_t as GuestTable)?.Guest is { Status: GuestStatus.Denied } g ? g.Reason : null;
         var showRecap = _host is not null && !_recapDismissed && _recapDays >= 2 && _t.View.Log.Count > 0;
-        var sig = $"{_t.Offline}|{_t.IsSpectator}|{denied}|{showRecap}|{_recapDays}|{string.Join(',', _host?.Joins.Select(j => j.ClientId) ?? [])}";
+        var timer = _panel is DeskPanel ? null : _t.Timer;
+        var sig = $"{timer?.EndsAt}|{_t.View.State.Paused}|{_t.Offline}|{_t.IsSpectator}|{denied}|{showRecap}|{_recapDays}|{string.Join(',', _host?.Joins.Select(j => j.ClientId) ?? [])}";
         if (sig == _bannerSig) return;
         _bannerSig = sig;
         _banner.Children.Clear();
+        if (_t.View.State.Paused)
+            _banner.Children.Add(Ui.Note(Ui.Row(Ui.Text("有人按了“暂停”。先歇一会儿，准备好了再继续，不用问是谁或为什么。").Grow(200), _t.IsSpectator ? null : Ui.Btn("继续", () => _t.Safety(SafetyKind.Resume), Look.Primary))));
+        // 倒计时在哪一栏都看得见
+        if (timer is not null) _banner.Children.Add(Ui.Row(Ui.Muted(timer.Title), DeskPanel.Left(timer, 18)));
         if (_t.IsSpectator) _banner.Children.Add(Ui.Note(Ui.Text("旁观中（仅看公开内容，不能操作）")));
         if (showRecap && _host is not null)
             _banner.Children.Add(Ui.Note(Ui.Row(Ui.Text($"距离上次游玩已过 {_recapDays} 天，要看看“上次讲到”吗？").Grow(200),
@@ -473,6 +487,8 @@ public sealed class PlayPage : PageView
             StatusEvent s => s.Note.Length > 0,
             StashEvent s => s.Note.Length > 0,
             MapEvent m => m.Note is not null,
+            ClockEvent c => c.Note.Length > 0,
+            WallEvent => false,
             // 花费幸运后会再记一次，只显示后一次
             CheckEvent c => c.LuckSpent is > 0 || !checks[c.CheckId].Any(x => x.LuckSpent is > 0),
             _ => true,
@@ -594,6 +610,10 @@ public sealed class PlayPage : PageView
             StatusEvent e => Small(Ui.Text($"{Who(e.SeatId)}：{e.Note}", 13)),
             StashEvent e => Small(Ui.Text($"公共物品：{e.Note}", 13)),
             MapEvent e => Small(Ui.Text(e.Note ?? "", 13)),
+            ClockEvent e => Small(Ui.Text(e.Note, 13)),
+            DrawEvent e => Small(e.Text.Length == 0 ? Ui.Text(Desk.Text(e), 13) : Ui.Row(Ui.Muted(e.Title), Ui.Text(e.Text, 15, true), e.Roll is { } r ? Ui.Muted($"{r.Expr} = {r.Total}", 12) : Ui.Muted($"剩 {e.Left} 张{(e.Shuffled ? "，刚重新洗过" : "")}", 12))),
+            SafetyEvent e => Small(Ui.Text(e.Kind switch { SafetyKind.Pause => "安全牌：暂停", SafetyKind.Resume => "继续游戏", SafetyKind.Skip => "安全牌：跳过这一段", _ => "安全牌：淡化这一段" }, 13)),
+            VoteEvent e => Small(Ui.Text(Desk.Text(e), 13)),
             ClueEvent e => Ui.Note(Ui.Col(2, Ui.Text($"发现线索　{e.Title}", 14, true), Ui.Text(e.Text).Story())),
             HandoutEvent e => HandoutCard(e),
             SceneEvent e => SceneLine(e),
@@ -860,6 +880,7 @@ internal sealed class Composer
         _text.IsEnabled = me is not null;
         if (me is null)
         {
+            _tools.Children.Add(Safety());
             _tools.Children.Add(Ui.Muted(_t.IsSpectator ? "旁观中（仅看公开内容，不能操作）" : "你不在座位上，只能旁观。"));
             return;
         }
@@ -895,6 +916,7 @@ internal sealed class Composer
             Later();
         }));
         Add(Ui.Btn("骰子", () => { _dice.Visibility = _dice.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible; }));
+        Add(Safety());
         if (_t.Busy)
         {
             if (_host is not null) Add(Ui.Btn("停止", _host.Stop, Look.Danger, Icon.Stop24));
@@ -948,6 +970,14 @@ internal sealed class Composer
             }
             else Add(Ui.Btn("AI 全体行动", _host.Advance));
         }
+    }
+
+    /// <summary>始终可以按，生成中也一样。</summary>
+    private UiButton Safety()
+    {
+        var b = Ui.Btn("安全牌", () => PlayDialogs.Safety(_t), icon: Icon.ShieldCheckmark24);
+        b.ToolTip = "内容让你不舒服时，可以暂停、淡化或跳过，不显示是谁按的";
+        return b;
     }
 
     private void ShowIdeas(IReadOnlyList<string> ideas)

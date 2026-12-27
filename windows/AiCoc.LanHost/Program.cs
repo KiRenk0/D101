@@ -15,6 +15,7 @@ using AiCoc.Tests;
 //   GET  /state    房间码、座位、日志、模型接口收到的请求
 //   GET  /advance  房主让 KP 推进
 //   POST /act/动作名  以 KP 身份执行一个动作，正文为 JSON 参数
+//                  另有 start_vote、start_timer、cast 三个只给联调用
 //   GET  /close    关闭房间        GET /open  重新开房
 //   GET  /backup   导出全部备份    POST /import  导入备份
 //   POST /v1/chat/completions、GET /v1/models  模拟的 OpenAI 兼容接口
@@ -33,6 +34,7 @@ var custom = rules == RuleSystem.Custom;
 var sample = SampleSet.Load(custom ? RuleSystem.Coc7 : rules);
 using var store = new Store(Path.Combine(dir, "host.db"));
 store.InstallSamples(rules);
+store.InstallTables();
 store.Save(new LlmProfile { Id = "mock", Name = "模拟", BaseUrl = "http://mock/v1", Model = "mock-1" });
 var secrets = new MemorySecrets();
 var services = new Services(store, secrets, new LlmClient(new MockLlm((r, _) => Script(r)), secrets));
@@ -42,7 +44,7 @@ if (custom)
 if (store.Game("lan") is null)
     store.Save(new Game
     {
-        Id = "lan", System = rules, Title = "联机测试", ModuleId = custom ? null : sample.Module.Id, BookIds = custom ? ["sample-rules"] : [], CreatedAt = Store.Now,
+        Id = "lan", System = rules, Title = "联机测试", ModuleId = custom ? null : sample.Module.Id, BookIds = custom ? ["sample-rules"] : [], TableIds = ["sample-poker"], CreatedAt = Store.Now,
         Seats =
         [
             new() { Id = Seat.KpId, Name = "KP", Control = Control.Ai },
@@ -132,7 +134,7 @@ async Task Handle(HttpListenerContext c)
             break;
         case "/advance": await Do(c, table.Advance); break;
         case var p when p.StartsWith("/act/", StringComparison.Ordinal):
-            await Write(c, Encoding.UTF8.GetBytes(await pump.Call(() => table.Session.Act(p[5..], (System.Text.Json.Nodes.JsonObject)System.Text.Json.Nodes.JsonNode.Parse(body)!))));
+            await Write(c, Encoding.UTF8.GetBytes(await pump.Call(() => Act(p[5..], (System.Text.Json.Nodes.JsonObject)System.Text.Json.Nodes.JsonNode.Parse(body)!))));
             break;
         case "/close": await Do(c, table.CloseRoom); break;
         case "/open":
@@ -149,6 +151,18 @@ async Task Handle(HttpListenerContext c)
             c.Response.Close();
             break;
     }
+}
+
+async Task<string> Act(string name, System.Text.Json.Nodes.JsonObject a)
+{
+    switch (name)
+    {
+        case "start_vote": await table.StartVote((string)a["title"]!, [.. a["options"]!.AsArray().Select(x => (string)x!)]); break;
+        case "start_timer": table.StartTimer((string)a["title"]!, (int)a["seconds"]!); break;
+        case "cast": await table.Cast((string)a["seat"]!, table.Session.State.Vote!.VoteId, (int)a["option"]!); break;
+        default: return await table.Session.Act(name, a);
+    }
+    return "ok";
 }
 
 object[] Requests()

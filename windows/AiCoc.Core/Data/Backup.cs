@@ -23,6 +23,8 @@ public static class Backup
         public List<CharacterRow> Characters { get; init; } = [];
         public List<Book> Books { get; init; } = [];
         public List<Campaign> Campaigns { get; init; } = [];
+        /// <summary>随机表与牌堆；旧版导入时会忽略</summary>
+        public List<RandomTable> Tables { get; init; } = [];
         public List<Game> Games { get; init; } = [];
         /// <summary>事件本身加上 gameId 字段</summary>
         public List<JsonObject> Events { get; init; } = [];
@@ -53,6 +55,7 @@ public static class Backup
         var games = gameId is null ? store.Games() : [store.Game(gameId) ?? throw new CocException("找不到这个存档")];
         var needed = games.SelectMany(g => g.BookIds.Append(g.ModuleId ?? "")).ToHashSet();
         var neededCamps = games.Select(g => g.CampaignId).OfType<string>().ToHashSet();
+        var neededTables = games.SelectMany(g => g.TableIds ?? []).ToHashSet();
         var assets = new Dictionary<string, byte[]>();
         var notes = new Dictionary<string, string>();
         var worlds = new Dictionary<string, WorldNotes>();
@@ -67,6 +70,7 @@ public static class Backup
             Characters = gameId is null ? [.. store.CharacterRows().Select(x => new CharacterRow(x.Value.Id, x.Value, x.Updated))] : [],
             Books = [.. store.Books().Where(b => gameId is null || needed.Contains(b.Id))],
             Campaigns = [.. store.Campaigns().Where(c => gameId is null || neededCamps.Contains(c.Id))],
+            Tables = [.. store.Tables().Where(t => gameId is null || neededTables.Contains(t.Id))],
             Notes = notes,
             WorldNotes = worlds,
             Events = [.. games.SelectMany(g => store.Log(g.Id).Select(e =>
@@ -156,6 +160,7 @@ public static class Backup
                 assets[e.FullName] = ms.ToArray();
             }
             foreach (var c in data.Characters) c.Character.Validated();
+            foreach (var t in data.Tables) t.Checked();
             foreach (var c in data.Games.SelectMany(g => g.Seats)) c.Character?.Validated();
             return (data, assets);
         }
@@ -248,6 +253,23 @@ public static class Backup
                     copied++;
                 }
             }
+            var tableId = new Dictionary<string, string>();
+            foreach (var t in data.Tables.AsEnumerable().Reverse())
+            {
+                var old = store.Table(t.Id);
+                if (old is null)
+                {
+                    store.Save(t);
+                    added++;
+                }
+                else if (onlyMissing || Same(old with { CreatedAt = t.CreatedAt }, t)) skipped++;
+                else
+                {
+                    tableId[t.Id] = NewId();
+                    store.Save(t with { Id = tableId[t.Id], Title = $"{t.Title}（导入）" });
+                    copied++;
+                }
+            }
             var byGame = events.ToLookup(x => x.Game, x => x.Event);
             foreach (var g in data.Games)
             {
@@ -264,6 +286,7 @@ public static class Backup
                     Id = id, Title = exists ? $"{g.Title}（导入）" : g.Title,
                     ModuleId = g.ModuleId is { } m ? bookId.GetValueOrDefault(m, m) : null,
                     BookIds = [.. g.BookIds.Select(b => bookId.GetValueOrDefault(b, b))],
+                    TableIds = g.TableIds is { } ts ? [.. ts.Select(t => tableId.GetValueOrDefault(t, t))] : null,
                     CampaignId = g.CampaignId is { } cid ? campId.GetValueOrDefault(cid, cid) : null,
                 }, g.UpdatedAt);
                 store.AddRaw(id, log);

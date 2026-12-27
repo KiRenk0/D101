@@ -1,9 +1,12 @@
 package com.aicoc.core
 
+import com.aicoc.core.net.BallotMsg
 import com.aicoc.core.net.GuestStatus
 import com.aicoc.core.net.ItemMsg
 import com.aicoc.core.net.JoinInfo
 import com.aicoc.core.net.RoomGuest
+import com.aicoc.core.net.SafetyMsg
+import com.aicoc.core.net.WallMsg
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -36,7 +39,7 @@ class LanTest {
         val answer = CompletableDeferred<String>()
         val ws = http.newWebSocket(Request.Builder().url("ws://${room[0]}:${room[1]}").build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                webSocket.send("""{"t":"join","v":5,"code":"${room[2]}","name":"旧版","lastSeq":0}""")
+                webSocket.send("""{"t":"join","v":6,"code":"${room[2]}","name":"旧版","lastSeq":0}""")
             }
             override fun onMessage(webSocket: WebSocket, text: String) {
                 answer.complete(text)
@@ -57,12 +60,13 @@ class LanTest {
         }
     }
 
-    @Test fun itemsAndMapsWorkAcrossPlatforms() = runBlocking {
+    @Test fun everythingWorksAcrossPlatforms() = runBlocking {
         assumeTrue(room.size == 4)
         val errors = mutableListOf<String>()
         val points = mutableListOf<String>()
+        val timers = mutableListOf<Pair<String, Int>>()
         val info = JoinInfo(room[0], room[1].toInt(), room[2], "小李")
-        var g = RoomGuest(info, http, this, 100, { errors += it }, onPoint = { name, at -> points += "$name $at" })
+        var g = RoomGuest(info, http, this, 100, { errors += it }, onPoint = { name, at -> points += "$name $at" }, onTimer = { title, s -> timers += title to s })
         until("进入大厅") { g.status == GuestStatus.Lobby }
         val watch = BagItem("怀表", "怀表", note = "GUEST_SECRET", weight = 0.1)
         val bag = listOf(BagItem("背包", "背包", container = true, capacity = 8.0), BagItem("绷带", "绷带", 3, BagKind.Consumable, inside = "背包"), watch)
@@ -106,6 +110,45 @@ class LanTest {
         until("开门后看见敌人") { board().tokens.any { it.name == "食尸鬼" } }
         g.act(com.aicoc.core.net.PointMsg("C2"))
         until("指一下") { points == listOf("李联机 C2") }
+
+        // 桌面：只给 KP 的钟和暗抽不外传，线索墙、投票、倒计时和安全牌互通
+        errors.clear()
+        kp("clock", """{"action":"start","title":"HIDDEN_CLOCK","hidden":true}""")
+        kp("clock", """{"action":"start","title":"涨潮","size":4,"by":1}""")
+        kp("draw_table", """{"table":"扑克牌","hidden":true}""")
+        kp("draw_table", """{"table":"扑克牌"}""")
+        kp("give_clue", """{"title":"半封信","text":"落款被撕掉了","to":["李联机"]}""")
+        until("收到桌面和线索") { state().clocks.size == 1 && state().clueList.size == 1 && g.log.count { it is DrawEvent } == 1 }
+        assertEquals(1, state().clocks[0].clock.filled)
+        assertEquals(52, g.log.filterIsInstance<DrawEvent>().single().left)
+        lacks("HIDDEN_CLOCK", json.encodeToString(g.log))
+        g.act(WallMsg("pin", kind = PinKind.Clue, ref = state().clueList[0].clueId, x = 20, y = 30))
+        g.act(WallMsg("pin", kind = PinKind.Note, text = "信是谁撕的？", x = 300, y = 30))
+        until("钉上线索墙") { state().pins.size == 2 }
+        val (clue, note) = state().pins
+        assertEquals(Visibility.Seats(listOf("p2")), clue.vis)
+        g.act(WallMsg("link", from = clue.pin!!.id, to = note.pin!!.id, text = "同一种墨水"))
+        until("连线") { state().links.singleOrNull()?.link?.text == "同一种墨水" }
+        g.act(WallMsg("move", "不存在", x = 1, y = 1))
+        until("拒绝不存在的卡") { errors.size == 1 }
+
+        kp("start_vote", """{"title":"往哪走","options":["左","右"]}""")
+        until("开始投票") { state().vote != null && g.ballots?.total == 2 }
+        g.act(BallotMsg(state().vote!!.voteId, 1))
+        until("已投一人") { g.ballots?.count == 1 }
+        kp("cast", """{"seat":"p1","option":1}""")
+        until("公布结果") { g.log.any { it is VoteEvent && it.counts == listOf(0, 2) } }
+        kp("start_timer", """{"title":"沙漏","seconds":90}""")
+        until("倒计时") { timers == listOf("沙漏" to 90) }
+
+        g.act(SafetyMsg(SafetyKind.Pause))
+        until("暂停") { state().paused }
+        g.act(SafetyMsg(SafetyKind.Resume))
+        until("继续") { !state().paused }
+        val told = g.log.count { it is MessageEvent }
+        g.act(SafetyMsg(SafetyKind.Skip))
+        until("AI 换个方向接着讲") { g.log.count { it is MessageEvent } >= told + 2 && !g.busy }
+        assertEquals(listOf(Desk.ANYONE), g.log.filterIsInstance<SafetyEvent>().map { it.by }.distinct())
 
         // 断线重连后与原来完全一致；房主角色的物品不在其中
         val before = g.log

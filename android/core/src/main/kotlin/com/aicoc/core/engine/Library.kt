@@ -54,8 +54,11 @@ data class Book(
 /** @param outline 各节标题，长规则书用它代替全文 */
 class RuleText(val book: Book, val outline: String)
 
-/** 模组、故事书与规则书的检索。索引只建一次。 */
-class Library(val module: Book?, books: List<Book>) {
+/**
+ * 模组、故事书与规则书的检索。索引只建一次。
+ * @param tables 放到桌上的随机表和牌堆
+ */
+class Library(val module: Book?, books: List<Book>, val tables: List<com.aicoc.core.RandomTable> = emptyList()) {
     private val moduleIndex = module?.takeIf { it.text.isNotEmpty() }?.let { Bm25(Retrieval.splitChunks(it.text)) }
     private val stories = books.filter { it.role != BookRole.Rules && it.kind == BookKind.Text }.map { it to Bm25(Retrieval.splitChunks(it.text)) }
     private val lore = (books.filter { it.role != BookRole.Rules } + listOfNotNull(module)).filter { it.entries.isNotEmpty() }

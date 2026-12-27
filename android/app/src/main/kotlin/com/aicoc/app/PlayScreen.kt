@@ -67,11 +67,14 @@ import androidx.compose.ui.unit.dp
 import com.aicoc.core.AssistantEvent
 import com.aicoc.core.Channel
 import com.aicoc.core.CheckEvent
+import com.aicoc.core.ClockEvent
 import com.aicoc.core.ClueEvent
 import com.aicoc.core.CocException
 import com.aicoc.core.CombatEvent
 import com.aicoc.core.Control
+import com.aicoc.core.Desk
 import com.aicoc.core.Difficulty
+import com.aicoc.core.DrawEvent
 import com.aicoc.core.GameEvent
 import com.aicoc.core.GameState
 import com.aicoc.core.HandoutEvent
@@ -83,6 +86,8 @@ import com.aicoc.core.RollEvent
 import com.aicoc.core.RpgRules
 import com.aicoc.core.RuleSystem
 import com.aicoc.core.Rules
+import com.aicoc.core.SafetyEvent
+import com.aicoc.core.SafetyKind
 import com.aicoc.core.SanEvent
 import com.aicoc.core.SceneEvent
 import com.aicoc.core.Seat
@@ -92,6 +97,8 @@ import com.aicoc.core.StatusEvent
 import com.aicoc.core.SummaryEvent
 import com.aicoc.core.TestEvent
 import com.aicoc.core.Visibility
+import com.aicoc.core.VoteEvent
+import com.aicoc.core.WallEvent
 import com.aicoc.core.engine.Prompts
 import com.aicoc.core.net.GateKind
 import com.aicoc.core.net.GuestStatus
@@ -114,6 +121,12 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
     val pondering by derivedStateOf { tick.let { host?.pondering == true } }
     val readySeats by derivedStateOf { tick.let { t.readySeats } }
     val readyTargets by derivedStateOf { tick.let { t.readyTargets } }
+    val timer by derivedStateOf { tick.let { t.timer } }
+    val ballots by derivedStateOf { tick.let { t.ballots } }
+    val tables by derivedStateOf { tick.let { host?.library?.tables.orEmpty() } }
+
+    /** 本机座位在这次投票里选了第几项 */
+    fun castBy(voteId: String, seatId: String): Int? = tick.let { t.castBy(voteId, seatId) }
     val isSpectator by derivedStateOf { tick.let { t.isSpectator } }
     private var wasBusy = false
 
@@ -139,6 +152,8 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
     private val sheet = SheetPanel(this)
     private val bagPanel = BagPanel(this)
     private val mapPanel = MapPanel(this)
+    private val wallPanel = WallPanel(this)
+    private val deskPanel = DeskPanel(this)
     private val worldPanel = WorldPanel(this) { q ->
         searchQuery = q
         searching = true
@@ -160,7 +175,9 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
             add(SideTab("sheet", "角色") { sheet.View() })
             add(SideTab("map", "地图") { mapPanel.View() })
             add(SideTab("bag", "背包") { bagPanel.View() })
+            add(SideTab("desk", "桌面") { deskPanel.View() })
             add(SideTab("clues", "线索") { CluesPanel(this@PlayScreen) })
+            add(SideTab("wall", "线索墙") { wallPanel.View() })
             add(SideTab("world", "人物地点") { worldPanel.View() })
             add(SideTab("notes", "笔记") { notesPanel.View() })
             if (seatsPanel != null) add(SideTab("seats", "座位") { seatsPanel.View() })
@@ -320,6 +337,12 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
     @Composable
     private fun Banner() {
         val h = host
+        if (view.state.paused) Note(Modifier.padding(12.dp, 4.dp)) {
+            Text("有人按了“暂停”。先歇一会儿，准备好了再继续，不用问是谁或为什么。")
+            if (!isSpectator) Btn("继续", Look.Primary) { t.safety(SafetyKind.Resume) }
+        }
+        // 倒计时在哪一页都看得见
+        timer?.let { c -> if (tab != "desk") Row(Modifier.fillMaxWidth().padding(16.dp, 4.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) { Countdown(c, small = true) } }
         if (isSpectator) {
             Note(Modifier.padding(12.dp, 4.dp)) { Text("旁观中（仅看公开内容，不能操作）") }
         }
@@ -483,6 +506,8 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
                 is StatusEvent -> e.note.isNotEmpty()
                 is StashEvent -> e.note.isNotEmpty()
                 is MapEvent -> e.note != null
+                is ClockEvent -> e.note.isNotEmpty()
+                is WallEvent -> false
                 // 花费幸运后会再记一次，只显示后一次
                 is CheckEvent -> (e.luckSpent ?: 0) > 0 || checks.getValue(e.checkId).none { (it.luckSpent ?: 0) > 0 }
                 else -> true
@@ -712,6 +737,18 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
             is StatusEvent -> Small("${who(e.seatId)}：${e.note}")
             is StashEvent -> Small("公共物品：${e.note}")
             is MapEvent -> Small(e.note.orEmpty())
+            is ClockEvent -> Small(e.note)
+            is DrawEvent -> if (e.text.isEmpty()) Small(Desk.text(e)) else Column(Modifier.padding(4.dp, 2.dp)) {
+                Muted("${e.title}　${e.roll?.let { "${it.expr} = ${it.total}" } ?: "剩 ${e.left} 张${if (e.shuffled) "，刚重新洗过" else ""}"}")
+                Strong(e.text)
+            }
+            is SafetyEvent -> Small(when (e.kind) {
+                SafetyKind.Pause -> "安全牌：暂停"
+                SafetyKind.Resume -> "继续游戏"
+                SafetyKind.Skip -> "安全牌：跳过这一段"
+                SafetyKind.Soften -> "安全牌：淡化这一段"
+            })
+            is VoteEvent -> Small(Desk.text(e))
             is ClueEvent -> Note {
                 Strong("发现线索　${e.title}")
                 Story(e.text)
