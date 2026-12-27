@@ -141,7 +141,7 @@ object Ambient {
 
     fun remove(services: Services, f: SoundFile) {
         if (playingNow.value == f.path) stop()
-        runCatching { File(f.path).delete() }
+        try { File(f.path).delete() } catch (_: Throwable) {}
         save(services, filesNow.value.filter { it.path != f.path })
     }
 
@@ -176,15 +176,15 @@ object Ambient {
 
     fun setVolume(v: Int) {
         val vol = v.coerceIn(0, 100) / 100f
-        runCatching { player?.setVolume(vol, vol) }
+        try { player?.setVolume(vol, vol) } catch (_: Throwable) {}
     }
 
     fun stop() {
         val p = player ?: return
         player = null
         playingNow.value = null
-        runCatching { p.stop() }
-        runCatching { p.release() }
+        try { p.stop() } catch (_: Throwable) {}
+        try { p.release() } catch (_: Throwable) {}
     }
 }
 

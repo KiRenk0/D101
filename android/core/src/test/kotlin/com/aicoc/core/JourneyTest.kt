@@ -137,4 +137,43 @@ class JourneyTest {
         assertEquals(false, patch.majorWound)
         has("重伤痊愈", note)
     }
+
+    @Test fun releaseV1BranchSettleAndPrivacyFlow() = runBlocking {
+        val s = services()
+        val card = Character.create("林默").copy(id = "lin-v1", items = listOf("账本"), luck = 50)
+        s.store.save(card)
+        val t = start(s, "v1a", RuleSystem.Coc7, card, zhou)
+        t.go("set_scene", """{"title":"雨夜诊所"}""")
+        t.go("whisper", """{"to":["林默"],"text":"SECRET_密信"}""")
+        t.go("give_clue", """{"title":"门牌","text":"后门朝巷"}""")
+        t.go("consequence", """{"cause":"拿走账本","effect":"护工盘查","when":"day","after_days":1}""")
+        t.go("standing", """{"who":"沈医生","place":"诊所","change":1,"reason":"替我保密","heard":"当面","shown":true}""")
+        t.go("region", """{"action":"place","name":"诊所"}""")
+        t.go("base", """{"action":"set","name":"阁楼","place":"诊所"}""")
+        t.go("update_status", """{"investigator":"林默","hp":-2,"luck":-5,"tick":["侦查"]}""")
+
+        // 分支独立：改动分支不影响原存档
+        val branchGame = t.branch(t.session.state.lastSeq, "分支线")
+        val b = HostTable.open(s, branchGame.id)
+        b.go("pass_time", """{"days":2}""")
+        b.go("standing", """{"who":"沈医生","place":"诊所","change":-2,"reason":"失约","heard":"传闻","shown":true}""")
+        assertEquals(48, b.session.state.hours)
+        assertEquals(-1, b.session.state.standings.single().item.level)
+        assertEquals(0, t.session.state.hours)
+        assertEquals(1, t.session.state.standings.single().item.level)
+
+        // 重复结团不重复计算
+        fun settle() = s.store.save(Sheet.settle(t.view.state.seats[1].character!!, t.view.state.status.getValue("p1"), { 99 }, latest = s.store.character("lin-v1"), game = t.settleKey).character)
+        settle()
+        val afterFirst = s.store.character("lin-v1")!!
+        settle()
+        val afterSecond = s.store.character("lin-v1")!!
+        assertEquals(afterFirst.luck, afterSecond.luck)
+        assertEquals(afterFirst.hp, afterSecond.hp)
+        assertEquals(1, afterSecond.settled!!.size)
+
+        // 私密内容不泄露给队友或旁观者
+        lacks("SECRET_", json.encodeToString(logForDevice(t.session.log, Seat.SPECTATOR)))
+        lacks("SECRET_", json.encodeToString(logForDevice(t.session.log, "p2")))
+    }
 }

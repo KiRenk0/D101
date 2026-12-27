@@ -275,4 +275,47 @@ public class JourneyTests
             Assert.Single(t.Session.State.Places, p => p.Item.Name == "诊所");
         }
     });
+
+    [Fact]
+    public Task ReleaseV1BranchSettleAndPrivacyFlow() => Pump.Run(async () =>
+    {
+        var s = New();
+        var card = Character.Create("林默") with { Id = "lin-v1", Items = ["账本"], Luck = 50 };
+        s.Store.Save(card);
+        using var t = Start(s, "v1a", RuleSystem.Coc7, card, Zhou);
+        await Do(t, "set_scene", """{"title":"雨夜诊所"}""");
+        await t.Session.Act("whisper", (JsonObject)JsonNode.Parse("""{"to":["林默"],"text":"SECRET_密信"}""")!);
+        await Do(t, "give_clue", """{"title":"门牌","text":"后门朝巷"}""");
+        await Do(t, "consequence", """{"cause":"拿走账本","effect":"护工盘查","when":"day","after_days":1}""");
+        await Do(t, "standing", """{"who":"沈医生","place":"诊所","change":1,"reason":"替我保密","heard":"当面","shown":true}""");
+        await Do(t, "region", """{"action":"place","name":"诊所"}""");
+        await Do(t, "base", """{"action":"set","name":"阁楼","place":"诊所"}""");
+        await Do(t, "update_status", """{"investigator":"林默","hp":-2,"luck":-5,"tick":["侦查"]}""");
+
+        // 分支独立：改动分支不影响原存档
+        var branchGame = t.Branch(t.Session.State.LastSeq, "分支线");
+        using (var b = new HostTable(s, branchGame.Id))
+        {
+            await Do(b, "pass_time", """{"days":2}""");
+            await Do(b, "standing", """{"who":"沈医生","place":"诊所","change":-2,"reason":"失约","heard":"传闻","shown":true}""");
+            Assert.Equal(48, b.Session.State.Hours);
+            Assert.Equal(-1, b.Session.State.Standings.Single().Item.Level);
+        }
+        Assert.Equal(0, t.Session.State.Hours);
+        Assert.Equal(1, t.Session.State.Standings.Single().Item.Level);
+
+        // 重复结团不重复计算
+        void Settle() => s.Store.Save(Sheet.Settle(t.View.State.Seats[1].Character!, t.View.State.Status["p1"], _ => 99, latest: s.Store.Character("lin-v1"), game: t.SettleKey).Character);
+        Settle();
+        var afterFirst = s.Store.Character("lin-v1")!;
+        Settle();
+        var afterSecond = s.Store.Character("lin-v1")!;
+        Assert.Equal(afterFirst.Luck, afterSecond.Luck);
+        Assert.Equal(afterFirst.Hp, afterSecond.Hp);
+        Assert.Single(afterSecond.Settled!);
+
+        // 私密内容不泄露给队友或旁观者
+        Assert.DoesNotContain("SECRET_", Json.Write(GameLog.ForDevice(t.Session.Log, Seat.SpectatorId)));
+        Assert.DoesNotContain("SECRET_", Json.Write(GameLog.ForDevice(t.Session.Log, "p2")));
+    });
 }
