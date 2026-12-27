@@ -21,6 +21,18 @@ flowchart LR
 
 大多数服务商兼容 OpenAI 的写法，共用一个适配器。设置页里的 11 家预设来自 `presets.json`。
 
+## 图片
+
+`UserMessage` 可以带 `data:` 形式的图片，只有读地图时用到。三类接口写法不同：
+
+| 接口 | 写法 |
+|---|---|
+| OpenAI 兼容 | `image_url`，内容是完整的 data URL |
+| Anthropic | `image`，`source` 里分开写类型和 base64 |
+| Gemini | `inlineData` |
+
+没有图片时，OpenAI 兼容接口仍发纯文字，因为有些服务商不认识数组写法。读图用单独的用途 `vision`，没有设置时与 KP 用同一个模型。
+
 ## 模型不会用工具怎么办
 
 有些模型不支持原生的工具调用。把接口的“工具调用方式”改成“文字指令”后，程序会：

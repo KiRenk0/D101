@@ -8,12 +8,14 @@ namespace AiCoc.Core.Engine;
 public static partial class Actions
 {
     private static readonly Dictionary<RuleSystem, ToolDef[]> RpgTools = Json.Read<Dictionary<RuleSystem, ToolDef[]>>(GameData.Text("tools-rpg.json"));
+    private static readonly ToolDef LookTool = Json.Read<ToolDef>(GameData.Text("tool-look.json"));
     private static readonly ToolDef RulesTool = Json.Read<ToolDef>(GameData.Text("tool-rules.json"));
     /// <param name="rules">本局选用了规则书，另给查阅工具</param>
-    public static ToolDef[] ToolsFor(RuleSystem s, bool rules = false)
+    /// <param name="picture">当前地图有底图，另给看图工具</param>
+    public static ToolDef[] ToolsFor(RuleSystem s, bool rules = false, bool picture = false)
     {
         var all = s == RuleSystem.Coc7 ? Tools : RpgTools[s];
-        return rules ? [.. all, RulesTool] : all;
+        return [.. all, .. rules ? [RulesTool] : Array.Empty<ToolDef>(), .. picture ? [LookTool] : Array.Empty<ToolDef>()];
     }
 
     /// <summary>通用规则没有指明掷法时按规则书。</summary>

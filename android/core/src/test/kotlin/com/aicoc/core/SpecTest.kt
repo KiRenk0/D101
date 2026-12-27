@@ -48,6 +48,11 @@ class SpecTest {
     private inline fun <reified T : Any> JsonElement.opt(key: String): T? = jsonObject[key]?.takeUnless { it is JsonNull }?.to()
     private fun shown(t: TestResult) = obj("result" to out(t), "text" to out(RpgRules.describe(t)))
 
+    private fun JsonElement.grid() = MapGrid(at("map"))
+    private fun JsonElement.spot(key: String) = Cell.parse(at(key))
+    private fun JsonElement.spots(key: String) = opt<List<String>>(key).orEmpty().map(Cell::parse).toSet()
+    private fun named(cells: List<Cell>) = out(cells.map { it.toString() })
+
     private fun cell(e: JsonElement): Any? = when {
         e is JsonObject -> SheetData.Merged
         e is JsonNull -> null
@@ -118,6 +123,15 @@ class SpecTest {
         "bagDescribe" -> JsonPrimitive(Backpack.describe(x.to()))
         "bagMerge" -> out(Backpack.merge(x.at("latest"), x.at("before"), x.at("now")))
         "bagPatch" -> out(x.at<StatusPatch>("set").applyTo(x.at("status")))
+
+        "mapCell" -> Cell.parse(x.s).let { obj("x" to out(it.x), "y" to out(it.y), "name" to out(it.toString())) }
+        "mapDistance" -> out(MapGrid.distance(x.spot("a"), x.spot("b"), x.int("sizeA", 1), x.int("sizeB", 1)))
+        "mapPath" -> x.grid().path(x.spot("from"), x.spot("to"), x.int("size", 1), x.spots("blocked"), x.spots("occupied"))?.let { obj("cost" to out(it.cost), "cells" to named(it.cells)) } ?: JsonNull
+        "mapReach" -> named(x.grid().reach(x.spot("from"), x.int("budget"), x.int("size", 1), x.spots("blocked"), x.spots("occupied")))
+        "mapSees" -> out(x.grid().sees(x.spot("a"), x.spot("b")))
+        "mapView" -> named(x.grid().view(x.spot("at"), x.int("size", 1), x.opt("range")))
+        "mapArea" -> named(x.grid().area(x.at("shape"), x.spot("origin"), x.int("length"), x.opt<String>("toward")?.let(Cell::parse)))
+        "mapPlan" -> out(x.to<MapPlan>().build())
 
         "rollAttrs" -> out(Chargen.rollAttrs(r))
         "rollLuck" -> JsonPrimitive(Chargen.rollLuck(x.jsonPrimitive.int, r))
@@ -258,6 +272,7 @@ class SpecTest {
     @Test fun thinking() = matches("thinking")
     @Test fun rpg() = matches("rpg")
     @Test fun bag() = matches("bag")
+    @Test fun map() = matches("map")
     @Test fun update() = matches("update")
     @Test fun ideas() = matches("ideas")
 }

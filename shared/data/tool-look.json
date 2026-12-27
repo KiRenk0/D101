@@ -1,0 +1,1 @@
+{"name": "look_map", "description": "看一眼当前地图的底图，回答一个具体问题，如“F5 附近有什么可以躲藏”。地图文字说明不够用时再用，结果只有你知道。", "parameters": {"type": "object", "properties": {"question": {"type": "string"}}, "required": ["question"]}}

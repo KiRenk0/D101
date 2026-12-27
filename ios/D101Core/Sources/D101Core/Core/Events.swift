@@ -379,6 +379,7 @@ public enum GameEventKind: Equatable, Sendable {
     case scene(Scene)
     case combat(CombatBody)
     case stash(StashBody)
+    case map(MapBody)
     case summary(Summary)
     case assistant(AssistantBody)
     case seat(SeatBody)
@@ -402,11 +403,12 @@ public struct GameEvent: Codable, Equatable, Sendable, Identifiable {
 
     public var isSummary: Bool { if case .summary = kind { return true }; return false }
     public var isAssistant: Bool { if case .assistant = kind { return true }; return false }
+    public var isMap: Bool { if case .map = kind { return true }; return false }
     public var isSeat: Bool { if case .seat = kind { return true }; return false }
     public var isRetract: Bool { if case .retract = kind { return true }; return false }
 
     public func stamped(id: String, seq: Int, ts: Int64, by: String, vis: Visibility) -> GameEvent {
-        let finalVis: Visibility = (isSummary || isAssistant) ? .kp : vis
+        let finalVis: Visibility = (isSummary || isAssistant || isMap) ? .kp : vis
         return GameEvent(kind, vis: finalVis, by: by, id: id, seq: seq, ts: ts)
     }
 
@@ -443,6 +445,9 @@ public struct GameEvent: Codable, Equatable, Sendable, Identifiable {
     }
     public static func stash(items: [BagItem], note: String, vis: Visibility = .public, by: String = Seat.kp) -> GameEvent {
         GameEvent(.stash(StashBody(items: items, note: note)), vis: vis, by: by)
+    }
+    public static func map(_ body: MapBody) -> GameEvent {
+        GameEvent(.map(body), vis: .kp, by: Seat.kp)
     }
     public static func summary(upToSeq: Int, text: String) -> GameEvent {
         GameEvent(.summary(Summary(upToSeq: upToSeq, text: text)), vis: .kp, by: Seat.kp)
@@ -563,6 +568,8 @@ public struct GameEvent: Codable, Equatable, Sendable, Identifiable {
                 items: try c.decode([BagItem].self, forKey: .items),
                 note: try c.decodeIfPresent(String.self, forKey: .note) ?? ""
             ))
+        case "map":
+            kind = .map(try MapBody(from: decoder))
         case "summary":
             kind = .summary(Summary(
                 upToSeq: try c.decode(Int.self, forKey: .upToSeq),
@@ -652,6 +659,9 @@ public struct GameEvent: Codable, Equatable, Sendable, Identifiable {
             try c.encode("stash", forKey: .type)
             try c.encode(b.items, forKey: .items)
             try c.encode(b.note, forKey: .note)
+        case .map(let b):
+            try c.encode("map", forKey: .type)
+            try b.encode(to: encoder)
         case .summary(let b):
             try c.encode("summary", forKey: .type)
             try c.encode(b.upToSeq, forKey: .upToSeq)
@@ -685,6 +695,15 @@ public struct GameState: Codable, Equatable, Sendable {
     public var combat: Combat?
     public var summary: Summary?
     public var lastSeq: Int
+    /// 这一局的全部地图，按出现的先后排列
+    public var maps: [MapState] = []
+    /// 当前展开的地图编号；空串表示没有
+    public var activeMap = ""
+
+    // 地图由日志推出，不写进 JSON
+    enum CodingKeys: String, CodingKey { case events, seats, status, scene, clues, combat, summary, lastSeq }
+
+    public var board: MapState? { activeMap.isEmpty ? nil : maps.first { $0.map.id == activeMap } }
 
     public var clueList: [ClueBody] {
         clues.compactMap { if case .clue(let b) = $0.kind { return b }; return nil }
@@ -734,6 +753,8 @@ public enum GameLog {
         var clues: [GameEvent] = []
         var combat: Combat? = nil
         var summary: Summary? = nil
+        var maps: [MapState] = []
+        var active = ""
         for s in seats {
             if let ch = s.character { status[s.id] = Status.initial(ch) }
         }
@@ -751,6 +772,10 @@ public enum GameLog {
                 clues.append(e)
             case .combat(let cb):
                 combat = cb.combat
+            case .map(let b):
+                let i = maps.firstIndex { $0.map.id == b.mapId }
+                if let i { maps[i] = MapState.apply(maps[i], b) } else if b.map != nil { maps.append(MapState.apply(nil, b)) }
+                if b.active || b.mapId.isEmpty { active = b.mapId }
             case .summary(let sm):
                 summary = sm
             case .seat(let sb):
@@ -768,12 +793,21 @@ public enum GameLog {
                 break
             }
         }
-        return GameState(events: events, seats: seats, status: status, scene: scene, clues: clues, combat: combat, summary: summary, lastSeq: log.last?.seq ?? 0)
+        return GameState(events: events, seats: seats, status: status, scene: scene, clues: clues, combat: combat, summary: summary, lastSeq: log.last?.seq ?? 0, maps: maps, activeMap: active)
     }
 
     public static func visible(_ log: [GameEvent], viewer: String) -> [GameEvent] {
         if viewer == Seat.kp { return log }
         return log.filter { !$0.isSummary && !$0.isAssistant && $0.vis.canSee(viewer) }
+    }
+
+    /// 某座位能看的日志，地图换成玩家能看的版本。原始的地图事件只有 KP 能看到，已经被 visible 挡下。
+    public static func withMaps(_ log: [GameEvent], viewer: String, after: Int = 0) -> [GameEvent] {
+        let seen = visible(log, viewer: viewer).filter { $0.seq > after }
+        if viewer == Seat.kp { return seen }
+        let maps = MapFog.party(log, after: after)
+        if maps.isEmpty { return seen }
+        return (seen + maps).sorted { $0.seq < $1.seq }
     }
 
     public static func stamp(lastSeq: Int, body: GameEvent, by: String, vis: Visibility? = nil, ts: Int64 = Int64(Date().timeIntervalSince1970 * 1000), id: String = CocChars.newId()) -> GameEvent {

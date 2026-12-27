@@ -15,7 +15,7 @@ fun Seat.publicFor(viewer: String): Seat = if (id == viewer || character == null
 )
 
 /** 发往其他设备的日志只能由这里产生。手机目前不做房主，但规则须与 Windows 端一致。 */
-fun logForDevice(log: List<GameEvent>, viewer: String, after: Int = 0): List<GameEvent> = GameLog.visible(log, viewer).filter { it.seq > after }.map { e ->
+fun logForDevice(log: List<GameEvent>, viewer: String, after: Int = 0): List<GameEvent> = GameLog.withMaps(log, viewer, after).map { e ->
     when {
         e is SeatEvent -> e.copy(seat = e.seat.publicFor(viewer))
         e is CombatEvent && e.combat != null -> e.copy(combat = e.combat.publicFor(viewer))

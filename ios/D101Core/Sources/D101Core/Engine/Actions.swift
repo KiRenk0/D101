@@ -18,6 +18,8 @@ public final class ActionContext {
     public let check: RuleSheet?
     /// 按写入那一刻的状态生成事件，用于不能被别人的操作打断的修改
     public let update: (@escaping (GameState) throws -> [GameEvent]) async throws -> Void
+    /// 带着问题看当前地图的底图
+    public let lookMap: ((String) async throws -> String)?
 
     public init(
         state: @escaping () -> GameState,
@@ -29,11 +31,13 @@ public final class ActionContext {
         system: RuleSystem = .coc7,
         lookupRules: @escaping (String) -> String = { _ in "" },
         check: RuleSheet? = nil,
-        update: ((@escaping (GameState) throws -> [GameEvent]) async throws -> Void)? = nil
+        update: ((@escaping (GameState) throws -> [GameEvent]) async throws -> Void)? = nil,
+        lookMap: ((String) async throws -> String)? = nil
     ) {
         self.state = state; self.emit = emit; self.rng = rng; self.gates = gates
         self.lookupModule = lookupModule; self.lookupLore = lookupLore
         self.system = system; self.lookupRules = lookupRules; self.check = check
+        self.lookMap = lookMap
         self.update = update ?? { build in try await emit(try build(state())) }
     }
 }
@@ -161,10 +165,14 @@ public enum Actions {
         try? JsonCodec.decode(ToolDef.self, from: GameData.text("tool-rules.json"))
     }()
 
-    public static func toolsFor(_ s: RuleSystem, rules: Bool = false) -> [ToolDef] {
-        let base = s == .coc7 ? tools : (RpgActions.tools[s.rawValue] ?? [])
-        if rules, let rt = rulesTool { return base + [rt] }
-        return base
+    /// - Parameters:
+    ///   - rules: 本局选用了规则书，另给查阅工具
+    ///   - picture: 当前地图有底图，另给看图工具
+    public static func toolsFor(_ s: RuleSystem, rules: Bool = false, picture: Bool = false) -> [ToolDef] {
+        var all = s == .coc7 ? tools : (RpgActions.tools[s.rawValue] ?? [])
+        if rules, let tool = rulesTool { all.append(tool) }
+        if picture, let tool = MapActions.lookTool { all.append(tool) }
+        return all
     }
 
     private static let sharedTools: Set<String> = [
@@ -404,6 +412,18 @@ public enum Actions {
 
     public static func run(_ ctx: ActionContext, name: String, args: [String: JsonValue]) async throws -> String {
         let a = Args(args)
+        if MapActions.names.contains(name) { return try await MapActions.run(ctx, name: name, a) }
+        if name != "attack" && name != "npc_attack" { return try await runRules(ctx, name, a) }
+        // 攻击照规则结算，再附上地图上的距离。以攻击前的位置为准；参数不对时由动作本身报错
+        var hint = ""
+        if let who = try? findSeat(ctx.state(), name: a.str(ctx.system == .coc7 ? "investigator" : "character")),
+           let target = try? a.str(name == "attack" ? "target" : "npc") {
+            hint = MapActions.hint(ctx.state(), who.displayName, target)
+        }
+        return try await runRules(ctx, name, a) + hint
+    }
+
+    private static func runRules(_ ctx: ActionContext, _ name: String, _ a: Args) async throws -> String {
         if ctx.system != .coc7 && !sharedTools.contains(name) {
             return try await RpgActions.run(ctx, name: name, a: a)
         }
@@ -850,6 +870,15 @@ public enum Actions {
         return "\(me)：\(notes.isEmpty ? "没有变化" : notes.joined(separator: "；"))"
     }
 
+    /// 写入新的战斗序列，并在地图上放好还没有棋子的人。返回说明。
+    private static func begin(_ ctx: ActionContext, _ fight: Combat, note: String? = nil) async throws -> String {
+        let spots = MapActions.placeFighters(ctx.state(), fight)
+        var events: [GameEvent] = [.combat(fight, note: note)]
+        if let spots { events.append(spots.event) }
+        try await ctx.emit(events)
+        return spots?.text ?? ""
+    }
+
     private static func combatAction(_ ctx: ActionContext, _ a: Args) async throws -> String {
         let s = ctx.state()
         let act = try a.choice("action", fallback: "", "start", "next", "end", "add", "update")
@@ -862,16 +891,16 @@ public enum Actions {
             if ctx.system != .coc7 {
                 let rolled = try RpgActions.initiative(ctx, a)
                 if rolled.isEmpty { throw CocError("没有可以参战的角色") }
-                try await ctx.emit([.combat(Combat(round: 1, turn: 0, order: rolled))])
-                return "第 1 轮，先攻顺序：\(rolled.map { "\($0.name)(\($0.dex))" }.joined(separator: " → "))。现在轮到 \(rolled[0].name)"
+                let spots = try await begin(ctx, Combat(round: 1, turn: 0, order: rolled))
+                return "第 1 轮，先攻顺序：\(rolled.map { "\($0.name)(\($0.dex))" }.joined(separator: " → "))。现在轮到 \(rolled[0].name)\(spots)"
             }
             let npcArgs = try a.objects("npcs")
             let npcs = try npcArgs.enumerated().map { i, n in try makeNpc(system: ctx.system, id: "npc\(i)", n, dex: try n.int("dex", 0, 999)) }
             let pcs = s.investigators.filter { s.status[$0.id]?.life == .ok }.map { Combatant(id: $0.id, name: $0.displayName, dex: $0.character?.attrs.DEX ?? 50, seatId: $0.id) }
             let order = (pcs + npcs).sorted { $0.dex > $1.dex }
             if order.isEmpty { throw CocError("没有可以参战的角色") }
-            try await ctx.emit([.combat(Combat(round: 1, turn: 0, order: order))])
-            return "第 1 轮，行动顺序：\(order.map { "\($0.name)(\($0.dex))" }.joined(separator: " → "))。现在轮到 \(order[0].name)"
+            let spots = try await begin(ctx, Combat(round: 1, turn: 0, order: order))
+            return "第 1 轮，行动顺序：\(order.map { "\($0.name)(\($0.dex))" }.joined(separator: " → "))。现在轮到 \(order[0].name)\(spots)"
 
         case "add":
             guard let cur = s.combat else { throw CocError("当前没有战斗，请先 start") }
@@ -888,8 +917,8 @@ public enum Actions {
             let nextOrder = (cur.order + added).sorted { $0.dex > $1.dex }
             let nextTurn = max(0, nextOrder.firstIndex(where: { $0.id == currentId }) ?? 0)
             let note = "敌人加入战斗：\(added.map(\.name).joined(separator: "、"))"
-            try await ctx.emit([.combat(Combat(round: cur.round, turn: nextTurn, order: nextOrder), note: note)])
-            return "\(note)。当前仍轮到 \(nextOrder[nextTurn].name)"
+            let spots = try await begin(ctx, Combat(round: cur.round, turn: nextTurn, order: nextOrder), note: note)
+            return "\(note)。当前仍轮到 \(nextOrder[nextTurn].name)\(spots)"
 
         case "update":
             guard let cur = s.combat else { throw CocError("当前没有战斗，请先 start") }

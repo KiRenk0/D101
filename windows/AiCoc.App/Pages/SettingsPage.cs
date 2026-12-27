@@ -29,7 +29,7 @@ public sealed class SettingsPage : PageView
             })));
         UIElement? roles = null;
         if (all.Count > 1)
-            roles = Ui.Fields(new[] { ("kp", "KP 与助理使用", "第一个接口"), ("player", "AI 队友使用", "与 KP 相同"), ("summary", "前情摘要使用", "与 KP 相同"), ("fallback", "备用接口", "不启用") }
+            roles = Ui.Fields(new[] { ("kp", "KP 与助理使用", "第一个接口"), ("player", "AI 队友使用", "与 KP 相同"), ("summary", "前情摘要使用", "与 KP 相同"), ("vision", "读地图图片使用", "与 KP 相同"), ("fallback", "备用接口", "不启用") }
                 .Select(UIElement? (r) => Ui.Field(r.Item2, Ui.Select(all.Select(p => new Option(p.Id, p.Name)).Prepend(new("", r.Item3)), S.Prefs.Models.GetValueOrDefault(r.Item1, ""), v =>
                 {
                     var models = new Dictionary<string, string>(S.Prefs.Models);

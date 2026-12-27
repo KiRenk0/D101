@@ -1038,7 +1038,7 @@ internal static class PlayDialogs
         await Shell.Current.Dialog("本局设置", Ui.Col(12,
             Ui.Muted("修改后从下一轮开始生效，不会改动已经发生的记录。"),
             Ui.Field("存档名称", Ui.Input(title, v => title = v, max: 60)),
-            profiles.Count > 0 ? Ui.Fields(ModelField("kp", "KP 模型"), ModelField("player", "AI 队友模型"), ModelField("summary", "摘要模型"), ModelField("fallback", "备用模型")) : null,
+            profiles.Count > 0 ? Ui.Fields(ModelField("kp", "KP 模型"), ModelField("player", "AI 队友模型"), ModelField("summary", "摘要模型"), ModelField("vision", "读图模型"), ModelField("fallback", "备用模型")) : null,
             Ui.Field("模组", Ui.Select(books.Where(b => b.Role == BookRole.Module).Select(b => new Option(b.Id, b.Title)).Prepend(new("", "无")), module, v => module = v)),
             Ui.Field("所属战役", Ui.Select(camps.Select(c => new Option(c.Id, c.Title)).Prepend(new("", "无")), campaign, v => campaign = v)),
             Choose("规则书", rules),
@@ -1220,7 +1220,7 @@ internal static class PlayDialogs
                 body.Children.Add(Ui.Text($"最近记录（共 {u.Turns.Count} 条）", 14, true));
                 foreach (var turn in u.Turns.AsEnumerable().Reverse().Take(50))
                 {
-                    var role = turn.Role switch { "kp" => "KP", "player" => "队友", "summary" => "摘要", _ => turn.Role };
+                    var role = turn.Role switch { "kp" => "KP", "player" => "队友", "summary" => "摘要", "vision" => "读图", _ => turn.Role };
                     var time = DateTimeOffset.FromUnixTimeMilliseconds(turn.Ts).ToLocalTime().ToString("HH:mm");
                     var cache = turn.Tokens.CacheRead > 0 ? $"（缓存 {turn.Tokens.CacheRead:N0}）" : "";
                     var cost = turn.Cost is { } c ? GameUsage.FormatCost(c, turn.Currency) : "—";

@@ -81,6 +81,7 @@ internal static class Tests
         if (system.Contains(Mate)) return new("顾长风按住腰间的枪套，侧身挡在门边。");
         if (system.Contains("你帮跑团玩家想")) return new("- 向徐老栓打听井绳的来历\n- 举灯照一照渡口的水面\n- 把旧收条和石碑上的字对一对\n- 先退到屋檐下，看看有没有人跟来");
         if (system.Contains("上次讲到")) return new("上次大家在青渚渡口遇到了徐老栓，得到了三枚镇水铜楔。");
+        if (system.Contains("跑团地图的图片")) return new("""{"rooms":[{"name":"前厅","from":"A1","to":"H10"},{"name":"书房","from":"I1","to":"T10"}],"doors":[{"at":"H5","side":"e","kind":"door"},{"at":"ZZ9","side":"e"}],"terrain":[{"kind":"obstacle","from":"D4","to":"E5"}],"labels":[{"at":"B2","text":"壁炉"}]}""");
         if (system.Contains("战役档案")) return new("## 已知事实\n- 水闸下有青石碑\n## 人物关系\n- 徐老栓赠予铜楔\n## 遗留线索\n- 异常水样去向");
         if (system.Contains("设计一名调查员")) return new("""{"name":"周岚","age":28,"gender":"女","occupation":"记者","residence":"上海","birthplace":"苏州","backstory":"追查失踪案。","items":["相机"]}""");
         if (system.Contains("分配技能点")) return new("""{"occupation":{"侦查":50,"话术":40},"interest":{"聆听":30}}""");
@@ -377,6 +378,7 @@ internal static class Tests
         await V08Flow(s);
         await V09Flow(s, data);
         await V11Flow(s);
+        await V12Flow(s);
         await Systems(s);
     }
 
@@ -563,6 +565,194 @@ internal static class Tests
         await Shot("v11-card-bag");
         s.Store.Save(gu);
         await Click("返回");
+        await Click("返回");
+    }
+
+    /// <summary>画一张示意的平面图当作导入的底图。</summary>
+    private static byte[] FloorPlan()
+    {
+        var v = new System.Windows.Media.DrawingVisual();
+        using (var dc = v.RenderOpen())
+        {
+            dc.DrawRectangle(System.Windows.Media.Brushes.BurlyWood, null, new(0, 0, 800, 400));
+            var wall = new System.Windows.Media.Pen(System.Windows.Media.Brushes.SaddleBrown, 10);
+            dc.DrawRectangle(null, wall, new(0, 0, 320, 400));
+            dc.DrawRectangle(System.Windows.Media.Brushes.DarkSeaGreen, wall, new(320, 0, 480, 400));
+            dc.DrawRectangle(System.Windows.Media.Brushes.Peru, null, new(120, 120, 80, 80));
+        }
+        var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap(800, 400, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        bmp.Render(v);
+        var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+        using var ms = new MemoryStream();
+        enc.Save(ms);
+        return ms.ToArray();
+    }
+
+    /// <summary>0.12 地图：导入图片、AI 读图、画墙、放棋子、拖动、测距、迷雾，以及玩家看到的版本。</summary>
+    private static async Task V12Flow(Services s)
+    {
+        var shen = s.Store.Character("sample-shen")!;
+        var gu = s.Store.Character("sample-gu")!;
+        const string gid = "v12-map";
+        s.Store.Save(new Core.Data.Game
+        {
+            Id = gid, Title = "地图测试",
+            Seats =
+            [
+                new() { Id = Seat.KpId, Name = "KP", Control = SeatControl.Local },
+                new() { Id = "p1", Name = "甲", Control = SeatControl.Ai, Character = shen },
+                new() { Id = "p2", Name = "乙", Control = SeatControl.Ai, Character = gu },
+            ],
+        });
+        s.Store.Append(gid,
+        [
+            new MessageEvent(Channel.Narration, "KP", "门厅里一片漆黑。"),
+            new CombatEvent(new(1, 0, [new("p1", shen.Name, 60, "p1"), new("npc0", "食尸鬼", 65, null, 6, 13, 1), new("p2", gu.Name, 50, "p2")])),
+        ], Seat.KpId);
+        GameState Now() => GameLog.Replay(s.Store.Game(gid)!.Seats, s.Store.Log(gid));
+        MapState Board() => Now().Board!;
+
+        await Click("跑团");
+        await Click("地图测试");
+        await UntilText("门厅里一片漆黑");
+        await Click("地图");
+        await UntilText("还没有地图");
+        await Shot("v12-empty");
+        await Click("新建地图");
+        var canvas = await Find<MapCanvas>("地图画布");
+        Driver.All<MapEditorPage>().Single().Import(FloorPlan(), "旧宅一层");
+        await Settle();
+        Check("行数按图片比例推算", (await Find<TextBox>("列数")).Text == "20" && (await Find<TextBox>("行数")).Text == "10");
+        await Shot("v12-import");
+        await Click("让 AI 读图");
+        await UntilText("AI 整理好了草稿");
+        Check("写错的门跳过并说明", Texts().Contains("已跳过"), Texts());
+        Check("读图草稿画在底图上", canvas.State is { Map.Areas.Count: 2, Tiles.Count: 200 } d && d.Map.Edges.Any(e => e.Kind == EdgeKind.Door));
+        // 沿 L 列左边画一段墙，再撤销一格
+        System.Windows.Point Edge(int x, int y)
+        {
+            var p = canvas.ToScreen(new(x, y));
+            var q = canvas.ToScreen(new(x - 1, y));
+            return new((p.X + q.X) / 2 + 1, p.Y);
+        }
+        var before = canvas.State!.Map.Edges.Count;
+        canvas.Press(Edge(12, 2));
+        canvas.Drag(Edge(12, 3));
+        canvas.Drag(Edge(12, 4));
+        canvas.Release(Edge(12, 4));
+        await Settle();
+        Check("沿边拖动连续画墙", canvas.State!.Map.Edges.Count == before + 3);
+        await Click("撤销");
+        Check("可以撤销一步", canvas.State!.Map.Edges.Count == before + 2);
+        await Shot("v12-editor");
+        await Click("保存并展开");
+        await Until(() => Now().Board is not null, "地图已展开");
+        await UntilText("地图");
+        Check("展开时放好角色棋子", Board().Tokens.Count(t => t.SeatId is not null) == 2);
+        Check("保存的底图按格切开", Board().Tiles.Count == 200 && Board().TileHead.Length > 100);
+
+        // 放敌人
+        await Click("放置棋子");
+        await Fill("名字", "食尸鬼");
+        await Fill("格子", "P5");
+        await Click("放置");
+        await Until(() => Board().Tokens.Any(t => t.Name == "食尸鬼" && t.At == new Core.Cell(15, 4)), "敌人棋子");
+
+        // 拖动角色
+        canvas = await Find<MapCanvas>("地图");
+        canvas.Fit();
+        var from = Board().Token("p1")!.At;
+        var to = new Core.Cell(6, 8);
+        canvas.Press(canvas.ToScreen(from));
+        canvas.Drag(canvas.ToScreen(new(5, 7)));
+        canvas.Drag(canvas.ToScreen(to));
+        Check("拖动时显示路线和剩余移动力", canvas.Route is { Good: true } r && r.Text.Contains("剩"), canvas.Route?.Text ?? "");
+        await Shot("v12-drag");
+        var count = s.Store.Log(gid).Count;
+        canvas.Release(canvas.ToScreen(to));
+        await Until(() => Board().Token("p1")!.At == to, "棋子移动");
+        Check("一次拖动只写一条事件", s.Store.Log(gid).Count == count + 1);
+
+        // 用坐标移动
+        await Choose("选择棋子", $"{gu.Name} {Board().Token("p2")!.At}");
+        await Fill("目标格子", "B9");
+        await Click("移动棋子");
+        await Until(() => Board().Token("p2")!.At == new Core.Cell(1, 8), "按坐标移动");
+
+        // 测距、范围
+        await Click("测距");
+        canvas.Press(canvas.ToScreen(new(1, 1)));
+        canvas.Drag(canvas.ToScreen(new(12, 1)));
+        canvas.Release(canvas.ToScreen(new(12, 1)));
+        Check("隔墙测距说明视线被挡", canvas.Route is { Text: var far } && far.Contains("22") && far.Contains("视线被挡"), canvas.Route?.Text ?? "");
+        await Click("范围");
+        canvas.Press(canvas.ToScreen(to));
+        canvas.Release(canvas.ToScreen(to));
+        await UntilText($"格：{shen.Name}");
+        await Click("并排");
+        await Settle(200);
+        Check("并排时仍显示整张地图", canvas.ToScreen(new(19, 9)).Y < canvas.ActualHeight && canvas.ToScreen(new(0, 0)).Y > 0);
+        await Shot("v12-both");
+        await Click("地图");
+
+        // 迷雾：右上角由主持人揭开
+        await Click("迷雾");
+        canvas.Press(canvas.ToScreen(new(17, 0)));
+        canvas.Drag(canvas.ToScreen(new(19, 1)));
+        canvas.Release(canvas.ToScreen(new(19, 1)));
+        await Until(() => Board().IsExplored(new(19, 0)), "主持人揭开迷雾");
+        Check("敌人所在的房间没有揭开", !Board().IsExplored(new(15, 4)));
+        await Shot("v12-kp");
+        await Click("返回");
+
+        // 同一局由玩家来看：未探索的内容不在界面拿到的数据里
+        var game = s.Store.Game(gid)!;
+        s.Store.Save(game with { Seats = [game.Seats[0] with { Control = SeatControl.Ai }, game.Seats[1] with { Control = SeatControl.Local }, game.Seats[2]] });
+        await Click("地图测试");
+        canvas = await Find<MapCanvas>("地图");
+        await Until(() => canvas.State is not null, "玩家看到地图");
+        var seen = canvas.State!;
+        Check("玩家看不到未探索房间里的敌人和底图", seen.Tokens.All(t => t.Name != "食尸鬼") && !seen.Tiles.ContainsKey("P5") && seen.Tiles.ContainsKey("T1"));
+        await Click("地图");
+        canvas.Fit();
+        await Shot("v12-player");
+        await Click("移动");
+        canvas.Press(canvas.ToScreen(to));
+        canvas.Drag(canvas.ToScreen(new(7, 7)));
+        canvas.Release(canvas.ToScreen(new(7, 7)));
+        await Until(() => Board().Token("p1")!.At == new Core.Cell(7, 7), "玩家拖动自己的棋子");
+        await Click("指一下");
+        canvas.Press(canvas.ToScreen(new(3, 6)));
+        canvas.Release(canvas.ToScreen(new(3, 6)));
+        await Shot("v12-ping");
+
+        // 最大的地图、每格都有底图时，换状态和拖动都要跟手
+        var small = canvas.State!;
+        var (head, tiles) = MapImages.Cut(FloorPlan(), 60, 60);
+        var big = small with { Map = small.Map with { Id = "big", Width = 60, Height = 60, Rows = [.. Enumerable.Repeat(new string('.', 60), 60)], Edges = [] }, TileHead = head, Tiles = tiles, Explored = "", Visible = "" };
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        canvas.State = big;
+        var first = clock.ElapsedMilliseconds;
+        clock.Restart();
+        canvas.State = big with { Tokens = [.. big.Tokens] };
+        var again = clock.ElapsedMilliseconds;
+        clock.Restart();
+        for (var i = 0; i < 10; i++) AiCoc.Core.Engine.Actions.PlanMove(Now(), big with { Tokens = [small.Token("p1")! with { X = 0, Y = 0 }] }, small.Token("p1")! with { X = 0, Y = 0 }, new(59, 59 - i), false);
+        var plan = clock.ElapsedMilliseconds / 10;
+        var bytes = head.Length + tiles.Sum(x => x.Value.Length);
+        Check("60×60 地图响应够快", again < 150 && plan < 60, $"首次 {first} ms，之后 {again} ms，寻路 {plan} ms，底图 {bytes / 1024} KB");
+        await Shot("v12-big");
+        var noise = new byte[2400 * 2400 * 3];
+        new Random(1).NextBytes(noise);
+        var grain = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        grain.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(System.Windows.Media.Imaging.BitmapSource.Create(2400, 2400, 96, 96, System.Windows.Media.PixelFormats.Bgr24, null, noise, 7200)));
+        using var raw = new MemoryStream();
+        grain.Save(raw);
+        clock.Restart();
+        var worst = MapImages.Cut(raw.ToArray(), 60, 60).Tiles;
+        Check("细节最多的底图也不超过上限", worst.Count == 3600 && worst.Values.Sum(t => t.Length) < 2_500_000, $"{worst.Values.Sum(t => t.Length) / 1024} KB，{clock.ElapsedMilliseconds} ms");
+        canvas.State = small;
         await Click("返回");
     }
 

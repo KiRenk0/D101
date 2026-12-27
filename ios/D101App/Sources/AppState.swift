@@ -5,7 +5,7 @@ import D101Core
 
 @MainActor
 final class AppState: ObservableObject {
-    static let appVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.11.0"
+    static let appVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.12.0"
 
     let services: Services
     let updater: UpdateChecker
@@ -48,6 +48,7 @@ final class AppState: ObservableObject {
 
         let llm = LlmClient(secrets: secrets)
         self.services = Services(store: opened.store, secrets: secrets, llm: llm)
+        self.services.drawPicture = { await MapImages.picture($0) }
         self.updater = UpdateChecker(store: opened.store, version: Self.appVersion)
         self.importer = Importer()
         self.updaterSub = self.updater.objectWillChange.sink { [weak self] _ in

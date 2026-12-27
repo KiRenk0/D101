@@ -19,7 +19,7 @@ import org.junit.Test
 
 /**
  * 加入由 Windows 核心（windows/AiCoc.LanHost）开的房间，核对两端的联机消息真的互通。
- * 只在设置 AICOC_LAN=地址:房间端口:房间码 时运行，房间须是新建的 COC7 局。
+ * 只在设置 AICOC_LAN=地址:房间端口:房间码:控制端口 时运行，房间须是新建的 COC7 局。
  */
 class LanTest {
     private val room = System.getenv("AICOC_LAN").orEmpty().split(':')
@@ -32,11 +32,11 @@ class LanTest {
     }
 
     @Test fun oldVersionIsTurnedAway() = runBlocking {
-        assumeTrue(room.size == 3)
+        assumeTrue(room.size == 4)
         val answer = CompletableDeferred<String>()
         val ws = http.newWebSocket(Request.Builder().url("ws://${room[0]}:${room[1]}").build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                webSocket.send("""{"t":"join","v":4,"code":"${room[2]}","name":"旧版","lastSeq":0}""")
+                webSocket.send("""{"t":"join","v":5,"code":"${room[2]}","name":"旧版","lastSeq":0}""")
             }
             override fun onMessage(webSocket: WebSocket, text: String) {
                 answer.complete(text)
@@ -48,11 +48,21 @@ class LanTest {
         has("版本不一致", text)
     }
 
-    @Test fun itemsWorkAcrossPlatforms() = runBlocking {
-        assumeTrue(room.size == 3)
+    /** 让 Windows 端的 KP 执行一个动作 */
+    private suspend fun kp(name: String, args: String): String = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val body = okhttp3.RequestBody.create(null, args.toByteArray())
+        http.newCall(Request.Builder().url("http://${room[0]}:${room[3]}/act/$name").post(body).build()).execute().use {
+            check(it.isSuccessful) { "$name 失败" }
+            it.body.string()
+        }
+    }
+
+    @Test fun itemsAndMapsWorkAcrossPlatforms() = runBlocking {
+        assumeTrue(room.size == 4)
         val errors = mutableListOf<String>()
+        val points = mutableListOf<String>()
         val info = JoinInfo(room[0], room[1].toInt(), room[2], "小李")
-        var g = RoomGuest(info, http, this, 100, { errors += it })
+        var g = RoomGuest(info, http, this, 100, { errors += it }, onPoint = { name, at -> points += "$name $at" })
         until("进入大厅") { g.status == GuestStatus.Lobby }
         val watch = BagItem("怀表", "怀表", note = "GUEST_SECRET", weight = 0.1)
         val bag = listOf(BagItem("背包", "背包", container = true, capacity = 8.0), BagItem("绷带", "绷带", 3, BagKind.Consumable, inside = "背包"), watch)
@@ -76,6 +86,26 @@ class LanTest {
         act(ItemMsg("give", "不存在", to = "p1"), "拒绝不存在的物品") { errors.size == 2 }
         has("没有“不存在”", errors[1])
         act(ItemMsg("give", "怀表", to = "p1", secret = true), "转交给房主") { mine().none { it.name == "怀表" } }
+
+        // 地图：只收到看得见的部分，走自己的棋子由房主检查
+        errors.clear()
+        kp("draw_map", """{"title":"地窖","width":8,"height":4,"rooms":[{"name":"前厅","from":"A1","to":"D4"},{"name":"SECRET_ROOM","from":"E1","to":"H4"}],
+            "doors":[{"at":"D2","side":"e"}],"labels":[{"at":"B2","text":"HIDDEN_LABEL","secret":true}],"tokens":[{"name":"李联机","at":"A2"},{"name":"食尸鬼","at":"F2"}]}""")
+        until("收到地图") { state().board != null }
+        val map = kp("switch_map", """{"title":"地窖"}""")
+        has("地窖", map)
+        fun board() = state().board!!
+        assertEquals("....????", board().map.rows[0])
+        assertEquals(Cell(0, 1), board().token("p2")!!.at)
+        for (word in listOf("SECRET_ROOM", "HIDDEN_LABEL", "食尸鬼")) lacks(word, json.encodeToString(g.log))
+        g.act(com.aicoc.core.net.TokenMsg("D3"))
+        until("棋子移动") { board().token("p2")!!.at == Cell(3, 2) }
+        g.act(com.aicoc.core.net.TokenMsg("F2"))
+        until("不能去没探索的地方") { errors.size == 1 }
+        kp("map_door", """{"at":"D2","side":"e","open":true}""")
+        until("开门后看见敌人") { board().tokens.any { it.name == "食尸鬼" } }
+        g.act(com.aicoc.core.net.PointMsg("C2"))
+        until("指一下") { points == listOf("李联机 C2") }
 
         // 断线重连后与原来完全一致；房主角色的物品不在其中
         val before = g.log

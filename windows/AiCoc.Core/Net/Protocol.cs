@@ -19,9 +19,11 @@ namespace AiCoc.Core.Net;
 [JsonDerivedType(typeof(AdvanceMsg), "advance")]
 [JsonDerivedType(typeof(ReadyMsg), "ready")]
 [JsonDerivedType(typeof(ItemMsg), "item")]
+[JsonDerivedType(typeof(TokenMsg), "token")]
+[JsonDerivedType(typeof(PointMsg), "point")]
 public abstract record GuestMsg
 {
-    public const int Version = 5;
+    public const int Version = 6;
 
     /// <summary>检查来自网络的内容，不合要求时抛出 CocException。</summary>
     public virtual void Validate() { }
@@ -70,6 +72,16 @@ public sealed record AnswerMsg(string Id, bool Ok) : GuestMsg;
 public sealed record AdvanceMsg : GuestMsg;
 public sealed record SpectateMsg : GuestMsg;
 public sealed record ReadyMsg(bool Ready) : GuestMsg;
+/// <summary>移动自己的棋子，由房主检查路线和移动力。</summary>
+public sealed record TokenMsg(string To) : GuestMsg
+{
+    public override void Validate() => Cell.Parse(To ?? "");
+}
+/// <summary>在地图上指一下某个格子。</summary>
+public sealed record PointMsg(string At) : GuestMsg
+{
+    public override void Validate() => Cell.Parse(At ?? "");
+}
 /// <summary>整理自己的物品。含义同 move_item 动作，但不能凭空增加物品或改动名称和数量。</summary>
 /// <param name="Item">物品编号或名称</param>
 /// <param name="To">转交对象的座位编号</param>
@@ -118,6 +130,7 @@ public sealed record OpenSeat(string Id, string Name, SeatCard? Character = null
 [JsonDerivedType(typeof(GateMsg), "gate")]
 [JsonDerivedType(typeof(GateDoneMsg), "gateDone")]
 [JsonDerivedType(typeof(ReadyStateMsg), "ready")]
+[JsonDerivedType(typeof(PointedMsg), "point")]
 [JsonDerivedType(typeof(ErrorMsg), "error")]
 public abstract record HostMsg;
 public sealed record WaitMsg : HostMsg;
@@ -130,6 +143,8 @@ public sealed record BusyMsg(bool Busy) : HostMsg;
 public sealed record GateMsg(GateInfo Gate) : HostMsg;
 public sealed record GateDoneMsg(string Id) : HostMsg;
 public sealed record ReadyStateMsg(List<string> Ready) : HostMsg;
+/// <summary>有人在地图上指了某个格子，只显示几秒。</summary>
+public sealed record PointedMsg(string Name, string At) : HostMsg;
 public sealed record ErrorMsg(string Text) : HostMsg;
 
 /// <summary>二维码里的房间链接，手机扫码后直接打开加入页。</summary>

@@ -209,6 +209,10 @@ public final class RoomHost {
             let counts = i.count.map { (1...Backpack.maxCount).contains($0) } ?? true
             let detail = (i.action == "edit") == (i.detail != nil) && (i.detail.map { Backpack.valid($0) } ?? true)
             try need(ItemMsg.allowed.contains(i.action) && sizes && counts && detail)
+        case .token(let to):
+            _ = try Cell.parse(to)
+        case .point(let at):
+            _ = try Cell.parse(at)
         case .gate, .advance, .spectate, .ready:
             break
         }
@@ -251,7 +255,7 @@ public final class RoomHost {
                 } else {
                     try await opts.onReady(c.seatId, r)
                 }
-            case .say, .check, .roll, .push, .advance, .item:
+            case .say, .check, .roll, .push, .advance, .item, .token, .point:
                 guard c.stage == .seated else { return }
                 if c.seatId == Seat.spectator {
                     send(id, .error(text: "旁观者只能观看，不能操作"))
@@ -384,6 +388,10 @@ public final class RoomHost {
 
     public func draftChanged(_ d: Draft?) {
         if d?.isPrivate != true { broadcast(.draft(d)) }
+    }
+
+    public func point(name: String, at: String) {
+        broadcast(.point(name: name, at: at))
     }
 
     public func busyChanged(_ busy: Bool) {

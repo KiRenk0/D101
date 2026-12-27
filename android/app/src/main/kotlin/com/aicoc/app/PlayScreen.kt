@@ -76,6 +76,7 @@ import com.aicoc.core.GameEvent
 import com.aicoc.core.GameState
 import com.aicoc.core.HandoutEvent
 import com.aicoc.core.Level
+import com.aicoc.core.MapEvent
 import com.aicoc.core.MessageEvent
 import com.aicoc.core.Outcome
 import com.aicoc.core.RollEvent
@@ -137,6 +138,7 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
     private val composer = Composer(this) { stick = true }
     private val sheet = SheetPanel(this)
     private val bagPanel = BagPanel(this)
+    private val mapPanel = MapPanel(this)
     private val worldPanel = WorldPanel(this) { q ->
         searchQuery = q
         searching = true
@@ -156,6 +158,7 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
         buildList {
             if (isKp && toolsPanel != null) add(SideTab("tools", "主持") { toolsPanel.View() })
             add(SideTab("sheet", "角色") { sheet.View() })
+            add(SideTab("map", "地图") { mapPanel.View() })
             add(SideTab("bag", "背包") { bagPanel.View() })
             add(SideTab("clues", "线索") { CluesPanel(this@PlayScreen) })
             add(SideTab("world", "人物地点") { worldPanel.View() })
@@ -479,6 +482,7 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
                 is SummaryEvent, is AssistantEvent, is SeatEvent -> false
                 is StatusEvent -> e.note.isNotEmpty()
                 is StashEvent -> e.note.isNotEmpty()
+                is MapEvent -> e.note != null
                 // 花费幸运后会再记一次，只显示后一次
                 is CheckEvent -> (e.luckSpent ?: 0) > 0 || checks.getValue(e.checkId).none { (it.luckSpent ?: 0) > 0 }
                 else -> true
@@ -630,7 +634,7 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
         ) {
             Column(Modifier.padding(if (isHit) 4.dp else 0.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 EventBody(row, s, ::who)
-                if (ev.vis != Visibility.Public) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (ev.vis != Visibility.Public && ev !is MapEvent) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(if (seats == null) "仅 KP 可见" else "仅 $only 可见", color = LocalCoc.current.mark, style = MaterialTheme.typography.labelMedium)
                     if (shared) PlainBtn("收起", Look.Text) { opened -= ev.id }
                 }
@@ -707,6 +711,7 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
             }
             is StatusEvent -> Small("${who(e.seatId)}：${e.note}")
             is StashEvent -> Small("公共物品：${e.note}")
+            is MapEvent -> Small(e.note.orEmpty())
             is ClueEvent -> Note {
                 Strong("发现线索　${e.title}")
                 Story(e.text)

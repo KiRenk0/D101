@@ -166,23 +166,26 @@ fun Context.writeFile(uri: Uri, data: ByteArray) = try {
     throw CocException("保存失败，可能是空间不足")
 }
 
+/** 解码图片。sample 按原图宽高给出缩小几倍，避免大图耗尽内存。 */
+fun decodeImage(data: ByteArray, sample: (width: Int, height: Int) -> Int): Bitmap = try {
+    if (Build.VERSION.SDK_INT >= 28) ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(data))) { d, info, _ ->
+        d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        d.setTargetSampleSize(maxOf(1, sample(info.size.width, info.size.height)))
+    } else {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(data, 0, data.size, o)
+        o.inSampleSize = maxOf(1, sample(o.outWidth, o.outHeight))
+        o.inJustDecodeBounds = false
+        BitmapFactory.decodeByteArray(data, 0, data.size, o)
+    }
+} catch (_: IOException) {
+    null
+} ?: throw CocException("无法读取这张图片")
+
 /** 裁成方形并压缩成 data: URL。 */
 fun makeAvatar(data: ByteArray): String {
     val size = 256
-    val src = try {
-        if (Build.VERSION.SDK_INT >= 28) ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(data))) { d, info, _ ->
-            d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            d.setTargetSampleSize(maxOf(1, minOf(info.size.width, info.size.height) / size))
-        } else {
-            val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(data, 0, data.size, o)
-            o.inSampleSize = maxOf(1, minOf(o.outWidth, o.outHeight) / size)
-            o.inJustDecodeBounds = false
-            BitmapFactory.decodeByteArray(data, 0, data.size, o)
-        }
-    } catch (_: IOException) {
-        null
-    } ?: throw CocException("无法读取这张图片")
+    val src = decodeImage(data) { w, h -> minOf(w, h) / size }
     val side = minOf(src.width, src.height)
     val left = (src.width - side) / 2
     // 立绘通常头在上方，竖图从顶部裁
@@ -205,22 +208,7 @@ fun decodeAvatar(url: String): Bitmap? = try {
 /** 缩放并压缩手书图片（保持长宽比，长边最多 1600px），返回 data:image/jpeg;base64,... */
 fun makeHandout(data: ByteArray): String {
     val maxSide = 1600
-    val src = try {
-        if (Build.VERSION.SDK_INT >= 28) ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(data))) { d, info, _ ->
-            d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            val longest = maxOf(info.size.width, info.size.height)
-            if (longest > maxSide) d.setTargetSampleSize(maxOf(1, longest / maxSide))
-        } else {
-            val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(data, 0, data.size, o)
-            val longest = maxOf(o.outWidth, o.outHeight)
-            if (longest > maxSide) o.inSampleSize = maxOf(1, longest / maxSide)
-            o.inJustDecodeBounds = false
-            BitmapFactory.decodeByteArray(data, 0, data.size, o)
-        }
-    } catch (_: IOException) {
-        null
-    } ?: throw CocException("无法读取这张图片")
+    val src = decodeImage(data) { w, h -> maxOf(w, h) / maxSide }
     val longest = maxOf(src.width, src.height)
     val scaled = if (longest > maxSide) {
         val ratio = maxSide.toFloat() / longest

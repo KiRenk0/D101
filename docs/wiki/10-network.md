@@ -35,7 +35,7 @@ sequenceDiagram
         H-->>G: welcome（只补发缺少的部分）
     end
     loop 游戏进行中
-        G->>H: say / check / roll / push / item / ready / advance
+        G->>H: say / check / roll / push / item / token / point / ready / advance
         H-->>G: events / draft / busy / ready / gate
     end
 ```
@@ -95,11 +95,13 @@ sequenceDiagram
 
 加入者整理物品时只能动自己的背包和公共物品。凭空添加、改名和改数量不在允许的操作里，房主会拒绝或忽略。
 
+移动棋子时，房主会重新检查路线、移动力和是否轮到他，加入者只能动自己的棋子。地图只发送过滤后的版本，见[事件与可见范围](04-events.md#地图的两个版本)。
+
 加入者带来的角色卡会完整发给房主，因为房主要用它来判定。
 
 ## 修改协议
 
-所有客户端必须用相同的协议版本，目前是 **5**（0.8 起支持 `handout` 图片手书；0.9 起支持 `spectate` 旁观、`ready` 准备与 `WelcomeMsg.ready`；0.11 起支持 `item` 整理物品和 `stash` 公共物品）。改动消息格式时：
+所有客户端必须用相同的协议版本，目前是 **6**（0.8 起支持 `handout` 图片手书；0.9 起支持 `spectate` 旁观、`ready` 准备与 `WelcomeMsg.ready`；0.11 起支持 `item` 整理物品和 `stash` 公共物品；0.12 起支持 `map` 地图、`token` 移动棋子和 `point` 指一下）。改动消息格式时：
 
 1. 同步修改各端的消息定义。
 2. 提高版本号：`GuestMsg.Version`、`PROTOCOL_VERSION`、`roomProtocolVersion`。

@@ -35,6 +35,7 @@ import com.aicoc.core.net.GuestMsg
 import com.aicoc.core.net.GuestStatus
 import com.aicoc.core.net.ItemMsg
 import com.aicoc.core.net.JoinInfo
+import com.aicoc.core.net.PointMsg
 import com.aicoc.core.net.PushMsg
 import com.aicoc.core.net.RollMsg
 import com.aicoc.core.net.RoomBeacon
@@ -44,6 +45,7 @@ import com.aicoc.core.net.RoomHostOptions
 import com.aicoc.core.net.RoomSave
 import com.aicoc.core.net.RoomServer
 import com.aicoc.core.net.SayMsg
+import com.aicoc.core.net.TokenMsg
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -80,7 +82,7 @@ enum class ThemeMode {
 /**
  * @param manualRoll 真人检定时由玩家自己点骰子
  * @param autoMates AI 队友在玩家之后自动行动
- * @param models 键为 kp、player、summary
+ * @param models 键为 kp、player、summary、vision
  * @param uiFont 界面字体，空值跟随主题。各平台写法不同，找不到时用默认字体
  * @param textFont 叙述、对白、线索与正文的字体，空值与界面相同
  * @param autoUpdate 启动时检查新版本，每天最多一次
@@ -102,6 +104,9 @@ data class Prefs(
 class Services(val store: Store, val secrets: SecretStore, val http: OkHttpClient, val llm: LlmClient) {
     private val prefsNow = MutableStateFlow(store.setting<Prefs>("prefs") ?: Prefs())
     val prefs: StateFlow<Prefs> = prefsNow
+
+    /** 把地图画成带坐标的图片，由界面提供 */
+    var drawPicture: (suspend (MapState) -> String?)? = null
 
     fun setPrefs(p: Prefs) {
         prefsNow.value = p
@@ -239,6 +244,20 @@ abstract class Table {
 
     /** 整理物品，含义同 move_item 动作。add、discard 和改名改数量只有房主能用。 */
     abstract suspend fun item(seatId: String, m: ItemMsg)
+
+    /** 移动自己的棋子 */
+    abstract suspend fun stepToken(seatId: String, to: String)
+
+    private val points = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 8)
+
+    /** 有人指了某个格子：名字和坐标 */
+    val pointed: SharedFlow<Pair<String, String>> = points
+    protected fun showPoint(name: String, at: String) {
+        points.tryEmit(name to at)
+    }
+
+    /** 在地图上指一下某个格子，只显示几秒，不写进记录 */
+    abstract fun point(at: String)
     abstract fun answer(gateId: String, ok: Boolean)
     abstract fun close()
 }
@@ -350,6 +369,7 @@ class HostTable private constructor(private val s: Services, game: Game, library
             },
             system = game.system,
             campaign = campaign,
+            picture = { s.drawPicture?.invoke(it) },
         ),
     )
 
@@ -542,6 +562,22 @@ class HostTable private constructor(private val s: Services, game: Game, library
         return Campaign.parseDraft(res.text)
     }
 
+    /**
+     * 让模型把地图图片整理成格子，结果由用户核对后再保存。
+     * @param picture 已经叠好坐标网格的图片
+     * @return 草稿，以及跳过了哪些写错的内容
+     */
+    suspend fun readMap(picture: String, width: Int, height: Int): Pair<BattleMap, List<String>> = try {
+        val r = s.chatTracked(Role.Vision, Prompts.readMap(picture, width, height), game, {}, {}, { _, _, _ -> }, { profile, tokens ->
+            if (tokens != null && !tokens.empty) synchronized(pendingUsage) { pendingUsage += Triple(Role.Vision.key, profile, tokens) }
+        })
+        Prompts.parseMap(r.text, width, height)
+    } catch (e: LlmException) {
+        throw if (e.kind != LlmErrorKind.Request) e else CocException("${e.message}\n如果这个模型不支持图片，请在“本局设置”里另选一个读图模型，或手动画墙和标注。")
+    } finally {
+        flushUsage()
+    }
+
     fun branch(upToSeq: Int, title: String? = null): Game = s.store.branchGame(game.id, upToSeq, title)
 
     override fun pinnedSkills(characterId: String): List<String> =
@@ -567,7 +603,8 @@ class HostTable private constructor(private val s: Services, game: Game, library
         val visible = log.filter { it.seq in seen }.map { e ->
             if (e is CombatEvent && e.combat != null) e.copy(combat = e.combat.publicFor(viewer)) else e
         }
-        return View(visible, GameLog.replay(game.seats, visible))
+        val all = (visible + MapFog.party(log)).sortedBy { it.seq }
+        return View(all, GameLog.replay(game.seats, all))
     }
 
     // ---------- 掷骰等待 ----------
@@ -708,7 +745,7 @@ class HostTable private constructor(private val s: Services, game: Game, library
             val events = session.state.events
             val last = lastSpoken(events)
             return events.any {
-                it.seq > last && (it is RollEvent || it is CheckEvent || it is TestEvent || it is SanEvent || it is StatusEvent || it is StashEvent || it is ClueEvent || it is SceneEvent || it is CombatEvent)
+                it.seq > last && (it is RollEvent || it is CheckEvent || it is TestEvent || it is SanEvent || it is StatusEvent || it is StashEvent || it is MapEvent || it is ClueEvent || it is SceneEvent || it is CombatEvent)
             }
         }
 
@@ -871,6 +908,19 @@ class HostTable private constructor(private val s: Services, game: Game, library
         session.act("move_item", m.toArgs(seatId), seatId)
     }
 
+    override suspend fun stepToken(seatId: String, to: String) {
+        session.act("step_token", buildJsonObject {
+            put("character", seatId)
+            put("to", to)
+        }, seatId)
+    }
+
+    override fun point(at: String) = point(if (isKp) "KP" else session.state.seats.find { it.id in mine }?.displayName ?: title, at)
+    private fun point(name: String, at: String) {
+        showPoint(name, at)
+        room?.point(name, at)
+    }
+
     /** 玩家最后一次发言。整理物品不算发言，否则“整轮重来”会找不到要重来的内容。 */
     private fun lastSpoken(events: List<GameEvent>): Int = events.lastOrNull { it is MessageEvent && it.by != Seat.KP }?.seq ?: 0
 
@@ -887,6 +937,8 @@ class HostTable private constructor(private val s: Services, game: Game, library
                     item(seatId, msg.copy(detail = d.copy(name = cur.name, count = cur.count)))
                 }
             }
+            is TokenMsg -> stepToken(seatId, msg.to)
+            is PointMsg -> point(session.state.seat(seatId)?.displayName.orEmpty(), msg.at)
             is AdvanceMsg -> if (aiKp) advance() else throw CocException("由 KP 决定何时推进")
             is PushMsg -> {
                 val ok = session.state.events.filterIsInstance<CheckEvent>().any { it.checkId == msg.checkId && it.seatId == seatId && it.vis !is Visibility.Kp }
@@ -948,7 +1000,7 @@ class HostTable private constructor(private val s: Services, game: Game, library
 
 /** 加入别人的房间。 */
 class GuestTable(private val s: Services, info: JoinInfo, scope: CoroutineScope, retryMs: Long = 1000) : Table() {
-    val guest: RoomGuest = RoomGuest(info, s.http, scope, retryMs, ::notify, { s.store.setSetting("lastRoom", info.copy(token = it)) }) { refresh() }
+    val guest: RoomGuest = RoomGuest(info, s.http, scope, retryMs, ::notify, { s.store.setSetting("lastRoom", info.copy(token = it)) }, ::showPoint) { refresh() }
 
     // 回调只在协程里触发，那时 guest 已经赋值
     private fun refresh() {
@@ -1012,6 +1064,8 @@ class GuestTable(private val s: Services, info: JoinInfo, scope: CoroutineScope,
     override suspend fun push(checkId: String, how: String) = guest.act(PushMsg(checkId, how))
     override suspend fun advance() = guest.act(AdvanceMsg)
     override suspend fun item(seatId: String, m: ItemMsg) = guest.act(m)
+    override suspend fun stepToken(seatId: String, to: String) = guest.act(TokenMsg(to))
+    override fun point(at: String) = guest.act(PointMsg(at))
     override fun answer(gateId: String, ok: Boolean) = guest.answer(gateId, ok)
     override fun close() = guest.close()
 }

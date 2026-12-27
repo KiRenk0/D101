@@ -19,7 +19,7 @@ import java.net.URLDecoder
 
 // 与 Windows 端通用的联机消息。改动这里要同时改 C# 版，并提高 PROTOCOL_VERSION。
 
-const val PROTOCOL_VERSION = 5
+const val PROTOCOL_VERSION = 6
 
 @Serializable
 @JsonClassDiscriminator("t")
@@ -74,6 +74,16 @@ data object SpectateMsg : GuestMsg
 @Serializable
 @SerialName("ready")
 data class ReadyMsg(val ready: Boolean) : GuestMsg
+
+/** 移动自己的棋子，由房主检查路线和移动力。 */
+@Serializable
+@SerialName("token")
+data class TokenMsg(val to: String) : GuestMsg
+
+/** 在地图上指一下某个格子。 */
+@Serializable
+@SerialName("point")
+data class PointMsg(val at: String) : GuestMsg
 
 /**
  * 整理自己的物品。含义同 move_item 动作，但不能凭空增加物品或改动名称和数量。
@@ -178,6 +188,11 @@ data class GateDoneMsg(val id: String) : HostMsg
 @Serializable
 @SerialName("ready")
 data class ReadyStateMsg(val ready: List<String>) : HostMsg
+
+/** 有人在地图上指了某个格子，只显示几秒。 */
+@Serializable
+@SerialName("point")
+data class PointedMsg(val name: String, val at: String) : HostMsg
 
 @Serializable
 @SerialName("error")

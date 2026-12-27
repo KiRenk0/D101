@@ -19,6 +19,7 @@ struct PlayGuestContainerView: View {
 struct PlayScreen: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.horizontalSizeClass) private var sizeClass
     let table: GameTable
     let hostTable: HostTable?
     let guestTable: GuestTable?
@@ -32,6 +33,7 @@ struct PlayScreen: View {
     @State private var showSettle = false
     @State private var showKpTools = false
     @State private var showRoomHost = false
+    @State private var showMap = false
     @State private var showRecap = false
     @State private var recapText = ""
     @State private var recapLoading = false
@@ -46,6 +48,8 @@ struct PlayScreen: View {
 
     private var theme: D101Theme { D101Theme.palette(for: app.prefs.theme, scheme: scheme) }
     private var state: GameState { table.view.state }
+    /// 平板上地图与对话并排，手机上单独占满一屏
+    private var wide: Bool { sizeClass == .regular }
     private var currentSeat: Seat? {
         if let s = state.seat(selectedSeatId), table.mine.contains(s.id) { return s }
         if let first = table.mine.first { return state.seat(first) }
@@ -57,6 +61,7 @@ struct PlayScreen: View {
             if case .seat = e.kind { return false }
             if case .status(let b) = e.kind, b.note.isEmpty { return false }
             if case .stash(let b) = e.kind, b.note.isEmpty { return false }
+            if case .map(let b) = e.kind { return b.note != nil }
             if e.isSummary || e.isAssistant { return table.isKp }
             return true
         }
@@ -240,25 +245,36 @@ struct PlayScreen: View {
         .background(theme.paperBg)
     }
 
+    private var mainColumn: some View {
+        VStack(spacing: 0) {
+            topBannerView
+            timelineView
+
+            if let gate = table.gates.first {
+                gateBanner(gate)
+            }
+
+            if !table.isSpectator {
+                composerBar
+            } else {
+                Text("旁观模式（只读，不占座位）")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+                    .padding(10)
+                    .frame(maxWidth: .infinity)
+                    .background(theme.cardBg)
+            }
+        }
+    }
+
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                topBannerView
-                timelineView
-
-                if let gate = table.gates.first {
-                    gateBanner(gate)
-                }
-
-                if !table.isSpectator {
-                    composerBar
-                } else {
-                    Text("旁观模式（只读，不占座位）")
-                        .font(.footnote)
-                        .foregroundColor(.secondary)
-                        .padding(10)
-                        .frame(maxWidth: .infinity)
-                        .background(theme.cardBg)
+            HStack(spacing: 0) {
+                mainColumn
+                if wide && showMap {
+                    Divider()
+                    MapPanelView(table: table, host: hostTable, version: table.version, pointed: table.pointed)
+                        .frame(minWidth: 360)
                 }
             }
             .navigationTitle(table.title.isEmpty ? "跑团" : table.title)
@@ -288,6 +304,8 @@ struct PlayScreen: View {
                         }
                         .accessibilityLabel("上次讲到")
                     }
+                    Button { showMap.toggle() } label: { Image(systemName: state.board == nil ? "map" : "map.fill") }
+                        .accessibilityLabel("地图")
                     Button { showSearch = true } label: { Image(systemName: "magnifyingglass") }
                     if table.isKp && hostTable != nil {
                         Button { showKpTools = true } label: { Image(systemName: "wand.and.stars") }
@@ -330,6 +348,10 @@ struct PlayScreen: View {
                     KpToolsView(table: host)
                         .environmentObject(app)
                 }
+            }
+            .fullScreenCover(isPresented: Binding(get: { showMap && !wide }, set: { showMap = $0 })) {
+                MapScreen(table: table, host: hostTable, version: table.version, pointed: table.pointed)
+                    .environmentObject(app)
             }
             .sheet(isPresented: $showSettle) {
                 SettleView(table: table, hostTable: hostTable)

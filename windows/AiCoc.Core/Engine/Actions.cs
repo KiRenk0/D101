@@ -28,6 +28,7 @@ public sealed class ActionContext
     public Func<string, string> LookupRules { get; init; } = _ => "";
     /// <summary>规则书给出的默认检定方式，只用于通用规则</summary>
     public RuleSheet? Check { get; init; }
+    public Func<string, Task<string>>? LookMap { get; init; }
     public CancellationToken Ct { get; init; }
 }
 
@@ -36,6 +37,7 @@ internal sealed class Args(JsonObject o)
 {
     private static CocException Bad(string key, string why) => new($"参数不正确：{key} {why}");
 
+    public JsonObject Raw => o;
     public bool Has(string key) => o[key] is not null;
 
     public string Str(string key, string? fallback = null)
@@ -309,6 +311,29 @@ public static partial class Actions
     public static Task<string> Run(ActionContext ctx, string name, JsonObject args)
     {
         var a = new Args(args);
+        if (MapActions.Contains(name)) return RunMap(ctx, name, a);
+        if (name is "attack" or "npc_attack") return WithHint(ctx, name, a);
+        return RunRules(ctx, name, a);
+    }
+
+    /// <summary>攻击照规则结算，再附上地图上的距离。攻击前的位置为准。</summary>
+    private static async Task<string> WithHint(ActionContext ctx, string name, Args a)
+    {
+        var hint = "";
+        try
+        {
+            var who = a.Str(ctx.System == RuleSystem.Coc7 ? "investigator" : "character");
+            hint = MapHint(ctx.State(), FindSeat(ctx.State(), who).DisplayName, name == "attack" ? a.Str("target") : a.Str("npc"));
+        }
+        catch (CocException)
+        {
+            // 参数不对时由动作本身报错
+        }
+        return await RunRules(ctx, name, a) + hint;
+    }
+
+    private static Task<string> RunRules(ActionContext ctx, string name, Args a)
+    {
         if (ctx.System != RuleSystem.Coc7 && name is not ("roll_dice" or "give_clue" or "set_scene" or "whisper" or "combat" or "move_item" or "lookup_module" or "lookup_lore" or "lookup_rules")) return RunRpg(ctx, name, a);
         return name switch
         {
@@ -779,15 +804,19 @@ public static partial class Actions
                 {
                     var rolled = RpgInitiative(ctx, a);
                     if (rolled.Count == 0) throw new CocException("没有可以参战的角色");
-                    await ctx.Emit([new CombatEvent(new Combat(1, 0, rolled))]);
-                    return $"第 1 轮，先攻顺序：{string.Join(" → ", rolled.Select(x => $"{x.Name}({x.Dex})"))}。现在轮到 {rolled[0].Name}";
+                    var fight = new Combat(1, 0, rolled);
+                    var spots = PlaceFighters(s, fight);
+                    await ctx.Emit(spots is null ? [new CombatEvent(fight)] : [new CombatEvent(fight), spots.Value.Event]);
+                    return $"第 1 轮，先攻顺序：{string.Join(" → ", rolled.Select(x => $"{x.Name}({x.Dex})"))}。现在轮到 {rolled[0].Name}{spots?.Text}";
                 }
                 var npcs = a.Objects("npcs").Select((n, i) => MakeNpc(ctx.System, $"npc{i}", n, n.Int("dex", 0, 999)));
                 var order = Investigators(s).Where(x => s.Status[x.Id].Life == LifeState.Ok)
                     .Select(x => new Combatant(x.Id, x.DisplayName, x.Character!.Attrs.DEX, x.Id)).Concat(npcs).OrderByDescending(x => x.Dex).ToList();
                 if (order.Count == 0) throw new CocException("没有可以参战的角色");
-                await ctx.Emit([new CombatEvent(new Combat(1, 0, order))]);
-                return $"第 1 轮，行动顺序：{string.Join(" → ", order.Select(x => $"{x.Name}({x.Dex})"))}。现在轮到 {order[0].Name}";
+                var battle = new Combat(1, 0, order);
+                var places = PlaceFighters(s, battle);
+                await ctx.Emit(places is null ? [new CombatEvent(battle)] : [new CombatEvent(battle), places.Value.Event]);
+                return $"第 1 轮，行动顺序：{string.Join(" → ", order.Select(x => $"{x.Name}({x.Dex})"))}。现在轮到 {order[0].Name}{places?.Text}";
             case "add":
             {
                 if (s.Combat is not { } cur) throw new CocException("当前没有战斗，请先 start");
@@ -804,8 +833,10 @@ public static partial class Actions
                 var nextOrder = cur.Order.Concat(added).OrderByDescending(x => x.Dex).ToList();
                 var nextTurn = Math.Max(0, nextOrder.FindIndex(x => x.Id == currentId));
                 var note = $"敌人加入战斗：{string.Join('、', added.Select(x => x.Name))}";
-                await ctx.Emit([new CombatEvent(new Combat(cur.Round, nextTurn, nextOrder), note)]);
-                return $"{note}。当前仍轮到 {nextOrder[nextTurn].Name}";
+                var bigger = new Combat(cur.Round, nextTurn, nextOrder);
+                var where = PlaceFighters(s, bigger);
+                await ctx.Emit(where is null ? [new CombatEvent(bigger, note)] : [new CombatEvent(bigger, note), where.Value.Event]);
+                return $"{note}。当前仍轮到 {nextOrder[nextTurn].Name}{where?.Text}";
             }
             case "update":
             {

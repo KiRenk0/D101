@@ -5,6 +5,7 @@ import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.Transient
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
@@ -331,7 +332,12 @@ data class GameState(
     val combat: Combat?,
     val summary: Summary?,
     val lastSeq: Int,
+    /** 这一局的全部地图，键为地图编号 */
+    @Transient val maps: Map<String, MapState> = emptyMap(),
+    /** 当前展开的地图；空串表示没有 */
+    @Transient val activeMap: String = "",
 ) {
+    val board: MapState? get() = maps[activeMap]
     /** 全队公共物品 */
     val stash: List<BagItem> get() = events.lastOrNull { it is StashEvent }?.let { (it as StashEvent).items }.orEmpty()
     val clueList: List<ClueEvent> get() = clues.filterIsInstance<ClueEvent>()
@@ -367,6 +373,8 @@ object GameLog {
         val clues = mutableListOf<ClueEvent>()
         var combat: Combat? = null
         var summary: Summary? = null
+        val maps = linkedMapOf<String, MapState>()
+        var active = ""
         for (s in seats) s.character?.let { status[s.id] = Status.initial(it) }
         for (e in events) when (e) {
             is StatusEvent -> status[e.seatId]?.let { status[e.seatId] = e.set.applyTo(it) }
@@ -376,6 +384,10 @@ object GameLog {
                 clues += e
             }
             is CombatEvent -> combat = e.combat
+            is MapEvent -> {
+                if (e.mapId.isNotEmpty()) maps[e.mapId] = MapState.apply(maps[e.mapId], e)
+                if (e.active || e.mapId.isEmpty()) active = e.mapId
+            }
             is SummaryEvent -> summary = Summary(e.upToSeq, e.text)
             is SeatEvent -> {
                 val i = seats.indexOfFirst { it.id == e.seat.id }
@@ -389,7 +401,7 @@ object GameLog {
             }
             else -> Unit
         }
-        return GameState(events, seats, status, scene, clues, combat, summary, log.lastOrNull()?.seq ?: 0)
+        return GameState(events, seats, status, scene, clues, combat, summary, log.lastOrNull()?.seq ?: 0, maps, active)
     }
 
     /**
@@ -399,7 +411,13 @@ object GameLog {
     fun visible(log: List<GameEvent>, viewer: String): List<GameEvent> =
         if (viewer == Seat.KP) log else log.filter { it !is SummaryEvent && it !is AssistantEvent && it.vis.canSee(viewer) }
 
-    /** 给事件编号。摘要和助理对话强制为仅 KP 可见。 */
+    /** 某座位能看的日志，地图换成玩家能看的版本。原始的地图事件只有 KP 能看到，已经被 visible 挡下。 */
+    fun withMaps(log: List<GameEvent>, viewer: String, after: Int = 0): List<GameEvent> {
+        val seen = visible(log, viewer).filter { it.seq > after }
+        return if (viewer == Seat.KP) seen else (seen + MapFog.party(log, after)).sortedBy { it.seq }
+    }
+
+    /** 给事件编号。摘要、助理对话和地图强制为仅 KP 可见。 */
     fun stamp(lastSeq: Int, body: GameEvent, by: String, vis: Visibility = body.vis, ts: Long = System.currentTimeMillis(), id: String = newId()): GameEvent =
-        body.stamped(id, lastSeq + 1, ts, by, if (body is SummaryEvent || body is AssistantEvent) Visibility.Kp else vis)
+        body.stamped(id, lastSeq + 1, ts, by, if (body is SummaryEvent || body is AssistantEvent || body is MapEvent) Visibility.Kp else vis)
 }

@@ -122,7 +122,7 @@ public sealed class RoomHost(RoomHostOptions o)
                     if (c.SeatId == Seat.SpectatorId) Send(id, new ErrorMsg("旁观者只能观看，不能操作"));
                     else if (o.OnReady is { } fn) await fn(c.SeatId, r.Ready);
                     break;
-                case SayMsg or CheckMsg or RollMsg or PushMsg or AdvanceMsg or ItemMsg when c.Stage == Stage.Seated:
+                case SayMsg or CheckMsg or RollMsg or PushMsg or AdvanceMsg or ItemMsg or TokenMsg or PointMsg when c.Stage == Stage.Seated:
                     if (c.SeatId == Seat.SpectatorId) Send(id, new ErrorMsg("旁观者只能观看，不能操作"));
                     else await o.Act(c.SeatId, m);
                     break;
@@ -239,6 +239,7 @@ public sealed class RoomHost(RoomHostOptions o)
     {
         if (d is not { Private: true }) Broadcast(new DraftMsg(d));
     }
+    public void Point(string name, string at) => Broadcast(new PointedMsg(name, at));
     public void BusyChanged(bool busy) => Broadcast(new BusyMsg(busy));
     public void ReadyChanged(IReadOnlyList<string> ready) => Broadcast(new ReadyStateMsg([.. ready]));
 

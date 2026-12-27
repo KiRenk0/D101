@@ -37,6 +37,8 @@ class RoomGuest(
     private val retryMs: Long = 1000,
     private val onFailed: (String) -> Unit = {},
     private val onToken: (String) -> Unit = {},
+    /** 有人在地图上指了某个格子：名字和坐标 */
+    private val onPoint: (String, String) -> Unit = { _, _ -> },
     private val onChanged: () -> Unit = {},
 ) {
     // 局域网直连，不走系统代理
@@ -167,6 +169,7 @@ class RoomGuest(
             is GateMsg -> gates = gates.filter { it.id != m.gate.id } + m.gate
             is GateDoneMsg -> gates = gates.filter { it.id != m.id }
             is ErrorMsg -> onFailed(m.text)
+            is PointedMsg -> onPoint(m.name, m.at)
         }
         onChanged()
     }

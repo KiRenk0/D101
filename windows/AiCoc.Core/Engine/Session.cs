@@ -5,7 +5,8 @@ using AiCoc.Core.Llm;
 
 namespace AiCoc.Core.Engine;
 
-public enum Role { Kp, Player, Summary }
+/// <summary>Vision 用来读图，没有单独设置时用 KP 的模型</summary>
+public enum Role { Kp, Player, Summary, Vision }
 
 /// <param name="Private">只有 KP 能看到，如助理的回答</param>
 public sealed record Draft(string SeatId, string Text, bool Private = false);
@@ -25,6 +26,8 @@ public sealed class SessionOptions
     public required Func<Role, ChatRequest, Action<string>?, CancellationToken, Task<ChatResult>> Chat { get; init; }
     public required Func<Role, Limits> Limits { get; init; }
     public IGates? Gates { get; init; }
+    /// <summary>把当前地图画成带坐标的图片（data: URL）。由界面提供，没有底图或做不到时返回空</summary>
+    public Func<MapState, string?>? Picture { get; init; }
     public Rng? Rng { get; init; }
 }
 
@@ -64,6 +67,9 @@ public sealed class Session(SessionOptions o)
         "combat" => "更新战斗",
         "give_clue" => "记录线索",
         "move_item" => "整理物品",
+        "look_map" => "看地图",
+        "draw_map" => "画地图",
+        "move_token" or "map_area" or "map_door" or "reveal_map" or "switch_map" => "更新地图",
         "set_scene" => "切换场景",
         _ => "执行工具",
     };
@@ -98,7 +104,7 @@ public sealed class Session(SessionOptions o)
     {
         System = o.System, State = () => State, Emit = items => Emit(items, by), Update = build => Update(build, by), Rng = _rng, Gates = o.Gates, Ct = ct,
         LookupModule = q => _library.SearchModule(q, 5), LookupLore = q => _library.SearchLore(q, 5),
-        LookupRules = q => _library.SearchRules(q, 5), Check = _library.Check,
+        LookupRules = q => _library.SearchRules(q, 5), Check = _library.Check, LookMap = q => LookMap(q, ct),
     };
 
     /// <summary>开局后更换模组、故事书、规则书、战役或额外要求，下一轮起生效。</summary>
@@ -232,7 +238,7 @@ public sealed class Session(SessionOptions o)
     {
         await Summarize(ct);
         var request = Prompts.Kp(State, _library, _house, o.Limits(Role.Kp), hint, o.System, _campaign);
-        var tools = allowTools ? Actions.ToolsFor(o.System, _library.Rules.Count > 0) : [];
+        var tools = allowTools ? Actions.ToolsFor(o.System, _library.Rules.Count > 0, o.Picture is not null && State.Board is { Tiles.Count: > 0 }) : [];
         var added = new List<ChatMessage>();
         bool spoke = false, truncated = false;
         for (var step = 0; step < MaxSteps; step++)
@@ -279,6 +285,14 @@ public sealed class Session(SessionOptions o)
         await Save(r.Text);
         return true;
     });
+
+    /// <summary>带着问题看一次底图。结果只交给 KP，不写进记录。</summary>
+    private async Task<string> LookMap(string question, CancellationToken ct)
+    {
+        if (State.Board is not { Tiles.Count: > 0 } board || o.Picture?.Invoke(board) is not { } picture) throw new CocException("当前地图没有底图可看，请以地图文字说明为准");
+        var r = await o.Chat(Role.Vision, Prompts.LookMap(board, picture, question), null, ct);
+        return r.Text.Trim() is { Length: > 0 } t ? t : throw new CocException("读图模型没有回答，请以地图文字说明为准");
+    }
 
     private ToolDef[] LookupTools => [.. Actions.ToolsFor(RuleSystem.Coc7, _library.Rules.Count > 0).Where(t => t.Name.StartsWith("lookup_", StringComparison.Ordinal))];
 

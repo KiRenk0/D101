@@ -55,7 +55,7 @@ public static class Program
         }
         using (store)
         {
-            Services = new(store, secrets, new(http, secrets));
+            Services = new(store, secrets, new(http, secrets)) { DrawPicture = MapImages.Picture };
             Updater = new(http, store, typeof(Program).Assembly.GetName().Version!.ToString(3));
             app.Resources.MergedDictionaries.Add(new ThemesDictionary { Theme = ApplicationTheme.Light });
             app.Resources.MergedDictionaries.Add(new ControlsDictionary());

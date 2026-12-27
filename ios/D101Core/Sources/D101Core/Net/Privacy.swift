@@ -3,8 +3,7 @@ import Foundation
 /// 发往其他设备的日志只能由这里产生。
 public enum Privacy {
     public static func logForDevice(_ log: [GameEvent], viewer: String, after: Int = 0) -> [GameEvent] {
-        GameLog.visible(log, viewer: viewer)
-            .filter { $0.seq > after }
+        GameLog.withMaps(log, viewer: viewer, after: after)
             .map { e in
                 var copy = e
                 switch e.kind {

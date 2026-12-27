@@ -72,7 +72,13 @@ public sealed record ToolDef(string Name, string Description, JsonElement Parame
 public sealed record ToolCall(string Id, string Name, JsonObject Args, string? Error = null);
 
 public abstract record ChatMessage;
-public sealed record UserMessage(string Content) : ChatMessage;
+/// <param name="Images">data: URL 形式的图片，排在文字前面</param>
+public sealed record UserMessage(string Content, IReadOnlyList<string>? Images = null) : ChatMessage
+{
+    /// <summary>拆成类型和 base64；写法不对的忽略。</summary>
+    internal IEnumerable<(string Mime, string Data)> Pictures => (Images ?? []).Select(u => (Url: u, At: u.IndexOf(";base64,", StringComparison.Ordinal)))
+        .Where(x => x.At > 5 && x.Url.StartsWith("data:image/", StringComparison.Ordinal)).Select(x => (x.Url[5..x.At], x.Url[(x.At + 8)..]));
+}
 public sealed record AssistantMessage(string Content, IReadOnlyList<ToolCall>? ToolCalls = null, NativeContent? Native = null) : ChatMessage;
 public sealed record ToolMessage(string CallId, string Name, string Content, bool IsError = false) : ChatMessage;
 

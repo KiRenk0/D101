@@ -4,6 +4,8 @@ public enum TurnRole: String, Equatable, Sendable {
     case kp
     case player
     case summary
+    /// 读图；没有单独设置时用 KP 的模型
+    case vision
 }
 
 public struct TurnProgress: Codable, Equatable, Sendable {
@@ -31,6 +33,8 @@ public final class SessionOptions {
     public let onProgress: (TurnProgress?) -> Void
     public let system: RuleSystem
     public let campaignContext: String
+    /// 把当前地图画成带坐标的图片（data: URL）。由界面提供，没有底图或做不到时返回空
+    public let picture: ((MapState) async -> String?)?
 
     public init(
         seats: [Seat], log: [GameEvent], library: Library, house: String,
@@ -43,11 +47,13 @@ public final class SessionOptions {
         onDraft: @escaping (Draft?) -> Void = { _ in },
         onProgress: @escaping (TurnProgress?) -> Void = { _ in },
         system: RuleSystem = .coc7,
-        campaignContext: String = ""
+        campaignContext: String = "",
+        picture: ((MapState) async -> String?)? = nil
     ) {
         self.seats = seats; self.log = log; self.library = library; self.house = house
         self.append = append; self.chat = chat; self.limits = limits; self.gates = gates
         self.rng = rng; self.onChanged = onChanged; self.onDraft = onDraft
+        self.picture = picture
         self.onProgress = onProgress; self.system = system; self.campaignContext = campaignContext
     }
 }
@@ -86,7 +92,7 @@ public final class Session {
         activeTask?.cancel()
     }
 
-    private func tools() -> [ToolDef] { Actions.toolsFor(o.system, rules: !library.rules.isEmpty) }
+    private func tools() -> [ToolDef] { Actions.toolsFor(o.system, rules: !library.rules.isEmpty, picture: o.picture != nil && state.board?.tiles.isEmpty == false) }
     private func lookupTools() -> [ToolDef] { tools().filter { $0.name.hasPrefix("lookup_") } }
 
     // 写入排队进行：等待存储期间别的操作可能插进来，不排队会按旧状态计算
@@ -132,7 +138,8 @@ public final class Session {
             system: o.system,
             lookupRules: { [unowned self] q in self.library.searchRules(q, limit: 5) },
             check: library.check,
-            update: { [unowned self] build in try await self.update(by: by, build) }
+            update: { [unowned self] build in try await self.update(by: by, build) },
+            lookMap: { [unowned self] question in try await self.lookMap(question) }
         )
     }
 
@@ -239,6 +246,17 @@ public final class Session {
         o.onProgress(TurnProgress(phase: phase, step: step, startedAt: turnStarted))
     }
 
+    /// 带着问题看一次底图。结果只交给 KP，不写进记录。
+    private func lookMap(_ question: String) async throws -> String {
+        guard let board = state.board, !board.tiles.isEmpty, let picture = await o.picture?(board) else {
+            throw CocError("当前地图没有底图可看，请以地图文字说明为准")
+        }
+        let r = try await o.chat(.vision, Prompts.lookMap(board, picture: picture, question: question)) { _ in }
+        let text = r.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty { throw CocError("读图模型没有回答，请以地图文字说明为准") }
+        return text
+    }
+
     private func toolLabel(_ name: String) -> String {
         switch name {
         case "lookup_module": return "查模组"
@@ -252,6 +270,9 @@ public final class Session {
         case "combat": return "更新战斗"
         case "give_clue": return "记录线索"
         case "move_item": return "整理物品"
+        case "look_map": return "看地图"
+        case "draw_map": return "画地图"
+        case "move_token", "map_area", "map_door", "reveal_map", "switch_map": return "更新地图"
         case "set_scene": return "切换场景"
         default: return "执行工具"
         }

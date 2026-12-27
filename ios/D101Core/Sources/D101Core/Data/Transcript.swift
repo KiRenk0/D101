@@ -52,6 +52,8 @@ public enum Transcript {
             return st.note.isEmpty ? "" : "\(who(seats, st.seatId))：\(st.note)"
         case .stash(let b):
             return b.note.isEmpty ? "" : "公共物品：\(b.note)"
+        case .map(let b):
+            return b.note ?? ""
         case .clue(let cl):
             return "线索 · \(cl.title)\n\(cl.text)"
         case .handout(let ho):
@@ -90,6 +92,7 @@ public enum Transcript {
             case .status: kindLabel = "状态"
             case .combat: kindLabel = "战斗"
             case .stash: kindLabel = "物品"
+            case .map: kindLabel = "地图"
             default: kindLabel = "记录"
             }
             let start = text.index(range.lowerBound, offsetBy: -20, limitedBy: text.startIndex) ?? text.startIndex
@@ -102,6 +105,7 @@ public enum Transcript {
     }
 
     private static func visLabel(_ ev: GameEvent, seats: [Seat]) -> String {
+        if ev.isMap { return "" }
         switch ev.vis {
         case .public: return ""
         case .kp: return "仅 KP 可见"
@@ -120,6 +124,8 @@ public enum Transcript {
         return live.filter { e in
             if e.isSummary || e.isAssistant { return false }
             if case .seat = e.kind { return false }
+            // 地图事件只给 KP，但“展开地图”这样的说明是公开的
+            if case .map(let b) = e.kind { return b.note != nil }
             if !includePrivate && e.vis != .public { return false }
             if case .status(let st) = e.kind, st.note.isEmpty { return false }
             if case .check(let c) = e.kind, (c.luckSpent ?? 0) <= 0, luckSpentIds.contains(c.checkId) { return false }

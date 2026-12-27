@@ -36,6 +36,8 @@ public sealed record Prefs
 /// <summary>界面共用的服务：存储、密钥、模型与偏好。</summary>
 public sealed class Services(Store store, ISecretStore secrets, LlmClient llm)
 {
+    /// <summary>把地图画成带坐标的图片，由界面提供</summary>
+    public Func<MapState, string?>? DrawPicture { get; set; }
     public Store Store { get; } = store;
     public ISecretStore Secrets { get; } = secrets;
     public LlmClient Llm { get; } = llm;
@@ -176,6 +178,13 @@ public abstract class Table : IDisposable
     public abstract Task Advance();
     /// <summary>整理物品，含义同 move_item 动作。add、discard 和改名改数量只有房主能用。</summary>
     public abstract Task Item(string seatId, ItemMsg m);
+    /// <summary>移动自己的棋子</summary>
+    public abstract Task StepToken(string seatId, string to);
+    /// <summary>在地图上指一下某个格子，只显示几秒，不写进记录</summary>
+    public abstract void Point(string at);
+    /// <summary>有人指了某个格子：名字和坐标</summary>
+    public event Action<string, string>? Pointed;
+    protected void ShowPoint(string name, string at) => Pointed?.Invoke(name, at);
     public abstract void Answer(string gateId, bool ok);
     public abstract void Dispose();
 }
@@ -251,6 +260,7 @@ public sealed class HostTable : Table, IGates
                     (profile, usage) => RecordCall(role, profile, usage),
                     ct, Game);
             },
+            Picture = m => s.DrawPicture?.Invoke(m),
             Limits = role => _limits.GetValueOrDefault(role) ?? new(32000, 4000),
         });
         Session = created;
@@ -507,6 +517,29 @@ public sealed class HostTable : Table, IGates
         return Campaign.ParseDraft(res.Text);
     }
 
+    /// <summary>让模型把地图图片整理成格子，结果由用户核对后再保存。</summary>
+    /// <param name="picture">已经叠好坐标网格的图片</param>
+    public async Task<(BattleMap Map, List<string> Notes)> ReadMap(string picture, int width, int height, CancellationToken ct = default)
+    {
+        try
+        {
+            var res = await _s.ChatTracked(Role.Vision, Prompts.ReadMap(picture, width, height), null, null, null, (profile, usage) =>
+            {
+                if (usage is null || usage.Empty) return;
+                lock (_pendingUsage) _pendingUsage.Add(("vision", profile, usage));
+            }, ct, Game);
+            return Prompts.ParseMap(res.Text, width, height);
+        }
+        catch (LlmException e) when (e.Kind is LlmErrorKind.Request)
+        {
+            throw new CocException($"{e.Message}\n如果这个模型不支持图片，请在“本局设置”里另选一个读图模型，或手动画墙和标注。");
+        }
+        finally
+        {
+            FlushUsage();
+        }
+    }
+
     public Game Branch(int upToSeq, string? title = null) => _s.Store.BranchGame(Game.Id, upToSeq, title);
 
     public override IReadOnlyList<string> PinnedSkills(string characterId) =>
@@ -532,8 +565,9 @@ public sealed class HostTable : Table, IGates
         if (mine.Contains(Seat.KpId)) return new(log, Session.State);
         // 多名本机玩家共用屏幕：合并各自可见的事件，私密内容由界面再遮一层；敌人精确数值对玩家隐藏
         var seen = mine.DefaultIfEmpty("-").SelectMany(id => GameLog.Visible(log, id)).Select(e => e.Seq).ToHashSet();
+        var maps = MapFog.Party(log);
         var viewer = mine.FirstOrDefault() ?? "viewer";
-        GameEvent[] visible = [.. log.Where(e => seen.Contains(e.Seq)).Select(e => e is CombatEvent { Combat: { } c } ce ? ce with { Combat = c.PublicFor(viewer) } : e)];
+        GameEvent[] visible = [.. log.Where(e => seen.Contains(e.Seq)).Select(e => e is CombatEvent { Combat: { } c } ce ? ce with { Combat = c.PublicFor(viewer) } : e).Concat(maps).OrderBy(e => e.Seq)];
         return new(visible, GameLog.Replay(Game.Seats, visible));
     }
 
@@ -684,7 +718,7 @@ public sealed class HostTable : Table, IGates
         {
             var events = Session.State.Events;
             var last = LastSpoken(events);
-            return events.Any(e => e.Seq > last && e is RollEvent or CheckEvent or TestEvent or SanEvent or StatusEvent or StashEvent or ClueEvent or SceneEvent or CombatEvent);
+            return events.Any(e => e.Seq > last && e is RollEvent or CheckEvent or TestEvent or SanEvent or StatusEvent or StashEvent or MapEvent or ClueEvent or SceneEvent or CombatEvent);
         }
     }
 
@@ -733,6 +767,13 @@ public sealed class HostTable : Table, IGates
     }
 
     public override Task Item(string seatId, ItemMsg m) => Session.Act("move_item", m.ToArgs(seatId), seatId);
+    public override Task StepToken(string seatId, string to) => Session.Act("step_token", new() { ["character"] = seatId, ["to"] = to }, seatId);
+    public override void Point(string at) => Point(IsKp ? "KP" : Session.State.Seats.Find(s => Mine.Contains(s.Id))?.DisplayName ?? Title, at);
+    private void Point(string name, string at)
+    {
+        ShowPoint(name, at);
+        Room?.Point(name, at);
+    }
 
     // ---------- 房间 ----------
 
@@ -794,6 +835,10 @@ public sealed class HostTable : Table, IGates
                 var cur = Session.State.Status[seatId].Held.Find(x => x.Id == m.Item) ?? throw new CocException("这件物品已经不在背包里了");
                 return Item(seatId, m with { Detail = d with { Name = cur.Name, Count = cur.Count } });
             case ItemMsg m: return Item(seatId, m);
+            case TokenMsg m: return StepToken(seatId, m.To);
+            case PointMsg m:
+                Point(Session.State.Seats.Find(s => s.Id == seatId)?.DisplayName ?? "", m.At);
+                return Task.CompletedTask;
             case AdvanceMsg: return AiKp ? Advance() : throw new CocException("由 KP 决定何时推进");
             case PushMsg m:
                 return Session.State.Events.OfType<CheckEvent>().Any(e => e.CheckId == m.CheckId && e.SeatId == seatId && !e.Vis.IsKp)
@@ -898,6 +943,7 @@ public sealed class GuestTable : Table
             Bump();
         };
         Guest.Failed += Notify;
+        Guest.Pointed += ShowPoint;
         Guest.TokenReceived += token => s.Store.SetSetting("lastRoom", info with { Token = token });
     }
 
@@ -976,6 +1022,8 @@ public sealed class GuestTable : Table
     public override Task Push(string checkId, string how) => Act(new PushMsg(checkId, how));
     public override Task Advance() => Act(new AdvanceMsg());
     public override Task Item(string seatId, ItemMsg m) => Act(m);
+    public override Task StepToken(string seatId, string to) => Act(new TokenMsg(to));
+    public override void Point(string at) => Guest.Act(new PointMsg(at));
     public override void Answer(string gateId, bool ok) => Guest.Answer(gateId, ok);
     public override void Dispose() => Guest.Dispose();
 }

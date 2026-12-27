@@ -22,6 +22,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.lifecycle.ViewModelProvider
 import com.aicoc.core.CheckEvent
 import com.aicoc.core.Control
 import com.aicoc.core.MemorySecrets
@@ -94,6 +95,7 @@ private fun script(r: Seen, n: Int): Reply {
     }
     val system = r.json.getValue("messages").jsonArray[0].jsonObject.getValue("content").jsonPrimitive.content
     if ("你帮跑团玩家想" in system) return Reply("- 向徐老栓打听井绳的来历\n- 举灯照一照渡口的水面\n- 把旧收条和石碑上的字对一对\n- 先退到屋檐下，看看有没有人跟来")
+    if ("跑团地图的图片" in system) return Reply("""{"rooms":[{"name":"前厅","from":"A1","to":"H10"},{"name":"书房","from":"I1","to":"T10"}],"doors":[{"at":"H5","side":"e","kind":"door"},{"at":"ZZ9","side":"e"}],"terrain":[{"kind":"obstacle","from":"D4","to":"E5"}],"labels":[{"at":"B2","text":"壁炉"}]}""")
     if ("上次讲到" in system) return Reply("上次大家在青渚渡口遇到了徐老栓。")
     if ("战役档案" in system) return Reply("## 已知事实\n- 水闸下有青石碑\n## 人物关系\n- 徐老栓赠予铜楔\n## 遗留线索\n- 异常水样去向")
     val tool = r.lastRole == "tool"
@@ -1070,6 +1072,113 @@ class FlowTest {
         tap("保存上限")
         wait("负重上限已保存") { store.character("sample-gu")!!.carryMax == 20.0 }
         shot("v11-card-bag")
+    }
+
+    /** 0.12 地图：导入图片、AI 读图、画墙、放棋子、拖动、测距、迷雾，以及玩家看到的版本。 */
+    @Test fun v12() {
+        seed()
+        val gid = "v12-map"
+        val shen = store.character("sample-shen")!!
+        val gu = store.character("sample-gu")!!
+        val seats = listOf(Seat(Seat.KP, "KP", Control.Local), Seat("p1", "甲", Control.Ai, shen), Seat("p2", "乙", Control.Ai, gu))
+        store.save(com.aicoc.core.data.Game(gid, "地图测试", seats))
+        val fight = com.aicoc.core.Combat(1, 0, listOf(com.aicoc.core.Combatant("p1", shen.name, 60, "p1"), com.aicoc.core.Combatant("npc0", "食尸鬼", 65, null, 6, 13), com.aicoc.core.Combatant("p2", gu.name, 50, "p2")))
+        store.append(gid, listOf(MessageEvent(com.aicoc.core.Channel.Narration, "KP", "门厅里一片漆黑。"), com.aicoc.core.CombatEvent(fight)), Seat.KP)
+        fun board() = com.aicoc.core.GameLog.replay(store.game(gid)!!.seats, store.log(gid)).board
+        fun at(id: String) = board()!!.token(id)!!.at
+
+        // 画布上的格子位置：整张地图居中显示时按同样的办法算
+        fun SemanticsNodeInteraction.drag(vararg cells: Pair<Float, Float>) = performTouchInput {
+            val k = minOf(width / 20.6f, height / 10.6f)
+            fun spot(c: Pair<Float, Float>) = androidx.compose.ui.geometry.Offset((width - 20 * k) / 2 + c.first * k, (height - 10 * k) / 2 + c.second * k)
+            down(spot(cells[0]))
+            for (c in cells.drop(1)) for (n in 1..4) {
+                advanceEventTime(16)
+                moveTo(spot(c))
+            }
+            up()
+        }.also { ui.waitForIdle() }
+
+        tap("跑团")
+        tap("地图测试")
+        tap("地图")
+        see("还没有地图")
+        shot("v12-empty")
+        tap("新建地图")
+        val editor = ViewModelProvider(ui.activity)[AppModel::class.java].stack.last() as MapEditorScreen
+        val plan = android.graphics.Bitmap.createBitmap(800, 400, android.graphics.Bitmap.Config.ARGB_8888).also { b ->
+            android.graphics.Canvas(b).apply {
+                drawColor(0xFFDEB887.toInt())
+                drawRect(320f, 0f, 800f, 400f, android.graphics.Paint().apply { color = 0xFF8FBC8F.toInt() })
+                drawRect(120f, 120f, 200f, 200f, android.graphics.Paint().apply { color = 0xFFCD853F.toInt() })
+            }
+        }
+        val png = java.io.ByteArrayOutputStream().also { plan.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        editor.task { editor.import(png, "旧宅一层") }
+        see("让 AI 读图")
+        ui.waitForIdle()
+        shot("v12-import")
+        tap("让 AI 读图")
+        see("AI 整理好了草稿")
+        see("已跳过：ZZ9")
+        tap("知道了")
+        // 沿 M 列左边画三段墙，再撤销一步
+        find(hasContentDescription("地图画布")).drag(12f to 2.5f, 12f to 3.5f, 12f to 4.5f)
+        tap("撤销")
+        shot("v12-editor")
+        tap("保存")
+        wait("地图已展开") { board() != null }
+        assertEquals(2, board()!!.tokens.size)
+        assertEquals(200, board()!!.tiles.size)
+        assertEquals(2, board()!!.map.edges.count { it.x == 12 && it.side == "w" })
+
+        tap("放置棋子")
+        type("名字", "食尸鬼")
+        type("格子", "P5")
+        tap("放置")
+        wait("敌人棋子") { board()!!.tokens.any { it.name == "食尸鬼" && it.at == com.aicoc.core.Cell(15, 4) } }
+
+        // 拖动角色；一次拖动只写一条事件
+        val map = find(hasContentDescription("地图") and !hasClickAction())
+        val start = at("p1")
+        val before = store.log(gid).size
+        map.drag(start.x + 0.5f to start.y + 0.5f, 5.5f to 7.5f, 6.5f to 8.5f)
+        wait("棋子移动") { at("p1") == com.aicoc.core.Cell(6, 8) }
+        assertEquals(before + 1, store.log(gid).size)
+        shot("v12-kp")
+
+        // 用坐标移动
+        find(hasContentDescription("选择棋子")).performClick()
+        ui.waitForIdle()
+        ui.onAllNodesWithText("${gu.name} ${at("p2")}").onLast().performClick()
+        tap("移到")
+        type("目标格子", "B9")
+        tap("确定")
+        wait("按坐标移动") { at("p2") == com.aicoc.core.Cell(1, 8) }
+
+        tap("范围")
+        map.drag(6.5f to 8.5f)
+        see("格：${shen.name}")
+        shot("v12-area")
+        tap("迷雾")
+        map.drag(17.5f to 0.5f, 18.5f to 1.5f, 19.5f to 1.5f)
+        wait("揭开迷雾") { board()!!.isExplored(com.aicoc.core.Cell(19, 0)) }
+        assertFalse(board()!!.isExplored(com.aicoc.core.Cell(15, 4)))
+        tap("返回")
+
+        // 同一局由玩家来看
+        store.save(store.game(gid)!!.let { g -> g.copy(seats = listOf(g.seats[0].copy(control = Control.Ai), g.seats[1].copy(control = Control.Local), g.seats[2])) })
+        tap("地图测试")
+        see("展开地图《旧宅一层》")
+        tap("地图")
+        val play = ViewModelProvider(ui.activity)[AppModel::class.java].stack.last() as PlayScreen
+        val seen = play.view.state.board!!
+        assertTrue(seen.tokens.none { it.name == "食尸鬼" } && "P5" !in seen.tiles && "T1" in seen.tiles)
+        find(hasContentDescription("地图") and !hasClickAction()).drag(6.5f to 8.5f, 7.5f to 7.5f)
+        wait("玩家拖动自己的棋子") { at("p1") == com.aicoc.core.Cell(7, 7) }
+        tap("指一下")
+        find(hasContentDescription("地图") and !hasClickAction()).drag(3.5f to 6.5f)
+        shot("v12-player")
     }
 
     /** 0.9 一起玩：手机当房主、二维码、我说完了、旁观界面、外部文件打开/分享导入。 */

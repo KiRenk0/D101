@@ -164,9 +164,20 @@ public struct NativeContent: Equatable, Sendable {
 }
 
 public enum ChatMessage: Equatable, Sendable {
-    case user(String)
+    /// images 为 data: URL 形式的图片，排在文字前面
+    case user(String, images: [String] = [])
     case assistant(content: String, toolCalls: [ToolCall] = [], native: NativeContent? = nil)
     case tool(callId: String, name: String, content: String, isError: Bool = false)
+}
+
+extension ChatMessage {
+    /// 把 data: URL 拆成类型和 base64；写法不对的忽略。
+    static func split(_ images: [String]) -> [(mime: String, data: String)] {
+        images.compactMap { url in
+            guard url.hasPrefix("data:image/"), let mark = url.range(of: ";base64,") else { return nil }
+            return (String(url[url.index(url.startIndex, offsetBy: 5)..<mark.lowerBound]), String(url[mark.upperBound...]))
+        }
+    }
 }
 
 public struct ChatRequest: Equatable, Sendable {

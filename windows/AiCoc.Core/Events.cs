@@ -157,6 +157,7 @@ public sealed record StatusPatch
 [JsonDerivedType(typeof(SceneEvent), "scene")]
 [JsonDerivedType(typeof(CombatEvent), "combat")]
 [JsonDerivedType(typeof(StashEvent), "stash")]
+[JsonDerivedType(typeof(MapEvent), "map")]
 [JsonDerivedType(typeof(SummaryEvent), "summary")]
 [JsonDerivedType(typeof(AssistantEvent), "assistant")]
 [JsonDerivedType(typeof(SeatEvent), "seat")]
@@ -210,6 +211,11 @@ public sealed class GameState
     public Combat? Combat { get; set; }
     /// <summary>全队公共物品</summary>
     public List<BagItem> Stash { get; set; } = [];
+    /// <summary>这一局的全部地图，键为地图编号</summary>
+    [JsonIgnore] public Dictionary<string, MapState> Maps { get; } = [];
+    /// <summary>当前展开的地图；空串表示没有</summary>
+    [JsonIgnore] public string ActiveMap { get; set; } = "";
+    [JsonIgnore] public MapState? Board => Maps.GetValueOrDefault(ActiveMap);
     public Summary? Summary { get; set; }
     public int LastSeq { get; init; }
 }
@@ -259,6 +265,10 @@ public static class GameLog
                 case StashEvent e:
                     s.Stash = e.Items;
                     break;
+                case MapEvent e:
+                    if (e.MapId.Length > 0) s.Maps[e.MapId] = MapState.Apply(s.Maps.GetValueOrDefault(e.MapId), e);
+                    if (e.Active || e.MapId.Length == 0) s.ActiveMap = e.MapId;
+                    break;
                 case SummaryEvent e:
                     s.Summary = new(e.UpToSeq, e.Text);
                     break;
@@ -286,9 +296,17 @@ public static class GameLog
     public static List<GameEvent> Visible(IEnumerable<GameEvent> log, string viewer) =>
         viewer == Seat.KpId ? [.. log] : [.. log.Where(e => e is not (SummaryEvent or AssistantEvent) && e.Vis.CanSee(viewer))];
 
+    /// <summary>某座位能看的日志，地图换成玩家能看的版本。原始的地图事件只有 KP 能看到，已经被 Visible 挡下。</summary>
+    public static IEnumerable<GameEvent> WithMaps(IEnumerable<GameEvent> log, string viewer, int after = 0)
+    {
+        var all = log as IReadOnlyCollection<GameEvent> ?? [.. log];
+        var seen = Visible(all, viewer).Where(e => e.Seq > after);
+        return viewer == Seat.KpId ? seen : seen.Concat(MapFog.Party(all, after)).OrderBy(e => e.Seq);
+    }
+
     /// <summary>发往玩家设备的日志只能由这里产生。</summary>
     public static List<GameEvent> ForDevice(IEnumerable<GameEvent> log, string viewer, int after = 0) =>
-        [.. Visible(log, viewer).Where(e => e.Seq > after).Select(e => e switch
+        [.. WithMaps(log, viewer, after).Select(e => e switch
         {
             SeatEvent x => x with { Seat = x.Seat.PublicFor(viewer) },
             CombatEvent x when x.Combat is not null => x with { Combat = x.Combat.PublicFor(viewer) },
@@ -296,13 +314,13 @@ public static class GameLog
             _ => e,
         })];
 
-    /// <summary>给事件编号。摘要和助理对话强制为仅 KP 可见。</summary>
+    /// <summary>给事件编号。摘要、助理对话和地图强制为仅 KP 可见。</summary>
     public static GameEvent Stamp(int lastSeq, GameEvent body, string by, Visibility? vis = null, long? ts = null, string? id = null) => body with
     {
         Id = id ?? Guid.NewGuid().ToString(),
         Seq = lastSeq + 1,
         Ts = ts ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
         By = by,
-        Vis = body is SummaryEvent or AssistantEvent ? Visibility.Kp : vis ?? Visibility.Public,
+        Vis = body is SummaryEvent or AssistantEvent or MapEvent ? Visibility.Kp : vis ?? Visibility.Public,
     };
 }

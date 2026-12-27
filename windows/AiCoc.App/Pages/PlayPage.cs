@@ -34,6 +34,11 @@ public sealed class PlayPage : PageView
     private readonly List<string> _keys = [];
     private readonly HashSet<string> _opened = [];
     private readonly Composer _composer;
+    private readonly MapPane _map;
+    private readonly Grid _center = new();
+    private readonly ContentControl _viewBar = new() { Focusable = false, Margin = new(16, 8, 16, 0) };
+    private string _view = "talk", _lastMap = "";
+    private bool _bar;
     private SidePanel _panel = null!;
     private string _activeTab = "";
     private bool? _wasKp;
@@ -69,6 +74,7 @@ public sealed class PlayPage : PageView
             else if (_stick) _scroll.ScrollToEnd();
             UpdateToBottom();
         };
+        _map = new(table);
         _composer = new(table, () =>
         {
             _stick = true;
@@ -243,6 +249,7 @@ public sealed class PlayPage : PageView
         _closed = true;
         _clock.Stop();
         _composer.Save();
+        _map.Closed();
         foreach (var (_, _, p) in _panels)
             if (p is NotesPanel np) np.Flush();
         _t.Changed -= Schedule;
@@ -277,20 +284,60 @@ public sealed class PlayPage : PageView
         var logHost = new Grid();
         logHost.Children.Add(_scroll);
         logHost.Children.Add(_toBottom);
+        _center.RowDefinitions.Add(new());
+        _center.RowDefinitions.Add(new());
+        Grid.SetRow(logHost, 1);
+        _center.Children.Add(_map.View);
+        _center.Children.Add(logHost);
 
         var talk = new DockPanel();
         DockPanel.SetDock(_searchBar, Dock.Top);
         talk.Children.Add(_searchBar);
+        DockPanel.SetDock(_viewBar, Dock.Top);
+        talk.Children.Add(_viewBar);
         var input = Pane(_composer.View, new(0, 1, 0, 0));
         DockPanel.SetDock(input, Dock.Bottom);
         talk.Children.Add(input);
-        talk.Children.Add(logHost);
+        talk.Children.Add(_center);
+        SetView("talk");
 
         Put(_banner, 0, 0, 3);
         Put(Pane(Ui.Scroll(_party), new(0, 1, 1, 0)), 1, 0);
         Put(new Border { Child = talk, BorderThickness = new(0, 1, 0, 0) }.Res(Border.BorderBrushProperty, "Line"), 1, 1);
         Put(Pane(side, new(1, 1, 0, 0)), 1, 2);
         return g;
+    }
+
+    /// <summary>中间区域：只看对话、只看地图，或上下并排。</summary>
+    private void SetView(string view)
+    {
+        _view = view;
+        _center.RowDefinitions[0].Height = view == "talk" ? new(0) : new(view == "both" ? 1.8 : 1, GridUnitType.Star);
+        _center.RowDefinitions[1].Height = view == "map" ? new(0) : new(1, GridUnitType.Star);
+        _map.View.Visibility = view == "talk" ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void UpdateMap(View v)
+    {
+        var id = v.State.ActiveMap;
+        // 新展开地图时自动显示；收起后回到对话
+        if (id != _lastMap)
+        {
+            if (id.Length > 0 && _view == "talk") SetView("both");
+            else if (id.Length == 0 && _host is null) SetView("talk");
+            (_lastMap, _bar) = (id, false);
+        }
+        if (!_bar)
+        {
+            _bar = true;
+            _viewBar.Content = id.Length == 0 && _host is null ? null : Ui.Segments([new("talk", "对话"), new("map", "地图"), new("both", "并排")], _view, x =>
+            {
+                SetView(x);
+                _map.Update();
+                if (_stick) _scroll.ScrollToEnd();
+            });
+        }
+        if (_view != "talk") _map.Update();
     }
 
     // ---------- 更新 ----------
@@ -318,6 +365,7 @@ public sealed class PlayPage : PageView
         UpdateBanner();
         UpdateLog(v);
         UpdateTail(v);
+        UpdateMap(v);
         _composer.Update(v);
         var seatSig = string.Join(',', v.State.Seats.Select(x => $"{x.Id}:{x.DisplayName}:{x.Control}"));
         var libSig = _host is null ? "" : $"{_host.Game.ModuleId}|{string.Join(',', _host.Game.BookIds)}|{_host.Game.House.Length}";
@@ -424,6 +472,7 @@ public sealed class PlayPage : PageView
             SummaryEvent or AssistantEvent or SeatEvent => false,
             StatusEvent s => s.Note.Length > 0,
             StashEvent s => s.Note.Length > 0,
+            MapEvent m => m.Note is not null,
             // 花费幸运后会再记一次，只显示后一次
             CheckEvent c => c.LuckSpent is > 0 || !checks[c.CheckId].Any(x => x.LuckSpent is > 0),
             _ => true,
@@ -544,13 +593,14 @@ public sealed class PlayPage : PageView
                 e.Result.Permanent ? "永久疯狂" : e.Result.Fumble ? "大失败" : e.Result.Success ? "稳住" : "动摇", e.Result.Success, e.Result.Fumble || e.Result.Permanent),
             StatusEvent e => Small(Ui.Text($"{Who(e.SeatId)}：{e.Note}", 13)),
             StashEvent e => Small(Ui.Text($"公共物品：{e.Note}", 13)),
+            MapEvent e => Small(Ui.Text(e.Note ?? "", 13)),
             ClueEvent e => Ui.Note(Ui.Col(2, Ui.Text($"发现线索　{e.Title}", 14, true), Ui.Text(e.Text).Story())),
             HandoutEvent e => HandoutCard(e),
             SceneEvent e => SceneLine(e),
             CombatEvent e => Small(Ui.Text(!string.IsNullOrEmpty(e.Note) ? e.Note : e.Combat is { } c ? $"战斗第 {c.Round} 轮，轮到 {c.Order[c.Turn].Name}" : "战斗结束", 13)),
             _ => Small(Ui.Text("", 13)),
         };
-        if (!ev.Vis.IsPublic)
+        if (!ev.Vis.IsPublic && ev is not MapEvent)
             body = Ui.Col(4, body, Ui.Row(Ui.Text(ev.Vis.IsKp ? "仅 KP 可见" : $"仅 {only} 可见", 12, color: "Mark"), shared ? Ui.Btn("收起", () => Reveal(ev.Id, false)) : null));
 
         // 鼠标移上来时显示复制与撤回按钮

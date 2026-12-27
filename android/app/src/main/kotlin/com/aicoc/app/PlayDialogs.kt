@@ -178,7 +178,7 @@ class GameSettingsScreen(app: AppModel, private val host: HostTable) : Screen(ap
                 Panel("名称与模型") {
                     Field("存档名称", name, max = 60) { name = it }
                     if (profs.isNotEmpty()) {
-                        for ((role, label) in listOf("kp" to "KP 模型", "player" to "AI 队友模型", "summary" to "摘要模型", "fallback" to "备用模型")) {
+                        for ((role, label) in listOf("kp" to "KP 模型", "player" to "AI 队友模型", "summary" to "摘要模型", "vision" to "读图模型", "fallback" to "备用模型")) {
                             Pick(label, modelOpts, models[role].orEmpty()) { v -> if (v.isEmpty()) models.remove(role) else models[role] = v }
                         }
                     }
@@ -322,6 +322,7 @@ class UsageScreen(app: AppModel, private val host: HostTable) : Screen(app) {
                             "kp" -> "KP"
                             "player" -> "队友"
                             "summary" -> "摘要"
+                            "vision" -> "读图"
                             else -> turn.role
                         }
                         val cache = if (turn.tokens.cacheRead > 0) "（缓存 %,d）".format(turn.tokens.cacheRead) else ""

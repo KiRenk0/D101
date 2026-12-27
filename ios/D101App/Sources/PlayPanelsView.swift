@@ -886,6 +886,7 @@ struct GameSettingsSheet: View {
     @State private var campaignId: String?
     @State private var kpModel = ""
     @State private var fallbackModel = ""
+    @State private var visionModel = ""
     @State private var house = ""
 
     var body: some View {
@@ -921,6 +922,10 @@ struct GameSettingsSheet: View {
                         Text("跟随默认").tag("")
                         ForEach(profiles) { p in Text(p.name).tag(p.id) }
                     }
+                    Picker("读图模型", selection: $visionModel) {
+                        Text("与 KP 相同").tag("")
+                        ForEach(profiles) { p in Text(p.name).tag(p.id) }
+                    }
                     Picker("备用模型", selection: $fallbackModel) {
                         Text("跟随默认").tag("")
                         ForEach(profiles) { p in Text(p.name).tag(p.id) }
@@ -944,6 +949,7 @@ struct GameSettingsSheet: View {
                         next.house = house
                         var models = next.models
                         if kpModel.isEmpty { models.removeValue(forKey: TurnRole.kp.rawValue) } else { models[TurnRole.kp.rawValue] = kpModel }
+                        if visionModel.isEmpty { models.removeValue(forKey: TurnRole.vision.rawValue) } else { models[TurnRole.vision.rawValue] = visionModel }
                         if fallbackModel.isEmpty { models.removeValue(forKey: "fallback") } else { models["fallback"] = fallbackModel }
                         next.models = models
                         do {
@@ -964,6 +970,7 @@ struct GameSettingsSheet: View {
                 campaignId = g.campaignId
                 kpModel = g.models[TurnRole.kp.rawValue] ?? ""
                 fallbackModel = g.models["fallback"] ?? ""
+                visionModel = g.models[TurnRole.vision.rawValue] ?? ""
                 house = g.house
             }
         }

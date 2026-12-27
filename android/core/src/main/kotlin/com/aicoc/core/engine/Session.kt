@@ -25,7 +25,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 
-enum class Role(val key: String) { Kp("kp"), Player("player"), Summary("summary") }
+/** Vision 用来读图，没有单独设置时用 KP 的模型 */
+enum class Role(val key: String) { Kp("kp"), Player("player"), Summary("summary"), Vision("vision") }
 
 /** @param private 只有 KP 能看到，如助理的回答 */
 @Serializable
@@ -52,6 +53,8 @@ class SessionOptions(
     val onProgress: (TurnProgress?) -> Unit = {},
     val system: RuleSystem = RuleSystem.Coc7,
     val campaign: Campaign? = null,
+    /** 把当前地图画成带坐标的图片（data: URL）。由界面提供，没有底图或做不到时返回空 */
+    val picture: (suspend (MapState) -> String?)? = null,
 )
 
 /** 一局游戏的回合流程。所有方法都在同一线程（界面线程）调用。 */
@@ -63,7 +66,7 @@ class Session(private val o: SessionOptions) {
     private var library = o.library
     private var house = o.house
     private var campaign = o.campaign
-    private fun tools(): List<ToolDef> = Actions.toolsFor(o.system, library.rules.isNotEmpty())
+    private fun tools(): List<ToolDef> = Actions.toolsFor(o.system, library.rules.isNotEmpty(), o.picture != null && state.board?.tiles?.isNotEmpty() == true)
     private fun lookupTools(): List<ToolDef> = tools().filter { it.name.startsWith("lookup_") }
 
     var log: List<GameEvent> = o.log
@@ -94,7 +97,14 @@ class Session(private val o: SessionOptions) {
         if (wrote) o.onChanged()
     }
 
-    private fun context(by: String = Seat.KP): ActionContext = ActionContext({ state }, { emit(it, by) }, o.rng, o.gates, { library.searchModule(it, 5) }, { library.searchLore(it, 5) }, o.system, { library.searchRules(it, 5) }, library.check, { update(by, it) })
+    private fun context(by: String = Seat.KP): ActionContext = ActionContext({ state }, { emit(it, by) }, o.rng, o.gates, { library.searchModule(it, 5) }, { library.searchLore(it, 5) }, o.system, { library.searchRules(it, 5) }, library.check, { update(by, it) }, ::lookMap)
+
+    /** 带着问题看一次底图。结果只交给 KP，不写进记录。 */
+    private suspend fun lookMap(question: String): String {
+        val board = state.board?.takeIf { it.tiles.isNotEmpty() }
+        val picture = board?.let { o.picture?.invoke(it) } ?: throw CocException("当前地图没有底图可看，请以地图文字说明为准")
+        return o.chat(Role.Vision, Prompts.lookMap(board, picture, question)) {}.text.trim().ifEmpty { throw CocException("读图模型没有回答，请以地图文字说明为准") }
+    }
 
     /** 开局后更换模组、故事书、规则书、战役或额外要求，下一轮起生效。 */
     fun updateConfig(library: Library, house: String, campaign: Campaign? = null) {
@@ -194,6 +204,9 @@ class Session(private val o: SessionOptions) {
         "combat" -> "更新战斗"
         "give_clue" -> "记录线索"
         "move_item" -> "整理物品"
+        "look_map" -> "看地图"
+        "draw_map" -> "画地图"
+        "move_token", "map_area", "map_door", "reveal_map", "switch_map" -> "更新地图"
         "set_scene" -> "切换场景"
         else -> "执行工具"
     }

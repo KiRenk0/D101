@@ -176,6 +176,7 @@ class SettingsScreen(app: AppModel) : Screen(app) {
             Triple("kp", "KP 与助理使用", "第一个接口"),
             Triple("player", "AI 调查员使用", "与 KP 相同"),
             Triple("summary", "前情摘要使用", "与 KP 相同"),
+            Triple("vision", "读地图图片使用", "与 KP 相同"),
             Triple("fallback", "备用接口", "不启用"),
         ))
             Pick(label, listOf("" to none) + all.map { it.id to it.name }, p.models[key].orEmpty()) { set(p.copy(models = if (it.isEmpty()) p.models - key else p.models + (key to it))) }

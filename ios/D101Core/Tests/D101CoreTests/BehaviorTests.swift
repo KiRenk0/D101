@@ -437,6 +437,69 @@ final class BehaviorTests: XCTestCase {
     }
 
     @MainActor
+    func testMapsHideWhatPlayersHaveNotSeen() async throws {
+        let (store, dir) = try makeStore()
+        defer { store.close(); try? FileManager.default.removeItem(at: dir) }
+        let secrets = MemorySecretStore()
+        let services = Services(store: store, secrets: secrets, llm: LlmClient(secrets: secrets))
+        try store.save(Game(id: "g-map", title: "地图", seats: [
+            Seat(id: Seat.kp, name: "KP", control: .local),
+            Seat(id: "p1", name: "甲", control: .local, character: Character.create(name: "林默")),
+        ]))
+        let table = try HostTable.open(services: services, gameId: "g-map")
+        func run(_ name: String, _ json: String, by: String = Seat.kp) async throws -> String {
+            guard case .object(let args) = try JsonValue.parse(json) else { return "" }
+            return try await table.session.act(name: name, args: args, by: by)
+        }
+        func sent(_ after: Int = 0) -> [GameEvent] { Privacy.logForDevice(table.session.log, viewer: "p1", after: after) }
+        func player() -> MapState? { GameLog.replay(base: [], log: sent()).board }
+
+        _ = try await run("draw_map", """
+        {"title":"地窖","width":"8","height":4,"rooms":[{"name":"前厅","from":"A1","to":"D4"},{"name":"SECRET_ROOM","from":"E1","to":"H4"}],
+         "doors":[{"at":"D2","side":"e"}],"labels":[{"at":"G3","text":"SECRET_LABEL","secret":true}],
+         "tokens":[{"name":"林默","at":"A2"},{"name":"食尸鬼","at":"F2"}]}
+        """)
+        let first = try JsonCodec.encodeString(sent())
+        for word in ["SECRET_ROOM", "SECRET_LABEL", "食尸鬼"] { XCTAssertFalse(first.contains(word), word) }
+        XCTAssertEqual(player()?.map.rows[0], "....????")
+
+        // 底图只给已探索的格子；撤回后再揭开会重新发送
+        var tiles: [String: JsonValue] = [:]
+        for y in 0..<4 {
+            for x in 0..<8 { tiles[Cell(x, y).description] = .string("T\(x)_\(y)") }
+        }
+        let map = try XCTUnwrap(table.session.state.board?.map)
+        _ = try await table.session.act(name: "edit_map", args: ["map": try JsonValue.from(map), "tiles": .object(tiles), "tile_head": .string("HEAD")])
+        XCTAssertEqual(player()?.tiles["A1"], "T0_0")
+        XCTAssertNil(player()?.tiles["F2"])
+        let seq = table.session.state.lastSeq
+        let open = "{\"at\":\"D2\",\"side\":\"e\",\"open\":true}"
+        _ = try await run("map_door", open)
+        XCTAssertEqual(player()?.tokens.contains { $0.name == "食尸鬼" }, true)
+        try await table.session.retractFrom(seq: seq + 1)
+        XCTAssertNil(player()?.tiles["F2"])
+        _ = try await run("map_door", open)
+        XCTAssertEqual(player()?.tiles["F2"], "T5_1")
+
+        // 战斗中按移动力走：MOV 8 每轮 40 码，每格 2 码，共 20 格
+        _ = try await run("combat", "{\"action\":\"start\",\"npcs\":[{\"name\":\"食尸鬼\",\"dex\":1,\"hp\":8}]}")
+        try await table.stepToken(seatId: "p1", to: "C2")
+        let token = try XCTUnwrap(table.session.state.board?.token("p1"))
+        XCTAssertEqual(token.at, Cell(2, 1))
+        XCTAssertEqual(token.moved, 2)
+        do {
+            try await table.stepToken(seatId: "p1", to: "F2")
+            XCTFail("不能走到敌人所在的格子")
+        } catch is CocError {}
+
+        let msgs: [GuestMsg] = [.token(to: "C5"), .point(at: "A1")]
+        for m in msgs { XCTAssertEqual(try JsonCodec.decode(GuestMsg.self, from: try JsonCodec.encodeString(m)), m) }
+        let (draft, notes) = try Prompts.parseMap("好的：{\"rooms\":[{\"name\":\"厅\",\"from\":\"A1\",\"to\":\"C3\"}],\"doors\":[{\"at\":\"C2\",\"side\":\"e\"}],\"labels\":[{\"at\":\"Z9\",\"text\":\"x\"}]}", width: 6, height: 4)
+        XCTAssertEqual(draft.areas.map(\.name), ["厅"])
+        XCTAssertEqual(notes.count, 1)
+    }
+
+    @MainActor
     func testSeatManagementManualPatchAndCampaignDraft() async throws {
         let (store, dir) = try makeStore()
         defer { store.close(); try? FileManager.default.removeItem(at: dir) }

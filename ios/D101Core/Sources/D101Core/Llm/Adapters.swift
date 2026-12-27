@@ -64,8 +64,13 @@ private enum OpenAiAdapter {
         }
         for m in r.messages {
             switch m {
-            case .user(let content):
-                messages.append(.object(["role": .string("user"), "content": .string(content)]))
+            case .user(let content, let images):
+                let pictures = ChatMessage.split(images).map { p -> JsonValue in
+                    .object(["type": .string("image_url"), "image_url": .object(["url": .string("data:\(p.mime);base64,\(p.data)")])])
+                }
+                // 没有图片时仍发纯文字，有些兼容接口不认识数组写法
+                let body: JsonValue = pictures.isEmpty ? .string(content) : .array(pictures + [.object(["type": .string("text"), "text": .string(content)])])
+                messages.append(.object(["role": .string("user"), "content": body]))
             case .tool(let callId, _, let content, _):
                 messages.append(.object(["role": .string("tool"), "tool_call_id": .string(callId), "content": .string(content)]))
             case .assistant(let content, let calls, let native):
@@ -233,8 +238,11 @@ private enum AnthropicAdapter {
         var converted: [(String, [JsonValue])] = []
         for m in r.messages {
             switch m {
-            case .user(let content):
-                converted.append(("user", [textBlock(content.isEmpty ? blankFallback : content)]))
+            case .user(let content, let images):
+                let pictures = ChatMessage.split(images).map { p -> JsonValue in
+                    .object(["type": .string("image"), "source": .object(["type": .string("base64"), "media_type": .string(p.mime), "data": .string(p.data)])])
+                }
+                converted.append(("user", pictures + [textBlock(content.isEmpty ? blankFallback : content)]))
             case .tool(let callId, _, let content, let isError):
                 var obj: [String: JsonValue] = [
                     "type": .string("tool_result"),
@@ -423,8 +431,11 @@ private enum GeminiAdapter {
         var items: [(String, [JsonValue])] = []
         for m in r.messages {
             switch m {
-            case .user(let content):
-                items.append(("user", [.object(["text": .string(content.isEmpty ? blankFallback : content)])]))
+            case .user(let content, let images):
+                let pictures = ChatMessage.split(images).map { p -> JsonValue in
+                    .object(["inlineData": .object(["mimeType": .string(p.mime), "data": .string(p.data)])])
+                }
+                items.append(("user", pictures + [.object(["text": .string(content.isEmpty ? blankFallback : content)])]))
             case .tool(_, let name, let content, _):
                 items.append(("user", [.object([
                     "functionResponse": .object([

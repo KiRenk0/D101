@@ -68,7 +68,14 @@ internal sealed class OpenAiAdapter : Adapter
             switch (m)
             {
                 case UserMessage u:
-                    messages.Add(new JsonObject { ["role"] = "user", ["content"] = u.Content });
+                    // 没有图片时仍发纯文字，有些兼容接口不认识数组写法
+                    messages.Add(new JsonObject
+                    {
+                        ["role"] = "user",
+                        ["content"] = u.Pictures.Any()
+                            ? new JsonArray([.. u.Pictures.Select(x => new JsonObject { ["type"] = "image_url", ["image_url"] = new JsonObject { ["url"] = $"data:{x.Mime};base64,{x.Data}" } }), new JsonObject { ["type"] = "text", ["text"] = u.Content }])
+                            : u.Content,
+                    });
                     break;
                 case ToolMessage t:
                     messages.Add(new JsonObject { ["role"] = "tool", ["tool_call_id"] = t.CallId, ["content"] = t.Content });
@@ -212,7 +219,8 @@ internal sealed class AnthropicAdapter : Adapter
         {
             switch (m)
             {
-                case UserMessage u: return ("user", [Text(u.Content.Length > 0 ? u.Content : Blank)]);
+                case UserMessage u:
+                    return ("user", [.. u.Pictures.Select(x => new JsonObject { ["type"] = "image", ["source"] = new JsonObject { ["type"] = "base64", ["media_type"] = x.Mime, ["data"] = x.Data } }), Text(u.Content.Length > 0 ? u.Content : Blank)]);
                 case ToolMessage t:
                     var result = new JsonObject { ["type"] = "tool_result", ["tool_use_id"] = t.CallId, ["content"] = t.Content };
                     if (t.IsError) result["is_error"] = true;
@@ -380,7 +388,8 @@ internal sealed class GeminiAdapter : Adapter
         {
             switch (m)
             {
-                case UserMessage u: return ("user", [Text(u.Content.Length > 0 ? u.Content : Blank)]);
+                case UserMessage u:
+                    return ("user", [.. u.Pictures.Select(x => new JsonObject { ["inlineData"] = new JsonObject { ["mimeType"] = x.Mime, ["data"] = x.Data } }), Text(u.Content.Length > 0 ? u.Content : Blank)]);
                 case ToolMessage t:
                     return ("user", [new JsonObject { ["functionResponse"] = new JsonObject { ["name"] = t.Name, ["response"] = new JsonObject { [t.IsError ? "error" : "result"] = t.Content } } }]);
                 case AssistantMessage a:

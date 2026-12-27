@@ -103,7 +103,7 @@ import okhttp3.OkHttpClient
 import java.io.File
 
 open class AicocApp : Application() {
-    val services: Services by lazy(::createServices)
+    val services: Services by lazy { createServices().also { it.drawPicture = MapImages::picture } }
 
     val updater: Updater by lazy { Updater(updateHttp(), services.store, packageManager.getPackageInfo(packageName, 0).versionName.orEmpty(), File(cacheDir, "update")) }
 

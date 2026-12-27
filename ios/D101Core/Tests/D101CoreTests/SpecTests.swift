@@ -43,6 +43,14 @@ final class SpecTests: XCTestCase {
         .object(["result": try enc(t), "text": .string(RpgRules.describe(t))])
     }
 
+    private func grid(_ x: JsonValue) throws -> MapGrid { MapGrid(try at(x, "map", as: BattleMap.self)) }
+    private func spot(_ x: JsonValue, _ key: String) throws -> Cell { try Cell.parse(try at(x, key, as: String.self)) }
+    private func spots(_ x: JsonValue, _ key: String) throws -> Set<Cell> {
+        let list: [String] = try opt(x, key) ?? []
+        return Set(try list.map { try Cell.parse($0) })
+    }
+    private func named(_ cells: [Cell]) -> JsonValue { .array(cells.map { .string($0.description) }) }
+
     private func cell(_ e: JsonValue) -> SheetCell {
         switch e {
         case .object: return .merged
@@ -343,6 +351,23 @@ final class SpecTests: XCTestCase {
                 "dice": lib.check.map { .string($0.dice) } ?? .null,
             ])
 
+        case "mapCell":
+            let c = try Cell.parse(x.stringValue ?? "")
+            return .object(["x": .number(Double(c.x)), "y": .number(Double(c.y)), "name": .string(c.description)])
+        case "mapDistance":
+            return .number(Double(MapGrid.distance(try spot(x, "a"), try spot(x, "b"), intVal(x, "sizeA", fallback: 1), intVal(x, "sizeB", fallback: 1))))
+        case "mapPath":
+            guard let p = try grid(x).path(try spot(x, "from"), try spot(x, "to"), size: intVal(x, "size", fallback: 1), blocked: try spots(x, "blocked"), occupied: try spots(x, "occupied")) else { return .null }
+            return .object(["cost": .number(Double(p.cost)), "cells": named(p.cells)])
+        case "mapReach":
+            return named(try grid(x).reach(try spot(x, "from"), intVal(x, "budget"), size: intVal(x, "size", fallback: 1), blocked: try spots(x, "blocked"), occupied: try spots(x, "occupied")))
+        case "mapSees": return .bool(try grid(x).sees(try spot(x, "a"), try spot(x, "b")))
+        case "mapView": return named(try grid(x).view(try spot(x, "at"), size: intVal(x, "size", fallback: 1), range: try opt(x, "range")))
+        case "mapArea":
+            let toward: String? = try opt(x, "toward")
+            return named(try grid(x).area(try at(x, "shape"), try spot(x, "origin"), intVal(x, "length"), toward: try toward.map { try Cell.parse($0) }))
+        case "mapPlan": return try enc(try MapPlan(x).build())
+
         case "replay":
             let seats: [Seat] = try at(x, "seats")
             let log: [GameEvent] = try at(x, "log")
@@ -484,4 +509,5 @@ final class SpecTests: XCTestCase {
     func testUpdate() throws { try matches("update") }
     func testIdeas() throws { try matches("ideas") }
     func testBag() throws { try matches("bag") }
+    func testMap() throws { try matches("map") }
 }

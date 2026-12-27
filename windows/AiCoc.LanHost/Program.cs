@@ -14,6 +14,7 @@ using AiCoc.Tests;
 // 用法：dotnet AiCoc.LanHost.dll <数据目录> [控制端口=38990] [房间端口=38917] [规则=Coc7]
 //   GET  /state    房间码、座位、日志、模型接口收到的请求
 //   GET  /advance  房主让 KP 推进
+//   POST /act/动作名  以 KP 身份执行一个动作，正文为 JSON 参数
 //   GET  /close    关闭房间        GET /open  重新开房
 //   GET  /backup   导出全部备份    POST /import  导入备份
 //   POST /v1/chat/completions、GET /v1/models  模拟的 OpenAI 兼容接口
@@ -130,6 +131,9 @@ async Task Handle(HttpListenerContext c)
             }, new JsonSerializerOptions(AiCoc.Core.Json.Options) { WriteIndented = true }))));
             break;
         case "/advance": await Do(c, table.Advance); break;
+        case var p when p.StartsWith("/act/", StringComparison.Ordinal):
+            await Write(c, Encoding.UTF8.GetBytes(await pump.Call(() => table.Session.Act(p[5..], (System.Text.Json.Nodes.JsonObject)System.Text.Json.Nodes.JsonNode.Parse(body)!))));
+            break;
         case "/close": await Do(c, table.CloseRoom); break;
         case "/open":
             await Do(c, () =>

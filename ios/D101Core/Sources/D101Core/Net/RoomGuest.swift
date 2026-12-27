@@ -44,6 +44,8 @@ public final class RoomGuest: ObservableObject {
     public var onFailed: ((String) -> Void)?
     public var onToken: ((String) -> Void)?
     public var onChanged: (() -> Void)?
+    /// 有人在地图上指了某个格子：名字和坐标
+    public var onPoint: ((String, String) -> Void)?
 
     private var ws: URLSessionWebSocketTask?
     private var session: URLSession?
@@ -76,6 +78,8 @@ public final class RoomGuest: ObservableObject {
                     return
                 }
                 let task = s.webSocketTask(with: url)
+                // 默认只收 1 MB，带图片手书或地图底图的消息会超过
+                task.maximumMessageSize = 32 * 1024 * 1024
                 self.ws = task
                 task.resume()
                 let lastSeq = self.log.last?.seq ?? 0
@@ -170,6 +174,8 @@ public final class RoomGuest: ObservableObject {
             gates = gates.filter { $0.id != id }
         case .error(let text):
             onFailed?(text)
+        case .point(let name, let at):
+            onPoint?(name, at)
         }
         onChanged?()
     }

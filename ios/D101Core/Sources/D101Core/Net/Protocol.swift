@@ -1,6 +1,6 @@
 import Foundation
 
-public let roomProtocolVersion = 5
+public let roomProtocolVersion = 6
 
 public struct CheckExtra: Codable, Equatable, Sendable {
     public var advantage: Int
@@ -136,9 +136,13 @@ public enum GuestMsg: Codable, Equatable, Sendable {
     case spectate
     case ready(Bool)
     case item(ItemMsg)
+    /// 移动自己的棋子，由房主检查路线和移动力
+    case token(to: String)
+    /// 在地图上指一下某个格子
+    case point(at: String)
 
     private enum Keys: String, CodingKey {
-        case t, v, code, name, token, lastSeq, seatId, character, channel, text, secret, skill, extra, expr, checkId, how, id, ok, ready
+        case t, v, code, name, token, lastSeq, seatId, character, channel, text, secret, skill, extra, expr, checkId, how, id, ok, ready, to, at
     }
 
     public init(from decoder: Decoder) throws {
@@ -173,6 +177,10 @@ public enum GuestMsg: Codable, Equatable, Sendable {
             self = .ready(try c.decode(Bool.self, forKey: .ready))
         case "item":
             self = .item(try ItemMsg(from: decoder))
+        case "token":
+            self = .token(to: try c.decode(String.self, forKey: .to))
+        case "point":
+            self = .point(at: try c.decode(String.self, forKey: .at))
         default:
             throw DecodingError.dataCorruptedError(forKey: .t, in: c, debugDescription: "未知的 GuestMsg 类型：\(t)")
         }
@@ -205,6 +213,10 @@ public enum GuestMsg: Codable, Equatable, Sendable {
         case .item(let m):
             try c.encode("item", forKey: .t)
             try m.encode(to: encoder)
+        case .token(let to):
+            try c.encode("token", forKey: .t); try c.encode(to, forKey: .to)
+        case .point(let at):
+            try c.encode("point", forKey: .t); try c.encode(at, forKey: .at)
         }
     }
 }
@@ -220,10 +232,12 @@ public enum HostMsg: Codable, Equatable, Sendable {
     case gate(GateInfo)
     case gateDone(id: String)
     case ready([String])
+    /// 有人在地图上指了某个格子，只显示几秒
+    case point(name: String, at: String)
     case error(text: String)
 
     private enum Keys: String, CodingKey {
-        case t, reason, title, seats, system, seatId, token, from, events, busy, check, ready, draft, gate, id, text
+        case t, reason, title, seats, system, seatId, token, from, events, busy, check, ready, draft, gate, id, text, name, at
     }
 
     public init(from decoder: Decoder) throws {
@@ -257,6 +271,7 @@ public enum HostMsg: Codable, Equatable, Sendable {
         case "gate": self = .gate(try c.decode(GateInfo.self, forKey: .gate))
         case "gateDone": self = .gateDone(id: try c.decode(String.self, forKey: .id))
         case "ready": self = .ready(try c.decode([String].self, forKey: .ready))
+        case "point": self = .point(name: try c.decode(String.self, forKey: .name), at: try c.decode(String.self, forKey: .at))
         case "error": self = .error(text: try c.decode(String.self, forKey: .text))
         default:
             throw DecodingError.dataCorruptedError(forKey: .t, in: c, debugDescription: "未知的 HostMsg 类型：\(t)")
@@ -281,6 +296,7 @@ public enum HostMsg: Codable, Equatable, Sendable {
         case .gate(let g): try c.encode("gate", forKey: .t); try c.encode(g, forKey: .gate)
         case .gateDone(let id): try c.encode("gateDone", forKey: .t); try c.encode(id, forKey: .id)
         case .ready(let r): try c.encode("ready", forKey: .t); try c.encode(r, forKey: .ready)
+        case .point(let name, let at): try c.encode("point", forKey: .t); try c.encode(name, forKey: .name); try c.encode(at, forKey: .at)
         case .error(let text): try c.encode("error", forKey: .t); try c.encode(text, forKey: .text)
         }
     }

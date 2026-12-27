@@ -68,7 +68,20 @@ internal object OpenAiAdapter : Adapter() {
             })
             if (r.system.isNotEmpty()) say("system", r.system)
             for (m in r.messages) when (m) {
-                is UserMessage -> say("user", m.content)
+                // 没有图片时仍发纯文字，有些兼容接口不认识数组写法
+                is UserMessage -> if (m.pictures.isEmpty()) say("user", m.content) else add(buildJsonObject {
+                    put("role", "user")
+                    put("content", buildJsonArray {
+                        for ((mime, data) in m.pictures) add(buildJsonObject {
+                            put("type", "image_url")
+                            put("image_url", buildJsonObject { put("url", "data:$mime;base64,$data") })
+                        })
+                        add(buildJsonObject {
+                            put("type", "text")
+                            put("text", m.content)
+                        })
+                    })
+                })
                 is ToolMessage -> add(buildJsonObject {
                     put("role", "tool")
                     put("tool_call_id", m.callId)
@@ -212,7 +225,16 @@ internal object AnthropicAdapter : Adapter() {
     override fun build(p: LlmProfile, key: String?, r: ChatRequest): WireRequest {
         val converted = r.messages.map { m ->
             when (m) {
-                is UserMessage -> "user" to listOf(text(m.content.ifEmpty { BLANK }))
+                is UserMessage -> "user" to m.pictures.map { (mime, data) ->
+                    buildJsonObject {
+                        put("type", "image")
+                        put("source", buildJsonObject {
+                            put("type", "base64")
+                            put("media_type", mime)
+                            put("data", data)
+                        })
+                    }
+                } + text(m.content.ifEmpty { BLANK })
                 is ToolMessage -> "user" to listOf(buildJsonObject {
                     put("type", "tool_result")
                     put("tool_use_id", m.callId)
@@ -395,7 +417,14 @@ internal object GeminiAdapter : Adapter() {
     override fun build(p: LlmProfile, key: String?, r: ChatRequest): WireRequest {
         val contents = merge(r.messages.map { m ->
             when (m) {
-                is UserMessage -> "user" to listOf(text(m.content.ifEmpty { BLANK }))
+                is UserMessage -> "user" to m.pictures.map { (mime, data) ->
+                    buildJsonObject {
+                        put("inlineData", buildJsonObject {
+                            put("mimeType", mime)
+                            put("data", data)
+                        })
+                    }
+                } + text(m.content.ifEmpty { BLANK })
                 is ToolMessage -> "user" to listOf(buildJsonObject {
                     put("functionResponse", buildJsonObject {
                         put("name", m.name)

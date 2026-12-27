@@ -91,6 +91,15 @@ public partial class SpecTests
         ["bagMerge"] = (x, _) => Backpack.Merge(Get<List<BagItem>>(x, "latest"), Get<List<BagItem>>(x, "before"), Get<List<BagItem>>(x, "now")),
         ["bagPatch"] = (x, _) => Get<StatusPatch>(x, "set").Apply(Get<Status>(x, "status")),
 
+        ["mapCell"] = (x, _) => AiCoc.Core.Cell.Parse(x.GetString()!) is var c ? new { c.X, c.Y, Name = c.ToString() } : null,
+        ["mapDistance"] = (x, _) => MapGrid.Distance(At(x, "a"), At(x, "b"), Int(x, "sizeA", 1), Int(x, "sizeB", 1)),
+        ["mapPath"] = (x, _) => Map(x).Path(At(x, "from"), At(x, "to"), Int(x, "size", 1), Set(x, "blocked"), Set(x, "occupied")) is { } p ? new { p.Cost, Cells = Names(p.Cells) } : null,
+        ["mapReach"] = (x, _) => Names(Map(x).Reach(At(x, "from"), Int(x, "budget"), Int(x, "size", 1), Set(x, "blocked"), Set(x, "occupied"))),
+        ["mapSees"] = (x, _) => Map(x).Sees(At(x, "a"), At(x, "b")),
+        ["mapView"] = (x, _) => Names(Map(x).View(At(x, "at"), Int(x, "size", 1), Opt<int?>(x, "range"))),
+        ["mapArea"] = (x, _) => Names(Map(x).Area(Get<string>(x, "shape"), At(x, "origin"), Int(x, "length"), x.TryGetProperty("toward", out var t) ? At(x, "toward") : null)),
+        ["mapPlan"] = (x, _) => Get<MapPlan>(x).Build(),
+
         ["rollAttrs"] = (_, r) => Chargen.RollAttrs(r),
         ["rollLuck"] = (x, r) => Chargen.RollLuck(x.GetInt32(), r),
         ["checkPointBuy"] = (x, _) => Chargen.CheckPointBuy(Get<Attrs>(x)),
@@ -177,6 +186,10 @@ public partial class SpecTests
         ["logFor"] = (x, _) => GameLog.ForDevice(Get<List<GameEvent>>(x, "log"), Get<string>(x, "viewer"), Int(x, "after")),
     };
 
+    private static MapGrid Map(JsonElement x) => new(Get<BattleMap>(x, "map"));
+    private static AiCoc.Core.Cell At(JsonElement x, string key) => AiCoc.Core.Cell.Parse(Get<string>(x, key));
+    private static HashSet<AiCoc.Core.Cell>? Set(JsonElement x, string key) => Opt<string[]>(x, key)?.Select(AiCoc.Core.Cell.Parse).ToHashSet();
+    private static IEnumerable<string> Names(IEnumerable<AiCoc.Core.Cell> cells) => cells.Select(c => c.ToString());
     private static string Text(JsonElement e, string key) => e.TryGetProperty(key, out var v) ? v.GetString()! : "";
     private static object Shown(TestResult r) => new { Result = r, Text = RpgRules.Describe(r) };
 
@@ -202,6 +215,7 @@ public partial class SpecTests
     [InlineData("ideas")]
     [InlineData("rpg")]
     [InlineData("bag")]
+    [InlineData("map")]
     public void Matches(string file)
     {
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "spec", $"{file}.json")));

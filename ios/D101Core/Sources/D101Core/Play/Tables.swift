@@ -124,6 +124,8 @@ public final class Services: ObservableObject {
     public let secrets: SecretStore
     public let llm: LlmClient
     @Published public private(set) var prefs: Prefs
+    /// 把地图画成带坐标的图片，由界面提供
+    public var drawPicture: ((MapState) async -> String?)?
 
     public init(store: Store, secrets: SecretStore, llm: LlmClient) {
         self.store = store
@@ -184,6 +186,13 @@ public final class Services: ObservableObject {
     }
 }
 
+/// 有人在地图上指了某个格子。id 每次不同，连续指同一格也能分辨。
+public struct MapPoint: Equatable, Sendable {
+    public let id: Int
+    public let name: String
+    public let cell: Cell
+}
+
 /// 跑团界面统一抽象（不区分本机主持与加入房间）。
 @MainActor
 public protocol GameTable: AnyObject {
@@ -219,6 +228,12 @@ public protocol GameTable: AnyObject {
     func advance() async throws
     /// 整理物品，含义同 move_item 动作。add、discard 和改名改数量只有房主能用。
     func item(seatId: String, _ m: ItemMsg) async throws
+    /// 移动自己的棋子
+    func stepToken(seatId: String, to: String) async throws
+    /// 在地图上指一下某个格子，只显示几秒，不写进记录
+    func point(at: String) throws
+    /// 有人刚指过的格子
+    var pointed: MapPoint? { get }
     func answer(gateId: String, ok: Bool)
     func close()
 }
@@ -236,6 +251,7 @@ public final class HostTable: ObservableObject, GameTable, Gates {
     @Published public private(set) var progress: TurnProgress?
     @Published public private(set) var lastError: TurnError?
     @Published public var noticeText: String?
+    @Published public private(set) var pointed: MapPoint?
     @Published public private(set) var joins: [JoinRequest] = []
     @Published public private(set) var roomRevision: Int = 0
 
@@ -309,7 +325,8 @@ public final class HostTable: ObservableObject, GameTable, Gates {
                 }
             },
             system: game.system,
-            campaignContext: campaign?.toContext() ?? ""
+            campaignContext: campaign?.toContext() ?? "",
+            picture: { [weak self] s in await self?.services.drawPicture?(s) }
         ))
     }
 
@@ -427,7 +444,9 @@ public final class HostTable: ObservableObject, GameTable, Gates {
             }
             return copy
         }
-        return TableView(log: visible, state: GameLog.replay(base: game.seats, log: visible))
+        let maps = MapFog.party(log)
+        let all = maps.isEmpty ? visible : (visible + maps).sorted { $0.seq < $1.seq }
+        return TableView(log: all, state: GameLog.replay(base: game.seats, log: all))
     }
 
     public var unsent: Unsent? {
@@ -552,7 +571,7 @@ public final class HostTable: ObservableObject, GameTable, Gates {
             onTurnFinished?(game.title)
         }
         do {
-            for r in [TurnRole.kp, .player, .summary] {
+            for r in [TurnRole.kp, .player, .summary, .vision] {
                 let p = try services.profileFor(r, game: game)
                 limits[r] = Limits(context: p.contextTokens, output: min(p.maxTokens, p.contextTokens / 3))
             }
@@ -889,6 +908,39 @@ public final class HostTable: ObservableObject, GameTable, Gates {
         try await session.act(name: "move_item", args: m.toArgs(seatId: seatId), by: seatId)
     }
 
+    public func stepToken(seatId: String, to: String) async throws {
+        try await session.act(name: "step_token", args: ["character": .string(seatId), "to": .string(to)], by: seatId)
+    }
+
+    public func point(at: String) throws {
+        let name = isKp ? "KP" : session.state.seats.first { mine.contains($0.id) }?.displayName
+        try show(name ?? title, at)
+    }
+
+    private func show(_ name: String, _ at: String) throws {
+        pointed = MapPoint(id: (pointed?.id ?? 0) + 1, name: name, cell: try Cell.parse(at))
+        roomHost?.point(name: name, at: at)
+    }
+
+    /// 让模型把地图图片整理成格子，结果由用户核对后再保存。
+    /// - Parameter picture: 已经叠好坐标网格的图片
+    /// - Returns: 草稿，以及跳过了哪些写错的内容
+    public func readMap(picture: String, width: Int, height: Int) async throws -> (BattleMap, [String]) {
+        defer { flushUsage() }
+        do {
+            let res = try await services.chatTracked(
+                .vision, request: Prompts.readMap(picture: picture, width: width, height: height), game: game,
+                onText: { _ in }, onThinking: {}, onFallback: { _, _, _ in },
+                onUsed: { profile, tokens in
+                    if let tokens, !tokens.isEmpty { self.pendingUsage.append((TurnRole.vision.rawValue, profile, tokens)) }
+                }
+            )
+            return try Prompts.parseMap(res.text, width: width, height: height)
+        } catch let e as LlmError where e.kind == .request {
+            throw CocError("\(e.message)\n如果这个模型不支持图片，请在“本局设置”里另选一个读图模型，或手动画墙和标注。")
+        }
+    }
+
     private func guestAct(seatId: String, msg: GuestMsg) async throws {
         switch msg {
         case .item(let m):
@@ -900,6 +952,10 @@ public final class HostTable: ObservableObject, GameTable, Gates {
                 next.detail = d
             }
             try await item(seatId: seatId, next)
+        case .token(let to):
+            try await stepToken(seatId: seatId, to: to)
+        case .point(let at):
+            try show(session.state.seat(seatId)?.displayName ?? "", at)
         case .say(let ch, let text, let secret):
             try await say(seatId: seatId, channel: ch, text: text, secret: secret)
         case .check(let skill, let extra):
@@ -1117,6 +1173,7 @@ public final class HostTable: ObservableObject, GameTable, Gates {
 public final class GuestTable: ObservableObject, GameTable {
     @Published public private(set) var version: Int = 0
     @Published public var noticeText: String?
+    @Published public private(set) var pointed: MapPoint?
 
     public let guest: RoomGuest
     private let services: Services
@@ -1136,6 +1193,10 @@ public final class GuestTable: ObservableObject, GameTable {
             self?.services.store.setSetting("lastRoom", saved)
         }
         self.guest.onChanged = { [weak self] in self?.refresh() }
+        self.guest.onPoint = { [weak self] name, at in
+            guard let self, let cell = try? Cell.parse(at) else { return }
+            self.pointed = MapPoint(id: (self.pointed?.id ?? 0) + 1, name: name, cell: cell)
+        }
     }
 
     private func refresh() {
@@ -1211,6 +1272,8 @@ public final class GuestTable: ObservableObject, GameTable {
     public func push(checkId: String, how: String) async throws { try guest.act(.push(checkId: checkId, how: how)) }
     public func advance() async throws { try guest.act(.advance) }
     public func item(seatId: String, _ m: ItemMsg) async throws { try guest.act(.item(m)) }
+    public func stepToken(seatId: String, to: String) async throws { try guest.act(.token(to: to)) }
+    public func point(at: String) throws { try guest.act(.point(at: at)) }
     public func answer(gateId: String, ok: Bool) { try? guest.answer(id: gateId, ok: ok) }
     public func close() { guest.close() }
 }

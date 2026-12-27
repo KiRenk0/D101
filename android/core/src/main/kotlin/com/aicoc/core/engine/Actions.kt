@@ -31,10 +31,13 @@ class ActionContext(
     val check: RuleSheet? = null,
     /** 按写入那一刻的状态生成事件，用于不能被别人的操作打断的修改 */
     val update: suspend ((GameState) -> List<GameEvent>) -> Unit = { emit(it(state())) },
+    /** 带着问题看当前地图的底图 */
+    val lookMap: (suspend (String) -> String)? = null,
 )
 
 /** 读取并校验动作参数。模型常把数字写成字符串，这里一并接受。 */
 internal class Args(private val o: JsonObject) {
+    val raw: JsonObject get() = o
     private fun bad(key: String, why: String) = CocException("参数不正确：$key $why")
     private fun raw(key: String) = o[key].takeUnless { it is JsonNull }
     fun has(key: String): Boolean = raw(key) != null
@@ -98,8 +101,11 @@ object Actions {
     val tools: List<ToolDef> by lazy { json.decodeFromString(GameData.text("tools.json")) }
     private val rulesTool: ToolDef by lazy { json.decodeFromString(GameData.text("tool-rules.json")) }
 
-    /** @param rules 本局选用了规则书，另给查阅工具 */
-    fun toolsFor(s: RuleSystem, rules: Boolean = false): List<ToolDef> = (if (s == RuleSystem.Coc7) tools else RpgActions.tools.getValue(s)) + if (rules) listOf(rulesTool) else emptyList()
+    /**
+     * @param rules 本局选用了规则书，另给查阅工具
+     * @param picture 当前地图有底图，另给看图工具
+     */
+    fun toolsFor(s: RuleSystem, rules: Boolean = false, picture: Boolean = false): List<ToolDef> = (if (s == RuleSystem.Coc7) tools else RpgActions.tools.getValue(s)) + (if (rules) listOf(rulesTool) else emptyList()) + if (picture) listOf(MapActions.lookTool) else emptyList()
     private val shared = setOf("roll_dice", "give_clue", "set_scene", "whisper", "combat", "move_item", "lookup_module", "lookup_lore", "lookup_rules")
     private val noTick = setOf(Skills.CREDIT, Skills.MYTHOS)
 
@@ -299,6 +305,19 @@ object Actions {
     /** 执行一个动作，返回给 AI 看的结果。参数或规则不允许时抛出 CocException。 */
     suspend fun run(ctx: ActionContext, name: String, args: JsonObject): String {
         val a = Args(args)
+        if (name in MapActions.names) return MapActions.run(ctx, name, a)
+        if (name != "attack" && name != "npc_attack") return runRules(ctx, name, a)
+        // 攻击照规则结算，再附上地图上的距离。以攻击前的位置为准；参数不对时由动作本身报错
+        val hint = try {
+            val who = findSeat(ctx.state(), a.str(if (ctx.system == RuleSystem.Coc7) "investigator" else "character"))
+            MapActions.hint(ctx.state(), who.displayName, a.str(if (name == "attack") "target" else "npc"))
+        } catch (_: CocException) {
+            ""
+        }
+        return runRules(ctx, name, a) + hint
+    }
+
+    private suspend fun runRules(ctx: ActionContext, name: String, a: Args): String {
         if (ctx.system != RuleSystem.Coc7 && name !in shared) return RpgActions.run(ctx, name, a)
         return when (name) {
             "request_check" -> ctx.requestCheck(a)
@@ -712,14 +731,18 @@ object Actions {
                 if (system != RuleSystem.Coc7) {
                     val rolled = RpgActions.initiative(this, a)
                     if (rolled.isEmpty()) throw CocException("没有可以参战的角色")
-                    emit(listOf(CombatEvent(Combat(1, 0, rolled))))
-                    return "第 1 轮，先攻顺序：${rolled.joinToString(" → ") { "${it.name}(${it.dex})" }}。现在轮到 ${rolled[0].name}"
+                    val fight = Combat(1, 0, rolled)
+                    val spots = MapActions.placeFighters(s, fight)
+                    emit(listOfNotNull(CombatEvent(fight), spots?.first))
+                    return "第 1 轮，先攻顺序：${rolled.joinToString(" → ") { "${it.name}(${it.dex})" }}。现在轮到 ${rolled[0].name}${spots?.second.orEmpty()}"
                 }
                 val npcs = a.objects("npcs").mapIndexed { i, n -> makeNpc(system, "npc$i", n, n.int("dex", 0, 999)) }
                 val order = (s.investigators.filter { s.status.getValue(it.id).life == LifeState.Ok }.map { Combatant(it.id, it.displayName, it.character!!.attrs.DEX, it.id) } + npcs).sortedByDescending { it.dex }
                 if (order.isEmpty()) throw CocException("没有可以参战的角色")
-                emit(listOf(CombatEvent(Combat(1, 0, order))))
-                return "第 1 轮，行动顺序：${order.joinToString(" → ") { "${it.name}(${it.dex})" }}。现在轮到 ${order[0].name}"
+                val fight = Combat(1, 0, order)
+                val spots = MapActions.placeFighters(s, fight)
+                emit(listOfNotNull(CombatEvent(fight), spots?.first))
+                return "第 1 轮，行动顺序：${order.joinToString(" → ") { "${it.name}(${it.dex})" }}。现在轮到 ${order[0].name}${spots?.second.orEmpty()}"
             }
             "add" -> {
                 val cur = s.combat ?: throw CocException("当前没有战斗，请先 start")
@@ -734,8 +757,10 @@ object Actions {
                 val nextOrder = (cur.order + added).sortedByDescending { it.dex }
                 val nextTurn = maxOf(0, nextOrder.indexOfFirst { it.id == currentId })
                 val note = "敌人加入战斗：${added.joinToString("、") { it.name }}"
-                emit(listOf(CombatEvent(Combat(cur.round, nextTurn, nextOrder), note)))
-                return "$note。当前仍轮到 ${nextOrder[nextTurn].name}"
+                val fight = Combat(cur.round, nextTurn, nextOrder)
+                val spots = MapActions.placeFighters(s, fight)
+                emit(listOfNotNull(CombatEvent(fight, note), spots?.first))
+                return "$note。当前仍轮到 ${nextOrder[nextTurn].name}${spots?.second.orEmpty()}"
             }
             "update" -> {
                 val cur = s.combat ?: throw CocException("当前没有战斗，请先 start")
