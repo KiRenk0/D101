@@ -22,7 +22,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -108,6 +113,29 @@ class DeskTest {
         assertTrue(Desk.drawn(t.session.state.events, "sample-poker").isEmpty())
     }
 
+    @Test fun combatStepLimitOffersContinuationWithoutRepeatingActions() = runBlocking {
+        val mock = MockLlm { _, n -> if (n <= 12) Reply(calls = listOf("combat" to """{"action":"next"}""")) else Reply("战斗继续。") }
+        val (_, t) = open(mock)
+        val notices = mutableListOf<String>()
+        val listener = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { t.notices.collect { notices += it } }
+        try {
+            t.go("combat", """{"action":"start","npcs":[{"name":"守卫","dex":99,"hp":9}]}""")
+            t.advance()
+            until("继续提示") { notices.isNotEmpty() }
+            assertEquals(12, mock.requests.size)
+            has("KP 继续", notices.single())
+            val fight = t.session.state.combat!!
+            assertNull(fight.order[fight.turn].seatId)
+            assertEquals(7, fight.round)
+            t.advance()
+            assertTrue(!t.session.hitCombatStepLimit)
+            assertEquals(13, mock.requests.size)
+            assertEquals(13, t.all<CombatEvent>().size)
+        } finally {
+            listener.cancel()
+        }
+    }
+
     @Test fun clocksAdvanceWithRoundsAndStayHidden() = runBlocking {
         val (_, t) = open(quiet())
         t.go("clock", """{"action":"start","title":"SECRET_RITUAL","size":3,"each_round":1,"hidden":true}""")
@@ -146,6 +174,9 @@ class DeskTest {
             assertTrue(turn.await().isFailure)
             until("换个方向接着讲") { !t.busy && calls == 2 }
             has("有人按了“跳过”", mock.requests.last().body)
+            // 写到一半的内容正是不想看的，一并清掉
+            assertEquals(listOf("画面一转，天亮了。"), t.all<MessageEvent>().map { it.text })
+            lacks("长长的叙述", mock.requests.last().body)
             // 记录、发出的数据和导出里都没有是谁
             val e = t.all<SafetyEvent>().single()
             assertEquals(Triple(Desk.ANYONE, SafetyKind.Skip, Visibility.Public as Visibility), Triple(e.by, e.kind, e.vis))
@@ -163,6 +194,33 @@ class DeskTest {
             until("继续") { !t.session.state.paused }
             assertEquals(2, calls)
         }
+    }
+
+    /** KP 在这一轮里开战并停在 AI 队友的回合时，队友接着行动，直到轮到真人。 */
+    @Test fun combatStartedMidTurnDoesNotStallOnAiMate() = runBlocking {
+        var mates = 0
+        var kp = 0
+        val mock = MockLlm { r, _ ->
+            val system = r.json.getValue("messages").jsonArray[0].jsonObject.getValue("content").jsonPrimitive.content
+            when {
+                "跑团里扮演调查员" in system -> Reply("队友行动${++mates}。")
+                r.lastRole == "tool" -> Reply("接着讲。")
+                else -> when (++kp) {
+                    1 -> Reply("开场。")
+                    2 -> Reply("怪物扑来。", listOf("combat" to """{"action":"start","npcs":[{"name":"食尸鬼","dex":10,"hp":9}]}"""))
+                    else -> Reply("轮到下一位。", listOf("combat" to """{"action":"next"}"""))
+                }
+            }
+        }
+        val (s, _) = open(mock, Control.Ai)
+        fun card(name: String, dex: Int) = Character.create(name).let { it.copy(attrs = it.attrs.copy(DEX = dex)) }
+        s.store.save(Game("f", "开战", listOf(Seat(Seat.KP, "KP", Control.Ai), Seat("p1", "我", character = card("甲", 50)), Seat("p2", "AI", Control.Ai, card("乙", 90)))))
+        val t = HostTable.open(s, "f")
+        t.advance()
+        t.say("p1", Channel.Action, "我冲上去", false)
+        assertEquals(2, mates)
+        val c = t.session.state.combat!!
+        assertEquals("p1", c.order[c.turn].seatId)
     }
 
     @Test fun wallKeepsPrivateCluesPrivateAndSurvivesRetract() = runBlocking {

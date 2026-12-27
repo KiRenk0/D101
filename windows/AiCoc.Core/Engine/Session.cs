@@ -37,6 +37,8 @@ public sealed class SessionOptions
 public sealed class Session(SessionOptions o)
 {
     private const int MaxSteps = 12;
+    // 最后一步仍在调用工具，主持人还没有机会说明结果。
+    internal bool HitCombatStepLimit { get; private set; }
 
     private readonly List<GameEvent> _log = [.. o.Log];
     private readonly Rng _rng = o.Rng ?? Dice.Crypto;
@@ -81,7 +83,15 @@ public sealed class Session(SessionOptions o)
     public IReadOnlyList<GameEvent> Log => _log;
     public GameState State => _state ??= GameLog.Replay(o.Seats, _log.ToArray());
     public bool Busy => _running is not null;
-    public void Stop() => _running?.Cancel();
+    /// <summary>停止时连同写到一半的文字一起丢掉</summary>
+    private bool _discard;
+
+    /// <param name="discard">不保留写到一半的文字</param>
+    public void Stop(bool discard = false)
+    {
+        _discard |= discard;
+        _running?.Cancel();
+    }
 
     /// <summary>所有写入排队进行，保证内存与存储的顺序一致。</summary>
     private Task Emit(IReadOnlyList<GameEvent> items, string by = Seat.KpId) => Update(_ => items, by);
@@ -214,6 +224,7 @@ public sealed class Session(SessionOptions o)
     {
         if (_running is not null) throw new CocException("上一轮还在进行中");
         _turnStarted = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        _discard = false;
         using var cts = _running = new CancellationTokenSource();
         try
         {
@@ -249,12 +260,13 @@ public sealed class Session(SessionOptions o)
                 text += t;
                 DraftChanged?.Invoke(new(seatId, text, isPrivate));
             }, ct);
+            ct.ThrowIfCancellationRequested();
             if (res.Stop == StopReason.Refusal) throw new LlmException(LlmErrorKind.Request, "模型拒绝了这次内容。可以换个描述方式，或在设置里换一个模型");
             return res;
         }
         catch when (ct.IsCancellationRequested && text.Trim().Length > 0)
         {
-            await keep(text.Trim());
+            if (!_discard) await keep(text.Trim());
             throw;
         }
     }
@@ -264,6 +276,7 @@ public sealed class Session(SessionOptions o)
     /// <summary>AI KP 推进一轮：叙述与工具调用交替，直到把行动权交回玩家。返回叙述是否被长度上限截断。</summary>
     public Task<bool> KpTurn(string? hint = null, bool allowTools = true) => Turn(async ct =>
     {
+        HitCombatStepLimit = false;
         await Summarize(ct);
         var request = Prompts.Kp(State, _library, _house, o.Limits(Role.Kp), hint, o.System, _campaign, _safety);
         var tools = allowTools ? Actions.ToolsFor(o.System, _library.Rules.Count > 0, o.Picture is not null && State.Board is { Tiles.Count: > 0 }, _library.Tables.Count > 0) : [];
@@ -288,7 +301,7 @@ public sealed class Session(SessionOptions o)
                 SetProgress(ToolLabel(c.Name), step + 1);
                 try
                 {
-                    added.Add(new ToolMessage(c.Id, c.Name, c.Error is null ? await Actions.Run(Context(ct), c.Name, c.Args) : throw new CocException(c.Error)));
+                    added.Add(new ToolMessage(c.Id, c.Name, c.Error is null ? await Actions.Run(Context(ct), c.Name, c.Args, fromModel: true) : throw new CocException(c.Error)));
                 }
                 catch (CocException e)
                 {
@@ -296,8 +309,9 @@ public sealed class Session(SessionOptions o)
                 }
             }
             ct.ThrowIfCancellationRequested();
+            HitCombatStepLimit = step + 1 == MaxSteps && State.Combat is not null;
         }
-        return spoke ? truncated : throw new LlmException(LlmErrorKind.Protocol, "模型没有输出叙述内容，可以重试或换一个模型");
+        return spoke || HitCombatStepLimit ? truncated : throw new LlmException(LlmErrorKind.Protocol, "模型没有输出叙述内容，可以重试或换一个模型");
     });
 
     /// <summary>让一名 AI 调查员行动。</summary>

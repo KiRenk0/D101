@@ -69,6 +69,29 @@ public class DeskTests
     });
 
     [Fact]
+    public Task CombatStepLimitOffersContinuationWithoutRepeatingActions() => Pump.Run(async () =>
+    {
+        var mock = new MockLlm((_, n) => n <= 12 ? new(Calls: [("combat", """{"action":"next"}""")]) : new("战斗继续。"));
+        var (_, t) = Open(mock);
+        using (t)
+        {
+            var notices = new List<string>();
+            t.Notice += notices.Add;
+            await Do(t, "combat", """{"action":"start","npcs":[{"name":"守卫","dex":99,"hp":9}]}""");
+            await t.Advance();
+            Assert.Equal(12, mock.Requests.Count);
+            Assert.Contains("KP 继续", Assert.Single(notices));
+            var fight = t.Session.State.Combat!;
+            Assert.Null(fight.Order[fight.Turn].SeatId);
+            Assert.Equal(7, fight.Round);
+            await t.Advance();
+            Assert.Single(notices);
+            Assert.Equal(13, mock.Requests.Count);
+            Assert.Equal(13, t.Session.Log.OfType<CombatEvent>().Count());
+        }
+    });
+
+    [Fact]
     public Task ClocksAdvanceWithRoundsAndStayHidden() => Pump.Run(async () =>
     {
         var (_, t) = Open(new((_, _) => new("好。")));
@@ -118,6 +141,9 @@ public class DeskTests
             await Pump.Until(() => !t.Busy && calls == 2, "换个方向接着讲");
             var said = mock.Requests[^1].Body;
             Assert.Contains("有人按了“跳过”", said);
+            // 写到一半的内容正是不想看的，一并清掉
+            Assert.Equal(["画面一转，天亮了。"], t.Session.Log.OfType<MessageEvent>().Select(m => m.Text));
+            Assert.DoesNotContain("长长的叙述", said);
             // 记录、发出的数据和导出里都没有是谁
             var e = t.Session.Log.OfType<SafetyEvent>().Single();
             Assert.Equal((Desk.Anyone, SafetyKind.Skip), (e.By, e.Kind));

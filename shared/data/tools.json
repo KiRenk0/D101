@@ -200,7 +200,7 @@
  },
  {
   "name": "attack",
-  "description": "调查员使用武器（或徒手）攻击目标。自动计算伤害加值、贯穿/满伤、枪械弹药、故障卡壳和连发，若目标已在战斗中登记生命则自动扣血。reload 为 true 时改为装填弹药。",
+  "description": "调查员使用武器（或徒手）攻击目标。自动计算伤害加值、贯穿/满伤、枪械弹药、故障卡壳和连发，攻击前须用 combat 登记敌人生命，命中后自动扣血。reload 为 true 时改为装填弹药。",
   "parameters": {
    "type": "object",
    "properties": {
@@ -543,7 +543,7 @@
  },
  {
   "name": "combat",
-  "description": "管理战斗轮。start 按敏捷排序调查员与 NPC（可登记 hp、armor）；add 添加增援；update 修改敌人生命/护甲/状态；next 轮到下一位并在跨轮时倒数限时状态；end 结束战斗。",
+  "description": "管理战斗轮。start 按敏捷排序调查员与 NPC（每个 NPC 必填 hp，可填 armor）；add 添加增援；update 修改敌人生命/护甲/状态；next 轮到下一位并在跨轮时倒数限时状态；end 结束战斗。",
   "parameters": {
    "type": "object",
    "properties": {
@@ -585,7 +585,8 @@
       },
       "required": [
        "name",
-       "dex"
+       "dex",
+       "hp"
       ]
      }
     },

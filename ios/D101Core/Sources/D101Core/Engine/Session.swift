@@ -65,6 +65,8 @@ public final class SessionOptions {
 @MainActor
 public final class Session {
     private static let maxSteps = 12
+    // 最后一步仍在调用工具，主持人还没有机会说明结果。
+    private(set) var hitCombatStepLimit = false
     private let o: SessionOptions
     private var library: Library
     private var house: String
@@ -94,7 +96,12 @@ public final class Session {
 
     public var busy: Bool { activeTask != nil }
 
-    public func stop() {
+    /// 停止时连同写到一半的文字一起丢掉
+    private var discarding = false
+
+    /// - Parameter discard: 不保留写到一半的文字
+    public func stop(discard: Bool = false) {
+        if discard { discarding = true }
         activeTask?.cancel()
     }
 
@@ -316,6 +323,7 @@ public final class Session {
     private func runTurn<T>(_ body: @escaping () async throws -> T) async throws -> T {
         if activeTask != nil { throw CocError("上一轮还在进行中") }
         turnStarted = Store.nowMs()
+        discarding = false
         let task = Task<Any, Error> {
             try await body()
         }
@@ -346,17 +354,18 @@ public final class Session {
                 accumulated += chunk
                 self.o.onDraft(Draft(seatId: seatId, text: accumulated, isPrivate: isPrivate))
             }
+            try Task.checkCancellation()
             if res.stop == .refusal {
                 throw LlmError(.request, "模型拒绝了这次内容。可以换个描述方式，或在设置里换一个模型")
             }
             return res
         } catch let e as LlmError where e.kind == .aborted {
-            if !accumulated.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if !discarding && !accumulated.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 try? await keep(accumulated)
             }
             throw e
         } catch is CancellationError {
-            if !accumulated.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if !discarding && !accumulated.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 try? await keep(accumulated)
             }
             throw LlmError.aborted()
@@ -369,7 +378,7 @@ public final class Session {
             if allowed.count != allTools.count && !allowed.contains(where: { $0.name == call.name }) {
                 throw CocError("助理不能使用这个工具")
             }
-            let out = try await Actions.run(context(), name: call.name, args: call.args)
+            let out = try await Actions.run(context(), name: call.name, args: call.args, fromModel: true)
             return .tool(callId: call.id, name: call.name, content: out, isError: false)
         } catch let e as CocError {
             return .tool(callId: call.id, name: call.name, content: e.message, isError: true)
@@ -381,6 +390,7 @@ public final class Session {
     @discardableResult
     public func kpTurn(hint: String? = nil, allowTools: Bool = true) async throws -> Bool {
         try await runTurn { [self] in
+            self.hitCombatStepLimit = false
             try await self.summarizeIfNeeded()
             let request = Prompts.kp(self.state, lib: self.library, house: self.house, limits: self.o.limits(.kp), hint: hint, system: self.o.system, campaignContext: self.campaignContext, safety: self.safetyText)
             let activeTools = allowTools ? self.tools() : []
@@ -407,8 +417,9 @@ public final class Session {
                     self.setProgress(self.toolLabel(call.name), step: step + 1)
                     added.append(await self.answer(call, allowed: activeTools, allTools: activeTools))
                 }
+                self.hitCombatStepLimit = step + 1 == Self.maxSteps && self.state.combat != nil
             }
-            if spoke { return truncated }
+            if spoke || self.hitCombatStepLimit { return truncated }
             throw LlmError(.protocol, "模型没有输出叙述内容，可以重试或换一个模型")
         }
     }

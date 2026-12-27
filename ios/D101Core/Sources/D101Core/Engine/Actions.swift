@@ -416,8 +416,22 @@ public enum Actions {
         return "\(seat.displayName)孤注一掷 \(r.name)：\(describe(r.result))"
     }
 
-    public static func run(_ ctx: ActionContext, name: String, args: [String: JsonValue]) async throws -> String {
+    public static func run(_ ctx: ActionContext, name: String, args: [String: JsonValue], fromModel: Bool = false) async throws -> String {
         let a = Args(args)
+        // 模型漏登记时先退回请求，避免掷完伤害却没有地方扣血。真人 KP 仍可单独掷骰。
+        if fromModel && ctx.system == .coc7 {
+            if name == "combat", ["start", "add"].contains(try a.str("action")), try a.objects("npcs").contains(where: { !$0.has("hp") }) {
+                throw CocError("请给每个敌人填写 hp 后重新登记")
+            }
+            if name == "attack", try !a.bool("reload") {
+                let s = ctx.state()
+                let target = try a.str("target")
+                guard let enemy = findEnemy(s, name: target) else {
+                    throw CocError("尚未掷骰。请先用 combat \(s.combat == nil ? "start" : "add") 登记\(target)的 dex、hp 和 armor，再按顺序用 attack")
+                }
+                if enemy.hp == nil { throw CocError("\(target)没有登记生命，尚未掷骰，请先核对敌人数值") }
+            }
+        }
         if MapActions.names.contains(name) { return try await MapActions.run(ctx, name: name, a) }
         if DeskActions.names.contains(name) { return try await DeskActions.run(ctx, name: name, a) }
         if name != "attack" && name != "npc_attack" { return try await runRules(ctx, name, a) }

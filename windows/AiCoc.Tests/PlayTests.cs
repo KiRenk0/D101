@@ -757,6 +757,37 @@ public class PlayTests : IDisposable
         Assert.Contains("AI行动。", Texts(t.View.Log));
     });
 
+    /// <summary>KP 在这一轮里开战并停在 AI 队友的回合时，队友接着行动，直到轮到真人。</summary>
+    [Fact]
+    public Task CombatStartedMidTurnDoesNotStallOnAiMate() => Pump.Run(async () =>
+    {
+        var store = NewStore();
+        var (c1, c2) = (Character.Create("甲", new Attrs { DEX = 50 }) with { Id = "c1" }, Character.Create("乙", new Attrs { DEX = 90 }) with { Id = "c2" });
+        store.Save(new Game { Id = "g", Title = "开战", Seats = [new() { Id = Seat.KpId, Name = "KP", Control = Control.Ai }, new() { Id = "p1", Name = "我", Character = c1 }, new() { Id = "p2", Name = "AI", Control = Control.Ai, Character = c2 }] });
+        store.Save(new LlmProfile { Id = "m1", Name = "模拟", BaseUrl = "http://mock/v1", Model = "mock-1" });
+        var (mates, kp) = (0, 0);
+        var mock = new MockLlm((r, _) =>
+        {
+            var m = r.Json["messages"]!;
+            if (m[0]!["content"]!.ToString().Contains("跑团里扮演调查员")) return new($"队友行动{++mates}。");
+            if (m.AsArray()[^1]!["role"]!.ToString() == "tool") return new("接着讲。");
+            return ++kp switch
+            {
+                1 => new("开场。"),
+                2 => new("怪物扑来。", [("combat", """{"action":"start","npcs":[{"name":"食尸鬼","dex":10,"hp":9}]}""")]),
+                _ => new("轮到下一位。", [("combat", """{"action":"next"}""")]),
+            };
+        });
+        var s = new Services(store, new MemorySecrets(), new(mock, new MemorySecrets()));
+        s.SetPrefs(s.Prefs with { ManualRoll = false });
+        using var t = new HostTable(s, "g");
+        await t.Advance();
+        await t.Say("p1", Channel.Action, "我冲上去", false);
+        Assert.Equal(2, mates);
+        var c = t.Session.State.Combat!;
+        Assert.Equal("p1", c.Order[c.Turn].SeatId);
+    });
+
     [Fact]
     public Task RpgCombatEnemyDamageAndArmorWear() => Pump.Run(async () =>
     {

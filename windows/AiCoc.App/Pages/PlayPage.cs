@@ -940,7 +940,7 @@ internal sealed class Composer
                 if (_host.TurnHasMechanics && !await Shell.Current.Confirm("整轮重来？", "这一轮的检定、掷骰和状态变化都会作废并重新生成。如果只想改文字，请用“换个说法”。", "整轮重来", true)) return;
                 await _host.Regenerate();
             }, icon: Icon.ArrowClockwise24));
-        if (aiKp && last is not null)
+        if (aiKp && (last is not null || s.Combat is not null))
         {
             var targets = _t.ReadyTargets;
             if (!kp && targets.Count >= 2)

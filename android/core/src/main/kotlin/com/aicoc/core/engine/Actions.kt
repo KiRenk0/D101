@@ -306,8 +306,19 @@ object Actions {
     }
 
     /** 执行一个动作，返回给 AI 看的结果。参数或规则不允许时抛出 CocException。 */
-    suspend fun run(ctx: ActionContext, name: String, args: JsonObject): String {
+    suspend fun run(ctx: ActionContext, name: String, args: JsonObject, fromModel: Boolean = false): String {
         val a = Args(args)
+        // 模型漏登记时先退回请求，避免掷完伤害却没有地方扣血。真人 KP 仍可单独掷骰。
+        if (fromModel && ctx.system == RuleSystem.Coc7) {
+            if (name == "combat" && a.str("action") in listOf("start", "add") && a.objects("npcs").any { !it.has("hp") })
+                throw CocException("请给每个敌人填写 hp 后重新登记")
+            if (name == "attack" && !a.bool("reload")) {
+                val s = ctx.state()
+                val target = a.str("target")
+                val enemy = findEnemy(s, target) ?: throw CocException("尚未掷骰。请先用 combat ${if (s.combat == null) "start" else "add"} 登记${target}的 dex、hp 和 armor，再按顺序用 attack")
+                if (enemy.hp == null) throw CocException("${target}没有登记生命，尚未掷骰，请先核对敌人数值")
+            }
+        }
         if (name in MapActions.names) return MapActions.run(ctx, name, a)
         if (name in DeskActions.names) return DeskActions.run(ctx, name, a)
         if (name != "attack" && name != "npc_attack") return runRules(ctx, name, a)

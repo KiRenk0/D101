@@ -80,7 +80,17 @@ class Session(private val o: SessionOptions) {
 
     val state: GameState get() = cached ?: GameLog.replay(o.seats, log).also { cached = it }
     val busy: Boolean get() = running != null
-    fun stop() {
+
+    /** 停止时连同写到一半的文字一起丢掉 */
+    private var discard = false
+
+    // 最后一步仍在调用工具，主持人还没有机会说明结果。
+    internal var hitCombatStepLimit = false
+        private set
+
+    /** @param discard 不保留写到一半的文字 */
+    fun stop(discard: Boolean = false) {
+        if (discard) this.discard = true
         running?.cancel()
     }
 
@@ -238,6 +248,7 @@ class Session(private val o: SessionOptions) {
     private suspend fun <T> turn(run: suspend () -> T): T {
         if (running != null) throw CocException("上一轮还在进行中")
         turnStarted = System.currentTimeMillis()
+        discard = false
         try {
             return coroutineScope {
                 val job = async { run() }
@@ -269,10 +280,11 @@ class Session(private val o: SessionOptions) {
                 text.append(it)
                 o.onDraft(Draft(seatId, text.toString(), private))
             }
+            currentCoroutineContext().ensureActive()
             if (res.stop == StopReason.Refusal) throw LlmException(LlmErrorKind.Request, "模型拒绝了这次内容。可以换个描述方式，或在设置里换一个模型")
             return res
         } catch (e: CancellationException) {
-            if (text.isNotBlank()) withContext(NonCancellable) { keep(text.toString()) }
+            if (text.isNotBlank() && !discard) withContext(NonCancellable) { keep(text.toString()) }
             throw e
         }
     }
@@ -280,13 +292,14 @@ class Session(private val o: SessionOptions) {
     private suspend fun answer(c: ToolCall, allowed: List<ToolDef>, allTools: List<ToolDef>): ToolMessage = try {
         if (c.error != null) throw CocException(c.error)
         if (allowed !== allTools && allowed.none { it.name == c.name }) throw CocException("助理不能使用这个工具")
-        ToolMessage(c.id, c.name, Actions.run(context(), c.name, c.args))
+        ToolMessage(c.id, c.name, Actions.run(context(), c.name, c.args, fromModel = true))
     } catch (e: CocException) {
         ToolMessage(c.id, c.name, e.message.orEmpty(), true)
     }
 
     /** AI KP 推进一轮：叙述与工具调用交替，直到把行动权交回玩家。返回叙述是否被长度上限截断。 */
     suspend fun kpTurn(hint: String? = null, allowTools: Boolean = true): Boolean = turn {
+        hitCombatStepLimit = false
         summarize()
         val request = Prompts.kp(state, library, house, o.limits(Role.Kp), hint, o.system, campaign, safety)
         val activeTools = if (allowTools) tools() else emptyList()
@@ -310,8 +323,9 @@ class Session(private val o: SessionOptions) {
                 added += answer(c, activeTools, activeTools)
             }
             currentCoroutineContext().ensureActive()
+            hitCombatStepLimit = step + 1 == MAX_STEPS && state.combat != null
         }
-        if (spoke) truncated else throw LlmException(LlmErrorKind.Protocol, "模型没有输出叙述内容，可以重试或换一个模型")
+        if (spoke || hitCombatStepLimit) truncated else throw LlmException(LlmErrorKind.Protocol, "模型没有输出叙述内容，可以重试或换一个模型")
     }
 
     /** 让一名 AI 调查员行动。 */

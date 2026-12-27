@@ -681,27 +681,26 @@ public sealed class HostTable : Table, IGates
     /// <summary>AI KP 推进：非战斗时让未发言 AI 队友行动再由 KP 回应；战斗中严格按行动顺序。</summary>
     private Task Run(bool ooc = false) => Work(async () =>
     {
-        if (ooc || Session.State.Combat is null)
+        var acted = new HashSet<string>();
+        if (!ooc && _s.Prefs.AutoMates)
         {
             var events = Session.State.Events;
             var lastKp = events.LastOrDefault(e => e is MessageEvent { By: Seat.KpId })?.Seq ?? 0;
             var spoke = events.Where(e => e.Seq > lastKp && e is MessageEvent).Select(e => e.By).ToHashSet();
-            if (!ooc && lastKp > 0 && spoke.Count > 0 && _s.Prefs.AutoMates)
-                foreach (var m in Mates.Where(m => !spoke.Contains(m.Id))) await Session.PlayerTurn(m.Id);
-            if (await Session.KpTurn(ooc ? "请简短回答玩家刚才的场外问题，不要推进剧情，不要剧透。" : null)) Notify("这段叙述因为长度上限被截断，可以在设置里调大“最大输出”");
-            return;
+            if (Session.State.Combat is null)
+            {
+                if (lastKp > 0 && spoke.Count > 0)
+                    foreach (var m in Mates.Where(m => !spoke.Contains(m.Id))) await Session.PlayerTurn(m.Id);
+            }
+            else if (CurrentCombatAiMate(Session.State) is { } first && !spoke.Contains(first.Id))
+            {
+                acted.Add(first.Id);
+                await Session.PlayerTurn(first.Id);
+            }
         }
-        // 战斗中：只让当前行动者（若是 AI 队友）行动
-        var acted = new HashSet<string>();
-        var events0 = Session.State.Events;
-        var lastKp0 = events0.LastOrDefault(e => e is MessageEvent { By: Seat.KpId })?.Seq ?? 0;
-        var spoke0 = events0.Where(e => e.Seq > lastKp0 && e is MessageEvent).Select(e => e.By).ToHashSet();
-        if (_s.Prefs.AutoMates && CurrentCombatAiMate(Session.State) is { } first && !spoke0.Contains(first.Id))
-        {
-            acted.Add(first.Id);
-            await Session.PlayerTurn(first.Id);
-        }
-        if (await Session.KpTurn()) Notify("这段叙述因为长度上限被截断，可以在设置里调大“最大输出”");
+        if (await Session.KpTurn(ooc ? "请简短回答玩家刚才的场外问题，不要推进剧情，不要剧透。" : null)) Notify("这段叙述因为长度上限被截断，可以在设置里调大“最大输出”");
+        // KP 可能刚刚开战。开战前说过话的队友，轮到时仍要行动。
+        if (ooc || Session.State.Combat is null) return;
         // KP 推进后若已轮到下一名 AI 队友且尚未行动，则按顺序继续（设上限防模型忘调 combat next）
         var limit = Mates.Count;
         for (var i = 0; i < limit && _s.Prefs.AutoMates; i++)
@@ -710,6 +709,7 @@ public sealed class HostTable : Table, IGates
             await Session.PlayerTurn(next.Id);
             if (await Session.KpTurn()) Notify("这段叙述因为长度上限被截断，可以在设置里调大“最大输出”");
         }
+        if (Session.HitCombatStepLimit) Notify("本次战斗结算已到工具调用步数上限。已完成的操作已保存，可点“KP 继续”接着结算。");
     });
 
     /// <summary>目前能行动的 AI 调查员</summary>
@@ -821,7 +821,7 @@ public sealed class HostTable : Table, IGates
         while (Busy)
         {
             // 可能正好在两段生成之间，所以一直请求到真的停下
-            Stop();
+            Session.Stop(discard: kind != SafetyKind.Pause);
             await Task.Delay(30);
         }
         await Session.Safety(kind);

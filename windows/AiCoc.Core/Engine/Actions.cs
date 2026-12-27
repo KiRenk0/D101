@@ -310,9 +310,23 @@ public static partial class Actions
     }
 
     /// <summary>执行一个动作，返回给 AI 看的结果。参数或规则不允许时抛出 CocException。</summary>
-    public static Task<string> Run(ActionContext ctx, string name, JsonObject args)
+    public static Task<string> Run(ActionContext ctx, string name, JsonObject args, bool fromModel = false)
     {
         var a = new Args(args);
+        // 模型漏登记时先退回请求，避免掷完伤害却没有地方扣血。真人 KP 仍可单独掷骰。
+        if (fromModel && ctx.System == RuleSystem.Coc7)
+        {
+            if (name == "combat" && (a.Str("action") is "start" or "add") && a.Objects("npcs").Any(n => !n.Has("hp")))
+                throw new CocException("请给每个敌人填写 hp 后重新登记");
+            if (name == "attack" && !a.Bool("reload"))
+            {
+                var s = ctx.State();
+                var target = a.Str("target");
+                var enemy = FindEnemy(s, target);
+                if (enemy is null) throw new CocException($"尚未掷骰。请先用 combat {(s.Combat is null ? "start" : "add")} 登记{target}的 dex、hp 和 armor，再按顺序用 attack");
+                if (enemy.Hp is null) throw new CocException($"{target}没有登记生命，尚未掷骰，请先核对敌人数值");
+            }
+        }
         if (MapActions.Contains(name)) return RunMap(ctx, name, a);
         if (DeskActions.Contains(name)) return RunDesk(ctx, name, a);
         if (name is "attack" or "npc_attack") return WithHint(ctx, name, a);

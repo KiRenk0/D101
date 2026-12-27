@@ -194,7 +194,7 @@ class Composer(private val page: PlayScreen, private val onSend: () -> Unit) {
             if (host != null) PlainBtn("停止", Look.Danger, icon = Icons.Stop) { host.stop() }
             return
         }
-        if (aiKp && lastBy != null) {
+        if (aiKp && (lastBy != null || page.view.state.combat != null)) {
             val targets = page.readyTargets
             if (!kp && targets.size >= 2) {
                 val readyNow = page.readySeats

@@ -252,6 +252,19 @@ class EngineTest {
         has("只能孤注一掷一次", fails<CocException> { t.s.push(id, "") }.message)
     }
 
+    @Test fun aiAttackWaitsForRegisteredHpBeforeRolling() = runBlocking {
+        val hit = "attack" to """{"investigator":"p1","target":"守卫","weapon":"徒手"}"""
+        val start = "combat" to """{"action":"start","npcs":[{"name":"守卫","dex":10,"hp":9}]}"""
+        val incomplete = "combat" to """{"action":"start","npcs":[{"name":"守卫","dex":10}]}"""
+        val t = Fixture(listOf(5, 1, 2), replies = listOf(say("", hit), say("", incomplete), say("", start, hit), say("守卫踉跄了一下。")))
+        t.s.kpTurn()
+        has("先用 combat start", t.sent(1))
+        has("填写 hp", t.sent(2))
+        assertEquals(1, t.s.log.count { it is CheckEvent })
+        assertEquals(1, t.s.log.count { it is RollEvent })
+        assertEquals(7, Actions.findEnemy(t.s.state, "守卫")?.hp)
+    }
+
     @Test fun sanityInjuryAndCombat() = runBlocking {
         // 失败 99；损失 6；智力 11 成功；疯狂症状 4（偏执猜忌）；疯狂 4 轮
         var t = Fixture(listOf(9, 9, 6, 1, 1, 4, 4))

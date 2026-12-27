@@ -595,6 +595,138 @@ final class BehaviorTests: XCTestCase {
         XCTAssertEqual(moved.lines, "虐待动物")
     }
 
+    @MainActor
+    func testCombatStepLimitPreservesCompletedActions() async throws {
+        var calls = 0
+        var seq = 0
+        let session = Session(options: SessionOptions(
+            seats: [Seat(id: "p1", name: "甲", character: Character.create(name: "甲"))],
+            log: [], library: Library(module: nil, books: []), house: "",
+            append: { items, by in
+                items.map { e in
+                    defer { seq += 1 }
+                    return GameLog.stamp(lastSeq: seq, body: e, by: by)
+                }
+            },
+            chat: { _, _, _ in
+                calls += 1
+                if calls > 12 { return ChatResult(text: "战斗继续。") }
+                let next = ToolCall(id: String(calls), name: "combat", args: ["action": .string("next")])
+                return ChatResult(text: "", toolCalls: [next], stop: .tool)
+            },
+            limits: { _ in Limits(context: 32000, output: 1000) }
+        ))
+        try await session.act(name: "combat", args: ["action": .string("start"), "npcs": .array([
+            .object(["name": .string("守卫"), "dex": .number(99), "hp": .number(9)])
+        ])])
+        try await session.kpTurn()
+        XCTAssertEqual(calls, 12)
+        XCTAssertTrue(session.hitCombatStepLimit)
+        let before = try XCTUnwrap(session.state.combat)
+        XCTAssertEqual(before.round, 7)
+        XCTAssertNil(before.order[before.turn].seatId)
+        try await session.kpTurn()
+        XCTAssertEqual(calls, 13)
+        XCTAssertFalse(session.hitCombatStepLimit)
+        XCTAssertEqual(session.state.combat, before)
+    }
+
+    @MainActor
+    func testAiAttackWaitsForRegisteredHpBeforeRolling() async throws {
+        let hit = ToolCall(id: "hit", name: "attack", args: ["investigator": .string("p1"), "target": .string("守卫"), "weapon": .string("徒手")])
+        func start(_ hp: Int?) -> ToolCall {
+            var npc: [String: JsonValue] = ["name": .string("守卫"), "dex": .number(10)]
+            if let hp { npc["hp"] = .number(Double(hp)) }
+            return ToolCall(id: "start", name: "combat", args: ["action": .string("start"), "npcs": .array([.object(npc)])])
+        }
+        let card = Character.create(name: "甲", attrs: Attrs(STR: 50, CON: 60, SIZ: 60, DEX: 55, APP: 45, INT: 70, POW: 60, EDU: 75))
+        var rolls = [5, 1, 2]
+        var seq = 0
+        var replies = [[hit], [start(nil)], [start(9), hit]]
+        var errors: [String] = []
+        let session = Session(options: SessionOptions(
+            seats: [Seat(id: "p1", name: "甲", character: card)], log: [], library: Library(module: nil, books: []), house: "",
+            append: { items, by in items.map { e in
+                defer { seq += 1 }
+                return GameLog.stamp(lastSeq: seq, body: e, by: by)
+            } },
+            chat: { _, req, _ in
+                if let last = req.messages.last, case .tool(_, _, let text, true) = last { errors.append(text) }
+                if replies.isEmpty { return ChatResult(text: "守卫踉跄了一下。") }
+                return ChatResult(text: "", toolCalls: replies.removeFirst(), stop: .tool)
+            },
+            limits: { _ in Limits(context: 32000, output: 1000) },
+            rng: { _ in
+                guard !rolls.isEmpty else { XCTFail("重复掷骰"); return 1 }
+                return rolls.removeFirst()
+            }
+        ))
+        try await session.kpTurn()
+        XCTAssertEqual(errors.count, 2)
+        XCTAssertTrue(errors.first?.contains("先用 combat start") == true)
+        XCTAssertTrue(errors.last?.contains("填写 hp") == true)
+        XCTAssertTrue(rolls.isEmpty)
+        XCTAssertEqual(Actions.findEnemy(session.state, name: "守卫")?.hp, 7)
+    }
+
+    /// KP 在这一轮里开战并停在 AI 队友的回合时，队友接着行动，直到轮到真人。
+    @MainActor
+    func testCombatStartedMidTurnDoesNotStallOnAiMate() async throws {
+        final class FightTransport: LlmTransport, @unchecked Sendable {
+            private let lock = NSLock()
+            private var mateCount = 0
+            private var kpCount = 0
+            var mates: Int { lock.withLock { mateCount } }
+
+            func stream(url: String, headers: [String: String], body: String?, onChunk: @escaping (Int, String) -> Void) async throws {
+                let messages = (try? JsonValue.parse(body ?? ""))?["messages"]?.arrayValue ?? []
+                let system = messages.first?["content"]?.stringValue ?? ""
+                let last = messages.last?["role"]?.stringValue ?? ""
+                let (text, args): (String, String?) = lock.withLock {
+                    if system.contains("跑团里扮演调查员") {
+                        mateCount += 1
+                        return ("队友行动\(mateCount)。", nil)
+                    }
+                    if last == "tool" { return ("接着讲。", nil) }
+                    kpCount += 1
+                    if kpCount == 1 { return ("开场。", nil) }
+                    if kpCount == 2 { return ("怪物扑来。", "{\"action\":\"start\",\"npcs\":[{\"name\":\"食尸鬼\",\"dex\":10,\"hp\":9}]}") }
+                    return ("轮到下一位。", "{\"action\":\"next\"}")
+                }
+                var delta: [String: JsonValue] = ["content": .string(text)]
+                if let args {
+                    let function: JsonValue = .object(["name": .string("combat"), "arguments": .string(args)])
+                    delta["tool_calls"] = .array([.object(["index": .number(0), "id": .string("c1"), "function": function])])
+                }
+                let choice: JsonValue = .object(["delta": .object(delta), "finish_reason": .string(args == nil ? "stop" : "tool_calls")])
+                let line = try JsonCodec.encodeString(JsonValue.object(["choices": .array([choice])]))
+                onChunk(200, "data: \(line)\n\ndata: [DONE]\n\n")
+            }
+        }
+
+        let (store, dir) = try makeStore()
+        defer { store.close(); try? FileManager.default.removeItem(at: dir) }
+        let secrets = MemorySecretStore()
+        secrets.set("llm-m1", value: "sk-mock")
+        try store.save(LlmProfile(id: "m1", name: "模拟模型", kind: .openai, baseUrl: "https://mock.local/v1", model: "mock-1", hasKey: true))
+        func card(_ name: String, _ dex: Int) -> D101Core.Character {
+            Character.create(name: name, attrs: Attrs(STR: 50, CON: 50, SIZ: 50, DEX: dex, APP: 50, INT: 50, POW: 50, EDU: 50))
+        }
+        try store.save(Game(id: "g-fight", title: "开战", seats: [
+            Seat(id: Seat.kp, name: "KP", control: .ai),
+            Seat(id: "p1", name: "我", control: .local, character: card("甲", 50)),
+            Seat(id: "p2", name: "AI", control: .ai, character: card("乙", 90)),
+        ]))
+        let transport = FightTransport()
+        let services = Services(store: store, secrets: secrets, llm: LlmClient(transport: transport, secrets: secrets, retries: 0))
+        let table = try HostTable.open(services: services, gameId: "g-fight")
+        try await table.advance()
+        try await table.say(seatId: "p1", channel: .action, text: "我冲上去", secret: false)
+        XCTAssertEqual(transport.mates, 2)
+        let fight = try XCTUnwrap(table.session.state.combat)
+        XCTAssertEqual(fight.order[fight.turn].seatId, "p1")
+    }
+
     /// 安全牌：立刻停下正在进行的生成，记录里没有是谁；暂停后不能推进。
     @MainActor
     func testSafetyStopsGenerationAndNeverSaysWho() async throws {
@@ -648,6 +780,13 @@ final class BehaviorTests: XCTestCase {
         } catch {}
         XCTAssertEqual(transport.calls, 2)
         XCTAssertTrue(transport.body.contains("有人按了“跳过”"))
+        // 写到一半的内容正是不想看的，一并清掉
+        XCTAssertFalse(transport.body.contains("长长的叙述"))
+        let said = table.session.log.compactMap { e -> String? in
+            if case .message(let m) = e.kind { return m.text }
+            return nil
+        }
+        XCTAssertEqual(said, ["画面一转，天亮了。"])
         let raw = try JsonCodec.encodeString(table.session.log)
         XCTAssertTrue(raw.contains("\"by\":\"\(Desk.anyone)\""))
         XCTAssertTrue(Transcript.toMarkdown(title: "t", system: .coc7, seats: table.game.seats, log: table.session.log).contains("安全牌：跳过"))

@@ -631,38 +631,31 @@ public final class HostTable: ObservableObject, GameTable, Gates {
 
     private func runTurnLoop(ooc: Bool = false) async throws {
         try await work { [self] in
-            if ooc || self.session.state.combat == nil {
+            var acted = Set<String>()
+            if !ooc && self.services.prefs.autoMates {
                 let msgs = self.session.state.events.compactMap { e -> (Int, String)? in
                     if case .message = e.kind { return (e.seq, e.by) }
                     return nil
                 }
                 let lastKp = msgs.last(where: { $0.1 == Seat.kp })?.0 ?? 0
                 let spoke = Set(msgs.filter { $0.0 > lastKp }.map(\.1))
-                if !ooc && lastKp > 0 && !spoke.isEmpty && self.services.prefs.autoMates {
-                    for m in self.mates where !spoke.contains(m.id) {
-                        try await self.session.playerTurn(seatId: m.id)
+                if self.session.state.combat == nil {
+                    if lastKp > 0 && !spoke.isEmpty {
+                        for m in self.mates where !spoke.contains(m.id) {
+                            try await self.session.playerTurn(seatId: m.id)
+                        }
                     }
+                } else if let first = self.currentCombatAiMate(self.session.state), !spoke.contains(first.id) {
+                    acted.insert(first.id)
+                    try await self.session.playerTurn(seatId: first.id)
                 }
-                let hint = ooc ? "请简短回答玩家刚才的场外问题，不要推进剧情，不要剧透。" : nil
-                if try await self.session.kpTurn(hint: hint) {
-                    self.noticeText = "这段叙述因为长度上限被截断，可以在设置里调大“最大输出”"
-                }
-                return
             }
-            var acted = Set<String>()
-            let msgs0 = self.session.state.events.compactMap { e -> (Int, String)? in
-                if case .message = e.kind { return (e.seq, e.by) }
-                return nil
-            }
-            let lastKp0 = msgs0.last(where: { $0.1 == Seat.kp })?.0 ?? 0
-            let spoke0 = Set(msgs0.filter { $0.0 > lastKp0 }.map(\.1))
-            if self.services.prefs.autoMates, let first = self.currentCombatAiMate(self.session.state), !spoke0.contains(first.id) {
-                acted.insert(first.id)
-                try await self.session.playerTurn(seatId: first.id)
-            }
-            if try await self.session.kpTurn() {
+            let hint = ooc ? "请简短回答玩家刚才的场外问题，不要推进剧情，不要剧透。" : nil
+            if try await self.session.kpTurn(hint: hint) {
                 self.noticeText = "这段叙述因为长度上限被截断，可以在设置里调大“最大输出”"
             }
+            // KP 可能刚刚开战。开战前说过话的队友，轮到时仍要行动。
+            if ooc || self.session.state.combat == nil { return }
             let limit = self.mates.count
             for _ in 0..<limit {
                 guard self.services.prefs.autoMates, let next = self.currentCombatAiMate(self.session.state) else { break }
@@ -672,6 +665,7 @@ public final class HostTable: ObservableObject, GameTable, Gates {
                     self.noticeText = "这段叙述因为长度上限被截断，可以在设置里调大“最大输出”"
                 }
             }
+            if self.session.hitCombatStepLimit { self.noticeText = "本次战斗结算已到工具调用步数上限。已完成的操作已保存，可点“KP 继续”接着结算。" }
         }
     }
 
@@ -706,9 +700,10 @@ public final class HostTable: ObservableObject, GameTable, Gates {
         try await work(aside: true) { [self] in try await self.session.ask(question) }
     }
 
-    public func stop() {
+    /// - Parameter discard: 不保留写到一半的文字
+    public func stop(discard: Bool = false) {
         guard session.busy else { return }
-        session.stop()
+        session.stop(discard: discard)
         // 正在等掷骰确认时也要停得下来
         let pending = waiting
         waiting.removeAll()
@@ -858,7 +853,7 @@ public final class HostTable: ObservableObject, GameTable, Gates {
         }
         while busy {
             // 可能正好在两段生成之间，所以一直请求到真的停下
-            stop()
+            stop(discard: kind != .pause)
             try? await Task.sleep(nanoseconds: 30_000_000)
         }
         try await session.safety(kind)

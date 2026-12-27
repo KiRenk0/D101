@@ -148,6 +148,21 @@ public class EngineTests
     }
 
     [Fact]
+    public async Task AiAttackWaitsForRegisteredHpBeforeRolling()
+    {
+        var hit = ("attack", new JsonObject { ["investigator"] = "p1", ["target"] = "守卫", ["weapon"] = "徒手" });
+        var start = ("combat", (JsonObject)JsonNode.Parse("""{"action":"start","npcs":[{"name":"守卫","dex":10,"hp":9}]}""")!);
+        var incomplete = ("combat", (JsonObject)JsonNode.Parse("""{"action":"start","npcs":[{"name":"守卫","dex":10}]}""")!);
+        var t = Make([5, 1, 2], replies: [Say("", hit), Say("", incomplete), Say("", start, hit), Say("守卫踉跄了一下。")]);
+        await t.S.KpTurn();
+        Assert.Contains("先用 combat start", t.Sent(1));
+        Assert.Contains("填写 hp", t.Sent(2));
+        Assert.Single(t.S.Log.OfType<CheckEvent>());
+        Assert.Single(t.S.Log.OfType<RollEvent>());
+        Assert.Equal(7, Actions.FindEnemy(t.S.State, "守卫")?.Hp);
+    }
+
+    [Fact]
     public async Task CombatOrderSkipsTheFallen()
     {
         var t = Make([10, 8, 10, 2]);

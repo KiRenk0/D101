@@ -726,24 +726,24 @@ class HostTable private constructor(private val s: Services, game: Game, library
 
     /** AI KP 推进：非战斗时让未发言 AI 队友行动再由 KP 回应；战斗中严格按行动顺序。 */
     private suspend fun run(ooc: Boolean = false) = work {
-        if (ooc || session.state.combat == null) {
+        val acted = HashSet<String>()
+        if (!ooc && s.prefs.value.autoMates) {
             val messages = session.state.events.filterIsInstance<MessageEvent>()
             val lastKp = messages.lastOrNull { it.by == Seat.KP }?.seq ?: 0
             val spoke = messages.filter { it.seq > lastKp }.map { it.by }.toSet()
-            if (!ooc && lastKp > 0 && spoke.isNotEmpty() && s.prefs.value.autoMates) for (m in mates) if (m.id !in spoke) session.playerTurn(m.id)
-            if (session.kpTurn(if (ooc) "请简短回答玩家刚才的场外问题，不要推进剧情，不要剧透。" else null)) notify("这段叙述因为长度上限被截断，可以在设置里调大“最大输出”")
-            return@work
+            if (session.state.combat == null) {
+                if (lastKp > 0 && spoke.isNotEmpty()) for (m in mates) if (m.id !in spoke) session.playerTurn(m.id)
+            } else {
+                val first = currentCombatAiMate(session.state)
+                if (first != null && first.id !in spoke) {
+                    acted += first.id
+                    session.playerTurn(first.id)
+                }
+            }
         }
-        val acted = HashSet<String>()
-        val messages0 = session.state.events.filterIsInstance<MessageEvent>()
-        val lastKp0 = messages0.lastOrNull { it.by == Seat.KP }?.seq ?: 0
-        val spoke0 = messages0.filter { it.seq > lastKp0 }.map { it.by }.toSet()
-        val first = if (s.prefs.value.autoMates) currentCombatAiMate(session.state) else null
-        if (first != null && first.id !in spoke0) {
-            acted += first.id
-            session.playerTurn(first.id)
-        }
-        if (session.kpTurn()) notify("这段叙述因为长度上限被截断，可以在设置里调大“最大输出”")
+        if (session.kpTurn(if (ooc) "请简短回答玩家刚才的场外问题，不要推进剧情，不要剧透。" else null)) notify("这段叙述因为长度上限被截断，可以在设置里调大“最大输出”")
+        // KP 可能刚刚开战。开战前说过话的队友，轮到时仍要行动。
+        if (ooc || session.state.combat == null) return@work
         val limit = mates.size
         var i = 0
         while (i++ < limit && s.prefs.value.autoMates) {
@@ -752,6 +752,7 @@ class HostTable private constructor(private val s: Services, game: Game, library
             session.playerTurn(next.id)
             if (session.kpTurn()) notify("这段叙述因为长度上限被截断，可以在设置里调大“最大输出”")
         }
+        if (session.hitCombatStepLimit) notify("本次战斗结算已到工具调用步数上限。已完成的操作已保存，可点“KP 继续”接着结算。")
     }
 
     /** 目前能行动的 AI 调查员 */
@@ -881,7 +882,7 @@ class HostTable private constructor(private val s: Services, game: Game, library
         if (kind == SafetyKind.Resume) return session.safety(kind)
         while (busy) {
             // 可能正好在两段生成之间，所以一直请求到真的停下
-            stop()
+            session.stop(discard = kind != SafetyKind.Pause)
             delay(30)
         }
         session.safety(kind)
