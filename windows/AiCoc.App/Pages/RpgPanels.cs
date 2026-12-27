@@ -79,7 +79,7 @@ internal static class RpgSheetView
             into.With(Ui.Btn("死亡豁免", () => h.Session.Act("death_save", new() { ["character"] = seat.Id }), Look.Danger, busy: "等待掷骰…"));
     }
 
-    public static void Bottom(VStack into, Table t, Seat seat, Status st, string q)
+    public static void Bottom(VStack into, Table t, Seat seat, Status st, string q, UIElement bag)
     {
         var c = seat.Character!;
         var r = c.Rpg!;
@@ -99,7 +99,7 @@ internal static class RpgSheetView
         if (c.System == RuleSystem.Cpred) into.With(Ui.Muted("数值为属性加技能等级。没列出的技能等级为 0，可以搜索。", 12));
         if (c.Weapons.Count > 0)
             into.With(Ui.Col(4, [Ui.Text("武器", 14, true), .. c.Weapons.Select(w => Ui.Col(0, Ui.Text(w.Name), Ui.Muted(string.Join(" · ", new[] { Prompts.WeaponLine(c, w), w.Range }.Where(x => x.Length > 0)), 12)))]));
-        into.With(Ui.Col(4, Ui.Text("物品", 14, true), Ui.Text(st.Items.Count > 0 ? string.Join('、', st.Items) : "无")));
+        into.With(bag);
         if (r.Features.Length > 0) into.With(Ui.Col(4, Ui.Text("能力与特性", 14, true), Ui.Text(r.Features, 13).Story()));
         if (c.Backstory.Length > 0) into.With(Ui.Col(4, Ui.Text("背景", 14, true), Ui.Text(c.Backstory, 13).Story()));
     }

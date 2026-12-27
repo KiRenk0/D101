@@ -63,6 +63,7 @@ public sealed class Session(SessionOptions o)
         "roll_dice" => "掷骰",
         "combat" => "更新战斗",
         "give_clue" => "记录线索",
+        "move_item" => "整理物品",
         "set_scene" => "切换场景",
         _ => "执行工具",
     };
@@ -73,11 +74,16 @@ public sealed class Session(SessionOptions o)
     public void Stop() => _running?.Cancel();
 
     /// <summary>所有写入排队进行，保证内存与存储的顺序一致。</summary>
-    private async Task Emit(IReadOnlyList<GameEvent> items, string by = Seat.KpId)
+    private Task Emit(IReadOnlyList<GameEvent> items, string by = Seat.KpId) => Update(_ => items, by);
+
+    /// <summary>排到时才按最新状态生成事件，中间不会插入别的写入。</summary>
+    private async Task Update(Func<GameState, IReadOnlyList<GameEvent>> build, string by = Seat.KpId)
     {
         await _writing.WaitAsync();
         try
         {
+            var items = build(State);
+            if (items.Count == 0) return;
             _log.AddRange(await o.Append(items, by));
             _state = null;
         }
@@ -88,9 +94,9 @@ public sealed class Session(SessionOptions o)
         Changed?.Invoke();
     }
 
-    private ActionContext Context(CancellationToken ct = default) => new()
+    private ActionContext Context(CancellationToken ct = default, string by = Seat.KpId) => new()
     {
-        System = o.System, State = () => State, Emit = items => Emit(items), Rng = _rng, Gates = o.Gates, Ct = ct,
+        System = o.System, State = () => State, Emit = items => Emit(items, by), Update = build => Update(build, by), Rng = _rng, Gates = o.Gates, Ct = ct,
         LookupModule = q => _library.SearchModule(q, 5), LookupLore = q => _library.SearchLore(q, 5),
         LookupRules = q => _library.SearchRules(q, 5), Check = _library.Check,
     };
@@ -122,7 +128,8 @@ public sealed class Session(SessionOptions o)
         text.Trim().Length == 0 ? Task.CompletedTask : Emit([new MessageEvent(Channel.Npc, name.Trim() is { Length: > 0 } n ? n : "NPC", text.Trim()) { Vis = vis ?? Visibility.Public }]);
 
     /// <summary>真人 KP 直接使用与 AI KP 相同的动作。</summary>
-    public Task<string> Act(string name, JsonObject args) => Actions.Run(Context(), name, args);
+    /// <param name="by">发起者座位；玩家整理自己的物品时为他的座位</param>
+    public Task<string> Act(string name, JsonObject args, string by = Seat.KpId) => Actions.Run(Context(by: by), name, args);
 
     public async Task<string> Push(string checkId, string how)
     {

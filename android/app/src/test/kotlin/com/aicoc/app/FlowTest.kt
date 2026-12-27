@@ -1027,6 +1027,51 @@ class FlowTest {
         wait("战役已更新") { store.campaign(camp.id)!!.facts.contains("水闸下有青石碑") }
     }
 
+    /** 0.11 背包：从角色页打开、使用、转交、容器、公共物品，以及角色卡里的负重上限。 */
+    @Test fun v11() {
+        seed()
+        val shen = store.character("sample-shen")!!.copy(items = listOf("绷带×3", "帆布背包", "怀表"), bag = null)
+        val gu = store.character("sample-gu")!!
+        val gid = "v11-bag"
+        store.save(com.aicoc.core.data.Game(gid, "背包测试", listOf(Seat(Seat.KP, "KP", Control.Ai), Seat("p1", "甲", Control.Local, shen), Seat("p2", "乙", Control.Ai, gu))))
+        store.append(gid, listOf(MessageEvent(com.aicoc.core.Channel.Narration, "KP", "雨下了一整夜。")), Seat.KP)
+        fun now() = com.aicoc.core.GameLog.replay(store.game(gid)!!.seats, store.log(gid))
+        fun held(id: String) = now().status.getValue(id).held
+
+        tap("跑团")
+        tap("背包测试")
+        see("雨下了一整夜。")
+        tap("背包")
+        tap("帆布背包")
+        tap("可以装别的东西（容器）")
+        tap("保存修改")
+        wait("背包成为容器") { held("p1").any { it.container } }
+        tap("绷带×3")
+        shot("v11-item")
+        tap("使用一份")
+        wait("使用后减少一份") { "绷带×2" in now().status.getValue("p1").items }
+        tap("绷带×2")
+        tap("转交")
+        wait("转交给队友") { "绷带×2" in now().status.getValue("p2").items }
+        tap("怀表")
+        tap("放入公共物品")
+        wait("放入公共物品") { now().stash.size == 1 }
+        see("取走怀表")
+        shot("v11-bag")
+        tap("取走怀表")
+        wait("取回公共物品") { now().stash.isEmpty() && "怀表" in now().status.getValue("p1").items }
+        tap("返回")
+
+        tap("角色卡")
+        tap(gu.name)
+        find(hasContentDescription("更多")).performClick()
+        tap("背包")
+        type("上限（千克）", "20")
+        tap("保存上限")
+        wait("负重上限已保存") { store.character("sample-gu")!!.carryMax == 20.0 }
+        shot("v11-card-bag")
+    }
+
     /** 0.9 一起玩：手机当房主、二维码、我说完了、旁观界面、外部文件打开/分享导入。 */
     @Test fun v09() {
         seed()

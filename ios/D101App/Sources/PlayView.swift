@@ -55,6 +55,8 @@ struct PlayScreen: View {
     private var visibleEvents: [GameEvent] {
         state.events.filter { e in
             if case .seat = e.kind { return false }
+            if case .status(let b) = e.kind, b.note.isEmpty { return false }
+            if case .stash(let b) = e.kind, b.note.isEmpty { return false }
             if e.isSummary || e.isAssistant { return table.isKp }
             return true
         }
@@ -320,7 +322,7 @@ struct PlayScreen: View {
                 }
             }
             .sheet(isPresented: $showPanels) {
-                PlayPanelsView(table: table, hostTable: hostTable)
+                PlayPanelsView(table: table, hostTable: hostTable, version: table.version)
                     .environmentObject(app)
             }
             .sheet(isPresented: $showKpTools) {

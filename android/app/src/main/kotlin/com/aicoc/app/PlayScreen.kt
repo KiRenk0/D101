@@ -86,6 +86,7 @@ import com.aicoc.core.SanEvent
 import com.aicoc.core.SceneEvent
 import com.aicoc.core.Seat
 import com.aicoc.core.SeatEvent
+import com.aicoc.core.StashEvent
 import com.aicoc.core.StatusEvent
 import com.aicoc.core.SummaryEvent
 import com.aicoc.core.TestEvent
@@ -135,6 +136,7 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
     private var recapDismissed by mutableStateOf(false)
     private val composer = Composer(this) { stick = true }
     private val sheet = SheetPanel(this)
+    private val bagPanel = BagPanel(this)
     private val worldPanel = WorldPanel(this) { q ->
         searchQuery = q
         searching = true
@@ -154,6 +156,7 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
         buildList {
             if (isKp && toolsPanel != null) add(SideTab("tools", "主持") { toolsPanel.View() })
             add(SideTab("sheet", "角色") { sheet.View() })
+            add(SideTab("bag", "背包") { bagPanel.View() })
             add(SideTab("clues", "线索") { CluesPanel(this@PlayScreen) })
             add(SideTab("world", "人物地点") { worldPanel.View() })
             add(SideTab("notes", "笔记") { notesPanel.View() })
@@ -165,6 +168,12 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
         }
     }
     private var tab by mutableStateOf("talk")
+
+    /** 从角色页打开某个座位的背包。 */
+    fun openBag(seatId: String) {
+        bagPanel.seat = seatId
+        tab = "bag"
+    }
 
     init {
         host?.let { h ->
@@ -469,6 +478,7 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
             when (e) {
                 is SummaryEvent, is AssistantEvent, is SeatEvent -> false
                 is StatusEvent -> e.note.isNotEmpty()
+                is StashEvent -> e.note.isNotEmpty()
                 // 花费幸运后会再记一次，只显示后一次
                 is CheckEvent -> (e.luckSpent ?: 0) > 0 || checks.getValue(e.checkId).none { (it.luckSpent ?: 0) > 0 }
                 else -> true
@@ -696,6 +706,7 @@ class PlayScreen(app: AppModel, val t: Table) : Screen(app) {
                 }
             }
             is StatusEvent -> Small("${who(e.seatId)}：${e.note}")
+            is StashEvent -> Small("公共物品：${e.note}")
             is ClueEvent -> Note {
                 Strong("发现线索　${e.title}")
                 Story(e.text)

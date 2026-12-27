@@ -29,6 +29,8 @@ class ActionContext(
     val lookupRules: (String) -> String = { "" },
     /** 规则书给出的默认检定方式，只用于通用规则 */
     val check: RuleSheet? = null,
+    /** 按写入那一刻的状态生成事件，用于不能被别人的操作打断的修改 */
+    val update: suspend ((GameState) -> List<GameEvent>) -> Unit = { emit(it(state())) },
 )
 
 /** 读取并校验动作参数。模型常把数字写成字符串，这里一并接受。 */
@@ -50,6 +52,13 @@ internal class Args(private val o: JsonObject) {
     }
 
     fun optInt(key: String, min: Int, max: Int): Int? = if (has(key)) int(key, min, max) else null
+
+    /** 可以留空的数字；没有给出时保留原值，空文字表示清空 */
+    fun number(key: String, fallback: Double?): Double? {
+        if (!has(key)) return fallback
+        val t = str(key).trim()
+        return if (t.isEmpty()) null else t.toDoubleOrNull()?.takeIf { !it.isNaN() && !it.isInfinite() } ?: throw bad(key, "应为数字")
+    }
 
     /** 名称到整数的对象，如资源变化 */
     fun map(key: String): Map<String, Int> = when (val v = raw(key)) {
@@ -91,8 +100,11 @@ object Actions {
 
     /** @param rules 本局选用了规则书，另给查阅工具 */
     fun toolsFor(s: RuleSystem, rules: Boolean = false): List<ToolDef> = (if (s == RuleSystem.Coc7) tools else RpgActions.tools.getValue(s)) + if (rules) listOf(rulesTool) else emptyList()
-    private val shared = setOf("roll_dice", "give_clue", "set_scene", "whisper", "combat", "lookup_module", "lookup_lore", "lookup_rules")
+    private val shared = setOf("roll_dice", "give_clue", "set_scene", "whisper", "combat", "move_item", "lookup_module", "lookup_lore", "lookup_rules")
     private val noTick = setOf(Skills.CREDIT, Skills.MYTHOS)
+
+    /** 不在跑团时整理角色卡上的物品，规则与局内相同。 */
+    suspend fun moveOnCard(card: Character, m: com.aicoc.core.net.ItemMsg): Character = ItemActions.onCard(card, m)
 
     fun findSeat(s: GameState, name: String): Seat {
         val n = name.trim()
@@ -302,6 +314,7 @@ object Actions {
             "set_scene" -> ctx.setScene(a)
             "whisper" -> ctx.whisper(a)
             "combat" -> ctx.combat(a)
+            "move_item" -> ItemActions.move(ctx, a)
             "lookup_module" -> ctx.lookupModule(a.str("query")).ifEmpty { "模组里没有找到相关内容" }
             "lookup_lore" -> ctx.lookupLore(a.str("query")).ifEmpty { "资料里没有找到相关内容" }
             "lookup_rules" -> ctx.lookupRules(a.str("query")).ifEmpty { "规则书里没有找到相关内容" }
@@ -599,6 +612,8 @@ object Actions {
         val recover = a.bool("recover_sanity")
         val reason = a.str("reason", "")
 
+        // 物品名不对时先报错，免得伤害已经写入
+        ItemActions.change(statusOf(seat), StatusPatch(), addI, delI)
         val notes = mutableListOf<String>()
         if (hp < 0) notes += hurt(seat, -hp, 0, reason, null).removePrefix(me)
         val d = seat.character!!.derived
@@ -649,9 +664,11 @@ object Actions {
             set = set.copy(ammo = st.ammo.orEmpty() + (w.name to maxAmmo))
             notes += "${w.name}装填至 $maxAmmo/$maxAmmo"
         }
-        if ((addI + delI).isNotEmpty()) set = set.copy(items = (st.items - delI.toSet()) + addI)
-        for ((label, xs) in listOf("获得" to addI, "失去" to delI)) if (xs.isNotEmpty()) notes += "$label：${xs.joinToString("、")}"
-        if (set != StatusPatch()) emit(listOf(StatusEvent(seat.id, set, note(reason, *notes.toTypedArray()))))
+        update { s ->
+            val (full, itemNotes) = ItemActions.change(s.status.getValue(seat.id), set, addI, delI)
+            notes += itemNotes
+            if (full == StatusPatch()) emptyList() else listOf(StatusEvent(seat.id, full, note(reason, *notes.toTypedArray())))
+        }
         return "$me：${notes.joinToString("；").ifEmpty { "没有变化" }}"
     }
 

@@ -68,7 +68,18 @@ data class Character(
     val rpg: RpgSheet? = null,
     /** 已经结算到这张卡上的局。没有结算过时为空，旧版会忽略它 */
     val settled: List<SettledGame>? = null,
+    /** 文字表达不了的物品细节；没有时为空，读取请用 held */
+    val bag: List<BagItem>? = null,
+    /** 用户填写的负重上限；为空时按规则计算 */
+    val carryMax: Double? = null,
 ) {
+    val held: List<BagItem> get() = Backpack.of(items, bag)
+
+    /** 用户按行编辑文字后，把原有细节对齐过来。 */
+    fun withItems(lines: List<String>): Character {
+        val next = lines.map { it.trim() }.filter { it.isNotEmpty() }
+        return if (next == items) this else copy(items = next, bag = if (bag == null) null else Backpack.write(Backpack.of(next, bag)).second)
+    }
     val sanMax: Int get() = maxOf(0, 99 - (skills[Skills.MYTHOS] ?: 0))
     val derived: Derived
         get() = Rules.derive(attrs, age).let { it.copy(hpMax = hpMax ?: it.hpMax, mpMax = mpMax ?: it.mpMax, sanMax = sanMax) }
@@ -92,7 +103,7 @@ data class Character(
             },
             "武器",
         )
-        need(items.size <= 100 && items.all { it.length <= 200 } && cash.length <= 200, "物品")
+        need(items.size <= 100 && items.all { it.length <= 200 } && cash.length <= 200 && (bag == null || Backpack.valid(bag)) && (carryMax == null || carryMax in 0.0..99999.0), "物品")
         need(backstory.length <= 20000, "背景")
         need(if (system == RuleSystem.Coc7) rpg == null else rpg != null && (hpMax ?: 0) > 0 && rpg.valid(), "规则数据")
         need((avatar?.length ?: 0) <= 400_000, "头像")
@@ -133,7 +144,11 @@ data class Status(
     val ticked: List<String> = emptyList(),
     val items: List<String> = emptyList(),
     val rpg: RpgState? = null,
+    /** 同 Character.bag */
+    val bag: List<BagItem>? = null,
 ) {
+    val held: List<BagItem> get() = Backpack.of(items, bag)
+
     companion object {
         fun formatCondition(name: String, rounds: Map<String, Int>?): String {
             val r = rounds?.get(name) ?: 0
@@ -146,7 +161,7 @@ data class Status(
         }
 
         fun initial(c: Character) = Status(
-            hp = c.hp, mp = c.mp, san = c.san, luck = c.luck, dayStartSan = c.san, items = c.items,
+            hp = c.hp, mp = c.mp, san = c.san, luck = c.luck, dayStartSan = c.san, items = c.items, bag = c.bag,
             majorWound = c.system == RuleSystem.Cpred && c.hp > 0 && c.hp * 2 < c.derived.hpMax,
             life = if (c.system != RuleSystem.Coc7 && c.hp == 0) LifeState.Unconscious else LifeState.Ok,
             rpg = c.rpg?.let { r -> RpgState(r.resources.associate { it.name to it.cur }) },
@@ -307,7 +322,8 @@ object Sheet {
         else minOf(hpMax, maxOf(1, merge(c.hp, if (old == null || old.life == LifeState.Dead) from.hp else maxOf(1, from.hp), s.hp, hpMax)))
         fun record(added: List<GrowthLine>) = if (game.isEmpty()) c.settled else c.settled.orEmpty().filter { it.game != game }.takeLast(SettledGame.KEEP - 1) +
             SettledGame(game, s.copy(ticked = (from.ticked + s.ticked).distinct()), if (added.isEmpty()) last?.lines else last?.lines.orEmpty() + added)
-        val base = c.copy(hp = hp, luck = merge(c.luck, from.luck, s.luck, 99), items = mergeItems(c.items, from.items, s.items))
+        val (items, bag) = Backpack.write(Backpack.merge(c.held, from.held, s.held))
+        val base = c.copy(hp = hp, luck = merge(c.luck, from.luck, s.luck, 99), items = items, bag = bag)
         if (c.rpg != null) return Settlement(
             base.copy(
                 settled = record(emptyList()),
@@ -347,12 +363,4 @@ object Sheet {
     /** 把 before 到 now 的变化加到 latest 上。只有一边改过时，结果就是改过的那个值。 */
     private fun merge(latest: Int, before: Int, now: Int, max: Int): Int =
         if (now == before) latest else if (latest == before) now else (latest + now - before).coerceIn(0, maxOf(max, latest, now))
-
-    private fun mergeItems(latest: List<String>, before: List<String>, now: List<String>): List<String> {
-        if (latest == before) return now
-        val result = latest.toMutableList()
-        val gained = now.toMutableList()
-        for (x in before) if (!gained.remove(x)) result.remove(x)
-        return result + gained
-    }
 }

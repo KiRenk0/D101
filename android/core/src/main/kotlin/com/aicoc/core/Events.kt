@@ -134,6 +134,8 @@ data class StatusPatch(
     val ticked: List<String>? = null,
     val items: List<String>? = null,
     val rpg: RpgState? = null,
+    /** 空列表表示物品细节已清空，以 items 为准 */
+    val bag: List<BagItem>? = null,
 ) {
     fun applyTo(s: Status) = Status(
         hp ?: s.hp, mp ?: s.mp, san ?: s.san, luck ?: s.luck, majorWound ?: s.majorWound, life ?: s.life, sanity ?: s.sanity,
@@ -141,7 +143,20 @@ data class StatusPatch(
         if (conditionRounds == null) s.conditionRounds else conditionRounds.ifEmpty { null },
         if (ammo == null) s.ammo else ammo.ifEmpty { null },
         skills ?: s.skills, ticked ?: s.ticked, items ?: s.items, rpg ?: s.rpg,
+        // 只有文字的旧事件：沿用原有细节，再按文字对齐
+        when {
+            !bag.isNullOrEmpty() -> bag
+            bag != null || s.bag == null -> null
+            items == null -> s.bag
+            else -> Backpack.write(Backpack.of(items, s.bag)).second
+        },
     )
+
+    /** 写入新的物品清单。 */
+    fun carrying(s: Status, list: List<BagItem>): StatusPatch {
+        val (items, bag) = Backpack.write(list)
+        return copy(items = items, bag = bag ?: if (s.bag == null) null else emptyList())
+    }
 }
 
 /** 事件的公共部分。id、seq、ts 由存储在追加时填写。 */
@@ -258,6 +273,16 @@ data class CombatEvent(
     override fun stamped(id: String, seq: Int, ts: Long, by: String, vis: Visibility) = copy(id = id, seq = seq, ts = ts, by = by, vis = vis)
 }
 
+/** 全队公共物品的完整清单，所有人可见。 */
+@Serializable
+@SerialName("stash")
+data class StashEvent(
+    val items: List<BagItem>, val note: String = "",
+    override val vis: Visibility = Visibility.Public, override val by: String = KP, override val id: String = "", override val seq: Int = 0, override val ts: Long = 0,
+) : GameEvent() {
+    override fun stamped(id: String, seq: Int, ts: Long, by: String, vis: Visibility) = copy(id = id, seq = seq, ts = ts, by = by, vis = vis)
+}
+
 @Serializable
 @SerialName("summary")
 data class SummaryEvent(
@@ -307,6 +332,8 @@ data class GameState(
     val summary: Summary?,
     val lastSeq: Int,
 ) {
+    /** 全队公共物品 */
+    val stash: List<BagItem> get() = events.lastOrNull { it is StashEvent }?.let { (it as StashEvent).items }.orEmpty()
     val clueList: List<ClueEvent> get() = clues.filterIsInstance<ClueEvent>()
     val handoutList: List<HandoutEvent>
         get() {

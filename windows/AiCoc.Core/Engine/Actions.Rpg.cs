@@ -297,6 +297,7 @@ public static partial class Actions
         var (repair, reason) = (a.Bool("repair_armor"), a.Str("reason", ""));
         var notes = new List<string>();
         var st = StatusOf(ctx, seat);
+        ChangeItems(st, new(), addI, delI);
         var res = new Dictionary<string, int>(st.Rpg?.Resources ?? []);
         foreach (var (raw, by) in wanted)
         {
@@ -347,10 +348,12 @@ public static partial class Actions
             if (added.Count > 0) notes.Add($"状态：{string.Join('、', added)}");
             if (removed.Count > 0) notes.Add($"解除：{string.Join('、', removed)}");
         }
-        if (addI.Length + delI.Length > 0) set = set with { Items = [.. st.Items.Where(x => !delI.Contains(x)), .. addI] };
-        foreach (var (label, xs) in new[] { ("获得", addI), ("失去", delI) })
-            if (xs.Length > 0) notes.Add($"{label}：{string.Join('、', xs)}");
-        if (set != new StatusPatch()) await ctx.Emit([Change(seat, set, string.Join('；', notes.Skip(hp < 0 ? 1 : 0).Prepend(hp < 0 ? "" : reason).Where(x => x.Length > 0)))]);
+        await ctx.Update(s =>
+        {
+            var (full, itemNotes) = ChangeItems(s.Status[seat.Id], set, addI, delI);
+            notes.AddRange(itemNotes);
+            return full == new StatusPatch() ? [] : [Change(seat, full, string.Join('；', notes.Skip(hp < 0 ? 1 : 0).Prepend(hp < 0 ? "" : reason).Where(x => x.Length > 0)))];
+        });
         return $"{seat.DisplayName}：{(notes.Count > 0 ? string.Join('；', notes) : "没有变化")}";
     }
 

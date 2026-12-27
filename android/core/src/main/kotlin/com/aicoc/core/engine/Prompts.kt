@@ -96,12 +96,21 @@ object Prompts {
         }
     }
 
+    private fun carried(c: Character, s: Status): String {
+        if (s.items.isEmpty()) return ""
+        val list = s.held
+        val load = Backpack.load(c, list)
+        return "；携带 ${if (s.bag == null) s.items.joinToString("、") else Backpack.describe(list)}${if (load.over) "；超重 ${Backpack.number(load.weight)}/${Backpack.number(load.limit!!)}${load.unit}" else ""}"
+    }
+
+    private fun stashLine(s: GameState): String? = if (s.stash.isEmpty()) null else "全队公共物品：${Backpack.describe(s.stash)}"
+
     fun statusLine(seat: Seat, s: Status): String {
         val d = seat.character!!.derived
         val flags = flags(s).joinToString("、")
         if (seat.character.rpg != null) return rpgStatusLine(seat.displayName, seat.character, seat.character.rpg, s, flags)
         val ammo = ammoText(seat, s)
-        return "${seat.displayName}：生命${s.hp}/${d.hpMax} 理智${s.san} 魔法${s.mp}/${d.mpMax} 幸运${s.luck}${if (flags.isEmpty()) "" else "；$flags"}${if (ammo.isEmpty()) "" else "；弹药 $ammo"}${if (s.items.isEmpty()) "" else "；携带 ${s.items.joinToString("、")}"}"
+        return "${seat.displayName}：生命${s.hp}/${d.hpMax} 理智${s.san} 魔法${s.mp}/${d.mpMax} 幸运${s.luck}${if (flags.isEmpty()) "" else "；$flags"}${if (ammo.isEmpty()) "" else "；弹药 $ammo"}${carried(seat.character, s)}"
     }
 
     private fun rpgStatusLine(name: String, c: Character, r: RpgSheet, s: Status, flags: String): String {
@@ -111,7 +120,7 @@ object Prompts {
             if (c.system == RuleSystem.Dnd5e) "护甲等级${r.armor}" else null,
             if (c.system == RuleSystem.Cpred) "护甲 躯干${RpgRules.armorOf(c, s)} 头部${RpgRules.armorOf(c, s, true)} 幸运${s.luck}" else null,
         ) + st.resources.map { (k, v) -> "$k$v/${r.resources.find { it.name == k }?.max ?: v}" }
-        return "$name：${parts.joinToString(" ")}${if (flags.isEmpty()) "" else "；$flags"}${if (s.items.isEmpty()) "" else "；携带 ${s.items.joinToString("、")}"}"
+        return "$name：${parts.joinToString(" ")}${if (flags.isEmpty()) "" else "；$flags"}${carried(c, s)}"
     }
 
     /** 把事件写成一行文字；没有叙事意义的返回空串。 */
@@ -136,6 +145,7 @@ object Prompts {
             is TestEvent -> "$secret[检定] ${e.name} ${e.skillName}${if (e.reason.isNullOrEmpty()) "" else "（${e.reason}）"}：${RpgRules.describe(e.result)}"
             is SanEvent -> "$secret[理智] ${who(e.seatId)}：掷出 ${e.result.roll.value}，损失 ${e.result.loss} 点${if (e.reason.isEmpty()) "" else "（${e.reason}）"}"
             is StatusEvent -> if (e.note.isEmpty()) "" else "$secret[状态] ${who(e.seatId)}：${e.note}"
+            is StashEvent -> if (e.note.isEmpty()) "" else "[公共物品] ${e.note}"
             is ClueEvent -> "$secret[线索] ${e.title}：${e.text}"
             is HandoutEvent -> "$secret[手书] ${e.title}${if (e.caption.isEmpty()) "" else "：${e.caption}"}"
             is SceneEvent -> "[场景] ${e.title}${if (e.time.isNullOrEmpty()) "" else "（${e.time}）"}${if (e.description.isEmpty()) "" else "：${e.description}"}"
@@ -234,6 +244,7 @@ object Prompts {
         val state = listOfNotNull(
             s.scene?.let { "场景：${it.title}${if (it.time.isNullOrEmpty()) "" else "（${it.time}）"}" },
             *s.investigators.map { statusLine(it, s.status.getValue(it.id)) }.toTypedArray(),
+            stashLine(s),
             s.combat?.let { combatLine(it, system, kp = true) },
             s.clues.takeIf { it.isNotEmpty() }?.let { "已发现线索：${s.clueList.joinToString("、") { c -> c.title }}" },
             handouts.takeIf { it.isNotEmpty() }?.let { "已发手书：${it.joinToString("、") { h -> h.title }}" },
@@ -293,6 +304,7 @@ object Prompts {
         val handouts = s.handoutList
         val status = lines(
             statusLine(me, s.status.getValue(seatId)),
+            stashLine(s),
             s.scene?.let { "当前场景：${it.title}" },
             s.combat?.let { combatLine(it.publicFor(seatId), system, kp = false) },
             s.clues.takeIf { it.isNotEmpty() }?.let { "已知线索：\n${s.clueList.joinToString("\n") { c -> "- ${c.title}：${c.text}" }}" },
@@ -395,6 +407,7 @@ object Prompts {
         val handouts = s.handoutList
         val status = lines(
             statusLine(me, s.status.getValue(seatId)),
+            stashLine(s),
             s.scene?.let { "当前场景：${it.title}" },
             s.combat?.let { combatLine(it.publicFor(seatId), system, kp = false) },
             s.clueList.takeIf { it.isNotEmpty() }?.let { "已知线索：\n${it.joinToString("\n") { c -> "- ${c.title}：${c.text}" }}" },

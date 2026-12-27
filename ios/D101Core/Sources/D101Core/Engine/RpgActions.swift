@@ -344,6 +344,7 @@ enum RpgActions {
 
         var notes: [String] = []
         var st = statusOf(ctx, seat)
+        _ = try ItemActions.change(st, StatusPatch(), add: addI, del: delI)
         var res = st.rpg?.resources ?? [:]
         for (raw, by) in wanted {
             let name: String
@@ -399,15 +400,15 @@ enum RpgActions {
             if !m.added.isEmpty { notes.append("状态：\(m.added.joined(separator: "、"))") }
             if !m.removed.isEmpty { notes.append("解除：\(m.removed.joined(separator: "、"))") }
         }
-        if !addI.isEmpty || !delI.isEmpty {
-            let delSet = Set(delI)
-            set.items = st.items.filter { !delSet.contains($0) } + addI
-            if !addI.isEmpty { notes.append("获得：\(addI.joined(separator: "、"))") }
-            if !delI.isEmpty { notes.append("失去：\(delI.joined(separator: "、"))") }
-        }
-        let shownNotes = hp < 0 ? Array(notes.dropFirst()) : ([reason] + notes)
-        if set != StatusPatch() {
-            try await ctx.emit([.status(seatId: seat.id, set: set, note: shownNotes.filter { !$0.isEmpty }.joined(separator: "；"))])
+        let base = set
+        let now = st
+        try await ctx.update { (s: GameState) throws -> [GameEvent] in
+            let (full, itemNotes) = try ItemActions.change(s.status[seat.id] ?? now, base, add: addI, del: delI)
+            notes += itemNotes
+            if full == StatusPatch() { return [] }
+            // 失去生命的部分已经单独写过日志
+            let shown = hp < 0 ? Array(notes.dropFirst()) : ([reason] + notes)
+            return [GameEvent.status(seatId: seat.id, set: full, note: shown.filter { !$0.isEmpty }.joined(separator: "；"))]
         }
         return "\(me)：\(notes.isEmpty ? "没有变化" : notes.joined(separator: "；"))"
     }

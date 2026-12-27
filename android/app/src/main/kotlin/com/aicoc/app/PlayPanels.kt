@@ -342,7 +342,7 @@ class SheetPanel(private val page: PlayScreen) {
             if (c.rpg != null) {
                 rpg.top(this, s, c, st)
                 item("search") { Field("查找技能", query, max = 40) { query = it } }
-                rpg.bottom(this, s, c, st, q)
+                rpg.bottom(this, s, c, st, q) { page.openBag(s.id) }
                 return@Pane
             }
             item("stats") {
@@ -384,12 +384,7 @@ class SheetPanel(private val page: PlayScreen) {
                         }
                     }
                 }
-                item("items") {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Strong("物品")
-                        Text(st.items.joinToString("、").ifEmpty { "无" })
-                    }
-                }
+                item("items") { BagLine(c, st) { page.openBag(s.id) } }
                 if (c.backstory.isNotEmpty()) item("story") {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Strong("背景")

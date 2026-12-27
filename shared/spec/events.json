@@ -5330,5 +5330,169 @@
   "out": [
    { "type": "handout", "handoutId": "h1", "title": "渡口时刻表", "caption": "泛黄的船票", "image": "data:image/jpeg;base64,AAAA", "id": "eh1", "seq": 1, "ts": 3000, "by": "kp", "vis": "public" }
   ]
+ },
+ {
+  "fn": "logFor",
+  "in": {
+   "log": [
+    {
+     "type": "status",
+     "seatId": "p1",
+     "set": {
+      "items": [
+       "怀表"
+      ],
+      "bag": [
+       {
+        "id": "怀表",
+        "name": "怀表",
+        "count": 1,
+        "note": "SECRET"
+       }
+      ]
+     },
+     "note": "",
+     "vis": "public",
+     "by": "p1",
+     "id": "a",
+     "seq": 1,
+     "ts": 1
+    },
+    {
+     "type": "stash",
+     "items": [
+      {
+       "id": "绳索",
+       "name": "绳索",
+       "count": 2
+      }
+     ],
+     "note": "甲放入 绳索×2",
+     "vis": "public",
+     "by": "p1",
+     "id": "b",
+     "seq": 2,
+     "ts": 2
+    }
+   ],
+   "viewer": "p2"
+  },
+  "out": [
+   {
+    "type": "status",
+    "seatId": "p1",
+    "set": {},
+    "note": "",
+    "vis": "public",
+    "by": "p1",
+    "id": "a",
+    "seq": 1,
+    "ts": 1
+   },
+   {
+    "type": "stash",
+    "items": [
+     {
+      "id": "绳索",
+      "name": "绳索",
+      "count": 2
+     }
+    ],
+    "note": "甲放入 绳索×2",
+    "vis": "public",
+    "by": "p1",
+    "id": "b",
+    "seq": 2,
+    "ts": 2
+   }
+  ]
+ },
+{
+  "fn": "logFor",
+  "in": {
+   "log": [
+    {
+     "type": "status",
+     "seatId": "p1",
+     "set": {
+      "items": [
+       "怀表"
+      ],
+      "bag": [
+       {
+        "id": "怀表",
+        "name": "怀表",
+        "count": 1,
+        "note": "SECRET"
+       }
+      ]
+     },
+     "note": "",
+     "vis": "public",
+     "by": "p1",
+     "id": "a",
+     "seq": 1,
+     "ts": 1
+    },
+    {
+     "type": "stash",
+     "items": [
+      {
+       "id": "绳索",
+       "name": "绳索",
+       "count": 2
+      }
+     ],
+     "note": "甲放入 绳索×2",
+     "vis": "public",
+     "by": "p1",
+     "id": "b",
+     "seq": 2,
+     "ts": 2
+    }
+   ],
+   "viewer": "p1"
+  },
+  "out": [
+   {
+    "type": "status",
+    "seatId": "p1",
+    "set": {
+     "items": [
+      "怀表"
+     ],
+     "bag": [
+      {
+       "id": "怀表",
+       "name": "怀表",
+       "count": 1,
+       "note": "SECRET"
+      }
+     ]
+    },
+    "note": "",
+    "vis": "public",
+    "by": "p1",
+    "id": "a",
+    "seq": 1,
+    "ts": 1
+   },
+   {
+    "type": "stash",
+    "items": [
+     {
+      "id": "绳索",
+      "name": "绳索",
+      "count": 2
+     }
+    ],
+    "note": "甲放入 绳索×2",
+    "vis": "public",
+    "by": "p1",
+    "id": "b",
+    "seq": 2,
+    "ts": 2
+   }
+  ]
  }
 ]

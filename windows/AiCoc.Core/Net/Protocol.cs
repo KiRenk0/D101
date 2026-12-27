@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using AiCoc.Core.Engine;
@@ -17,9 +18,10 @@ namespace AiCoc.Core.Net;
 [JsonDerivedType(typeof(AnswerMsg), "gate")]
 [JsonDerivedType(typeof(AdvanceMsg), "advance")]
 [JsonDerivedType(typeof(ReadyMsg), "ready")]
+[JsonDerivedType(typeof(ItemMsg), "item")]
 public abstract record GuestMsg
 {
-    public const int Version = 4;
+    public const int Version = 5;
 
     /// <summary>检查来自网络的内容，不合要求时抛出 CocException。</summary>
     public virtual void Validate() { }
@@ -68,6 +70,32 @@ public sealed record AnswerMsg(string Id, bool Ok) : GuestMsg;
 public sealed record AdvanceMsg : GuestMsg;
 public sealed record SpectateMsg : GuestMsg;
 public sealed record ReadyMsg(bool Ready) : GuestMsg;
+/// <summary>整理自己的物品。含义同 move_item 动作，但不能凭空增加物品或改动名称和数量。</summary>
+/// <param name="Item">物品编号或名称</param>
+/// <param name="To">转交对象的座位编号</param>
+/// <param name="Container">放进哪个容器；空表示取出来</param>
+/// <param name="Detail">edit 时的新内容，只取分类、说明、重量和容器设置</param>
+public sealed record ItemMsg(string Action, string Item, int? Count = null, string? To = null, string? Container = null, bool Secret = false, BagItem? Detail = null) : GuestMsg
+{
+    public static readonly string[] Allowed = ["use", "drop", "give", "stash", "take", "equip", "unequip", "store", "edit"];
+    public override void Validate() => Need(Allowed.Contains(Action) && Filled(Item, 210) && Count is null or (>= 1 and <= Backpack.MaxCount) && To is null or { Length: <= 80 }
+        && Container is null or { Length: <= 210 } && (Action == "edit") == (Detail is not null) && (Detail is null || Backpack.Valid(Detail)));
+
+    /// <summary>换成 move_item 动作的参数。</summary>
+    internal JsonObject ToArgs(string seatId)
+    {
+        var args = new JsonObject { ["character"] = seatId, ["action"] = Action, ["item"] = Item, ["secret"] = Secret };
+        if (Count is { } n) args["count"] = n;
+        if (To is { } to) args["to"] = to;
+        if (Container is { } box) args["container"] = box;
+        if (Detail is { } d)
+        {
+            (args["name"], args["count"], args["kind"], args["note"]) = (d.Name, d.Count, d.Kind.ToString(), d.Note ?? "");
+            (args["weight"], args["capacity"], args["is_container"]) = (d.Weight is { } w ? w : "", d.Capacity is { } c ? c : "", d.Container);
+        }
+        return args;
+    }
+}
 
 [JsonConverter(typeof(CamelEnum<GateKind>))]
 public enum GateKind { Roll, Luck }

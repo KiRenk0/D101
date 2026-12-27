@@ -48,6 +48,7 @@ flowchart LR
 | `attack`、`npc_attack` | 攻击，一次算完命中和伤害（COC7 含 `DB`、贯穿、弹药、故障、连发；`npc_attack` 用于 D&D 与赛博朋克） | ✓（无 `npc_attack`） | ✓ | ✓ | |
 | `apply_damage` | 对角色造成伤害 | ✓ | ✓ | ✓ | ✓ |
 | `update_status` | 治疗，增减物品、资源和状态 | ✓ | ✓ | ✓ | ✓ |
+| `move_item` | 使用、转交、装备物品，存取公共物品，放进容器 | ✓ | ✓ | ✓ | ✓ |
 | `san_check` | 理智检定 | ✓ | | | |
 | `new_day` | 新的一天，重置当日理智损失 | ✓ | | | |
 | `death_save` | 死亡豁免 | | ✓ | ✓ | |
@@ -60,13 +61,20 @@ flowchart LR
 | `lookup_module` | 查模组 | ✓ | ✓ | ✓ | ✓ |
 | `lookup_lore` | 查故事书 | ✓ | ✓ | ✓ | ✓ |
 
-COC 共 15 个，D&D 和赛博朋克各 16 个，通用规则 12 个。这一局选了规则书时，再加一个 `lookup_rules`。
+COC 共 16 个，D&D 和赛博朋克各 17 个，通用规则 13 个。这一局选了规则书时，再加一个 `lookup_rules`。
 
 ### 敌人的生命与限时状态
 
 开战时可通过 `combat start` 登记敌人的 `hp` 与 `armor`/`ac`/`sp`/`head_sp`（`add` 可增援，`update` 可修正）。`attack` 与 `apply_damage` 会自动扣减敌人生命并处理赛博朋克护甲磨损。对非 KP 视角，敌人的精确数字会被过滤，只显示“未受伤 / 轻伤 / 重伤 / 濒死 / 已倒下”。
 
 状态可带轮数（`condition_rounds` 或 `名称:轮数`）；COC7 疯狂发作也会由原创症状表掷出症状与持续轮数。`combat next` 跨轮时会自动倒数全部角色与敌人的限时状态，到期后解除并提醒 KP。
+
+### 物品
+
+- `add_items`、`remove_items` 能识别“绷带×2”。移除时不写数量，表示全部移除；没有这件物品时会报错，不会假装成功。
+- `move_item` 里消耗品默认用掉一份，其他物品只留下记录。
+- 物品的分类和重量没有填写时，按 [items.json](../../shared/data/items.json) 里的名称估计。D&D 的重量取自 SRD 5.1，负重上限为力量 × 15 磅。
+- 超重只写进提示词和界面，不自动改数值。
 
 ## 角色创建
 

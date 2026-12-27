@@ -74,6 +74,23 @@ public partial class SpecTests
 
         ["settleState"] = (x, _) => Sheet.Settled(Get<Character>(x, "character"), Get<Status>(x, "status"), Opt<Character>(x, "latest"), Opt<string>(x, "game") ?? ""),
 
+        ["bagParse"] = (x, _) => Backpack.Parse(x.GetString()!) is var (name, count) ? new { name, count } : null,
+        ["bagOf"] = (x, _) => Backpack.Of(Get<string[]>(x, "items"), Opt<List<BagItem>>(x, "bag")),
+        ["bagWrite"] = (x, _) => Backpack.Write(Get<List<BagItem>>(x)) is var (items, bag) ? new { items, bag } : null,
+        ["bagAdd"] = (x, _) => Backpack.Add(Get<List<BagItem>>(x, "bag"), Get<string[]>(x, "add")),
+        ["bagRemove"] = (x, _) => Backpack.Remove(Get<List<BagItem>>(x, "bag"), Get<string[]>(x, "remove")) is var (list, removed) ? new { list, removed } : null,
+        ["bagMove"] = (x, _) =>
+        {
+            var (from, taken) = Backpack.Take(Get<List<BagItem>>(x, "from"), Get<string>(x, "id"), Opt<int?>(x, "count"));
+            return new { from, to = Backpack.Put(Get<List<BagItem>>(x, "to"), taken) };
+        },
+        ["bagStore"] = (x, _) => Backpack.Store(Get<RuleSystem>(x, "system"), Get<List<BagItem>>(x, "bag"), Get<string>(x, "id"), Opt<string>(x, "box"), Opt<int?>(x, "count")),
+        ["bagKnown"] = (x, _) => Backpack.Known(Get<RuleSystem>(x, "system"), Get<string>(x, "name")),
+        ["bagLoad"] = (x, _) => Get<Character>(x) is var c ? Backpack.Load(c, c.Held) : null,
+        ["bagDescribe"] = (x, _) => Backpack.Describe(Get<List<BagItem>>(x)),
+        ["bagMerge"] = (x, _) => Backpack.Merge(Get<List<BagItem>>(x, "latest"), Get<List<BagItem>>(x, "before"), Get<List<BagItem>>(x, "now")),
+        ["bagPatch"] = (x, _) => Get<StatusPatch>(x, "set").Apply(Get<Status>(x, "status")),
+
         ["rollAttrs"] = (_, r) => Chargen.RollAttrs(r),
         ["rollLuck"] = (x, r) => Chargen.RollLuck(x.GetInt32(), r),
         ["checkPointBuy"] = (x, _) => Chargen.CheckPointBuy(Get<Attrs>(x)),
@@ -184,6 +201,7 @@ public partial class SpecTests
     [InlineData("update")]
     [InlineData("ideas")]
     [InlineData("rpg")]
+    [InlineData("bag")]
     public void Matches(string file)
     {
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "spec", $"{file}.json")));

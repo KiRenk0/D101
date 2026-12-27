@@ -116,7 +116,7 @@ class RpgSheetView(private val page: PlayScreen) {
             item("death") { Btn("死亡豁免", Look.Danger, busy = "等待掷骰…") { host.session.act("death_save", JsonObject(mapOf("character" to JsonPrimitive(seat.id)))) } }
     }
 
-    fun bottom(list: LazyListScope, seat: Seat, c: Character, st: Status, q: String) = with(list) {
+    fun bottom(list: LazyListScope, seat: Seat, c: Character, st: Status, q: String, openBag: () -> Unit) = with(list) {
         val r = c.rpg!!
         val def = RpgSystem.of(c.system)
         val dnd = c.system == RuleSystem.Dnd5e
@@ -147,7 +147,7 @@ class RpgSheetView(private val page: PlayScreen) {
                 }
             }
         }
-        item("items") { Part("物品") { Text(st.items.joinToString("、").ifEmpty { "无" }) } }
+        item("items") { BagLine(c, st, openBag) }
         if (r.features.isNotEmpty()) item("features") { Part("能力与特性") { Story(r.features, style = MaterialTheme.typography.bodyMedium) } }
         if (c.backstory.isNotEmpty()) item("story") { Part("背景") { Story(c.backstory, style = MaterialTheme.typography.bodyMedium) } }
     }

@@ -367,13 +367,15 @@
     "add_items": {
      "type": "array",
      "items": {
-      "type": "string"
+      "type": "string",
+      "description": "物品名，可带数量，如 绷带×2"
      }
     },
     "remove_items": {
      "type": "array",
      "items": {
-      "type": "string"
+      "type": "string",
+      "description": "物品名，可带数量，如 绷带×2；不写数量则全部移除"
      }
     },
     "heal_major_wound": {
@@ -402,6 +404,59 @@
    },
    "required": [
     "investigator"
+   ]
+  }
+ },
+ {
+  "name": "move_item",
+  "description": "整理角色的物品：use 使用（消耗品自动减少）、drop 丢弃、give 转交给队友、stash 放进全队公共物品、take 从公共物品取出、equip 装备、unequip 收起、store 放进或取出容器。获得或失去物品请用 update_status。",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "investigator": {
+     "type": "string",
+     "description": "调查员姓名"
+    },
+    "action": {
+     "type": "string",
+     "enum": [
+      "use",
+      "drop",
+      "give",
+      "stash",
+      "take",
+      "equip",
+      "unequip",
+      "store"
+     ]
+    },
+    "item": {
+     "type": "string",
+     "description": "物品名称"
+    },
+    "count": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 9999,
+     "description": "数量；使用时默认 1，其余默认全部"
+    },
+    "to": {
+     "type": "string",
+     "description": "give 时的接收者"
+    },
+    "container": {
+     "type": "string",
+     "description": "store 时放进哪个容器；留空为取出来"
+    },
+    "secret": {
+     "type": "boolean",
+     "description": "give 时只让双方知道"
+    }
+   },
+   "required": [
+    "investigator",
+    "action",
+    "item"
    ]
   }
  },

@@ -83,13 +83,23 @@ public static partial class Prompts
         return string.Join('、', parts);
     }
 
+    private static string Carried(Seat seat, Status s)
+    {
+        if (s.Items.Count == 0) return "";
+        var list = s.Held;
+        var load = Backpack.Load(seat.Character!, list);
+        return $"；携带 {(s.Bag is null ? string.Join('、', s.Items) : Backpack.Describe(list))}{(load.Over ? $"；超重 {Backpack.Number(load.Weight)}/{Backpack.Number(load.Limit!.Value)}{load.Unit}" : "")}";
+    }
+
+    private static string? StashLine(GameState s) => s.Stash.Count > 0 ? $"全队公共物品：{Backpack.Describe(s.Stash)}" : null;
+
     public static string StatusLine(Seat seat, Status s)
     {
         var d = seat.Character!.Derived;
         var flags = string.Join('、', Flags(s));
         if (seat.Character.Rpg is not null) return RpgStatusLine(seat, s, flags);
         var ammo = AmmoText(seat, s);
-        return $"{seat.DisplayName}：生命{s.Hp}/{d.HpMax} 理智{s.San} 魔法{s.Mp}/{d.MpMax} 幸运{s.Luck}{(flags.Length > 0 ? $"；{flags}" : "")}{(ammo.Length > 0 ? $"；弹药 {ammo}" : "")}{(s.Items.Count > 0 ? $"；携带 {string.Join('、', s.Items)}" : "")}";
+        return $"{seat.DisplayName}：生命{s.Hp}/{d.HpMax} 理智{s.San} 魔法{s.Mp}/{d.MpMax} 幸运{s.Luck}{(flags.Length > 0 ? $"；{flags}" : "")}{(ammo.Length > 0 ? $"；弹药 {ammo}" : "")}{Carried(seat, s)}";
     }
 
     private static string RpgStatusLine(Seat seat, Status s, string flags)
@@ -104,7 +114,7 @@ public static partial class Prompts
             parts.Add($"幸运{s.Luck}");
         }
         parts.AddRange(st.Resources.Select(x => $"{x.Key}{x.Value}/{c.Rpg!.Resources.Find(r => r.Name == x.Key)?.Max ?? x.Value}"));
-        return $"{seat.DisplayName}：{string.Join(' ', parts)}{(flags.Length > 0 ? $"；{flags}" : "")}{(s.Items.Count > 0 ? $"；携带 {string.Join('、', s.Items)}" : "")}";
+        return $"{seat.DisplayName}：{string.Join(' ', parts)}{(flags.Length > 0 ? $"；{flags}" : "")}{Carried(seat, s)}";
     }
 
     /// <summary>把事件写成一行文字；没有叙事意义的返回空串。</summary>
@@ -127,6 +137,7 @@ public static partial class Prompts
             TestEvent e => $"{secret}[检定] {e.Name} {e.SkillName}{(string.IsNullOrEmpty(e.Reason) ? "" : $"（{e.Reason}）")}：{RpgRules.Describe(e.Result)}",
             SanEvent e => $"{secret}[理智] {Who(e.SeatId)}：掷出 {e.Result.Roll.Value}，损失 {e.Result.Loss} 点{(e.Reason.Length > 0 ? $"（{e.Reason}）" : "")}",
             StatusEvent e => e.Note.Length > 0 ? $"{secret}[状态] {Who(e.SeatId)}：{e.Note}" : "",
+            StashEvent e => e.Note.Length > 0 ? $"[公共物品] {e.Note}" : "",
             ClueEvent e => $"{secret}[线索] {e.Title}：{e.Text}",
             HandoutEvent e => $"{secret}[手书] {e.Title}{(e.Caption.Length > 0 ? $"：{e.Caption}" : "")}",
             SceneEvent e => $"[场景] {e.Title}{(e.Time is { Length: > 0 } ? $"（{e.Time}）" : "")}{(e.Description.Length > 0 ? $"：{e.Description}" : "")}",
@@ -233,6 +244,7 @@ public static partial class Prompts
             Block("当前状态", Lines([
                 s.Scene is { } scene ? $"场景：{scene.Title}{(scene.Time is { Length: > 0 } ? $"（{scene.Time}）" : "")}" : null,
                 .. Actions.Investigators(s).Select(x => StatusLine(x, s.Status[x.Id])),
+                StashLine(s),
                 s.Combat is { } c ? CombatLine(c, system, kp: true) : null,
                 s.Clues.Count > 0 ? $"已发现线索：{string.Join('、', s.Clues.Select(x => x.Title))}" : null,
                 s.Handouts.Count > 0 ? $"已发手书：{string.Join('、', s.Handouts.Select(x => x.Title))}" : null,
@@ -288,6 +300,7 @@ public static partial class Prompts
             """, camp.Length > 0 ? camp : null);
         var status = Lines(
             StatusLine(me, s.Status[seatId]),
+            StashLine(s),
             s.Scene is { } scene ? $"当前场景：{scene.Title}" : null,
             s.Combat is { } combat ? CombatLine(combat.PublicFor(seatId), system, kp: false) : null,
             s.Clues.Count > 0 ? $"已知线索：\n{string.Join('\n', s.Clues.Select(c => $"- {c.Title}：{c.Text}"))}" : null,
@@ -393,6 +406,7 @@ public static partial class Prompts
             """.ReplaceLineEndings("\n");
         var status = Lines(
             StatusLine(me, s.Status[seatId]),
+            StashLine(s),
             s.Scene is { } scene ? $"当前场景：{scene.Title}" : null,
             s.Combat is { } combat ? CombatLine(combat.PublicFor(seatId), system, kp: false) : null,
             s.Clues.Count > 0 ? $"已知线索：\n{string.Join('\n', s.Clues.Select(c => $"- {c.Title}：{c.Text}"))}" : null,

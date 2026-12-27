@@ -35,7 +35,7 @@ sequenceDiagram
         H-->>G: welcome（只补发缺少的部分）
     end
     loop 游戏进行中
-        G->>H: say / check / roll / push / ready / advance
+        G->>H: say / check / roll / push / item / ready / advance
         H-->>G: events / draft / busy / ready / gate
     end
 ```
@@ -93,12 +93,14 @@ sequenceDiagram
 
 发给加入者或旁观者的日志只经过 `GameLog.ForDevice` / `logForDevice`：看不到的事件不会发送，队友卡片里的私密字段会被去掉。规则书正文和模组也不会发给加入者。
 
+加入者整理物品时只能动自己的背包和公共物品。凭空添加、改名和改数量不在允许的操作里，房主会拒绝或忽略。
+
 加入者带来的角色卡会完整发给房主，因为房主要用它来判定。
 
 ## 修改协议
 
-所有客户端必须用相同的协议版本，目前是 **4**（0.8 起支持 `handout` 图片手书；0.9 起支持 `spectate` 旁观、`ready` 准备与 `WelcomeMsg.ready`）。改动消息格式时：
+所有客户端必须用相同的协议版本，目前是 **5**（0.8 起支持 `handout` 图片手书；0.9 起支持 `spectate` 旁观、`ready` 准备与 `WelcomeMsg.ready`；0.11 起支持 `item` 整理物品和 `stash` 公共物品）。改动消息格式时：
 
 1. 同步修改各端的消息定义。
-2. 提高版本号：`GuestMsg.Version`、`PROTOCOL_VERSION`（以及维护分支中的 `ROOM_PROTOCOL`）。
+2. 提高版本号：`GuestMsg.Version`、`PROTOCOL_VERSION`、`roomProtocolVersion`。
 3. 在发布说明里提醒大家一起更新。

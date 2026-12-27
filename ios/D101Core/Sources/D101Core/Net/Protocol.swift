@@ -1,6 +1,6 @@
 import Foundation
 
-public let roomProtocolVersion = 4
+public let roomProtocolVersion = 5
 
 public struct CheckExtra: Codable, Equatable, Sendable {
     public var advantage: Int
@@ -71,6 +71,59 @@ public struct Draft: Codable, Equatable, Sendable {
     }
 }
 
+/// 整理自己的物品。含义同 move_item 动作，但不能凭空增加物品或改动名称和数量。
+public struct ItemMsg: Codable, Equatable, Sendable {
+    public static let allowed: Set<String> = ["use", "drop", "give", "stash", "take", "equip", "unequip", "store", "edit"]
+
+    public var action: String
+    /// 物品编号或名称
+    public var item: String
+    public var count: Int?
+    /// 转交对象的座位编号
+    public var to: String?
+    /// 放进哪个容器；空表示取出来
+    public var container: String?
+    public var secret: Bool
+    /// edit 时的新内容，只取分类、说明、重量和容器设置
+    public var detail: BagItem?
+
+    public init(action: String, item: String, count: Int? = nil, to: String? = nil, container: String? = nil, secret: Bool = false, detail: BagItem? = nil) {
+        self.action = action; self.item = item; self.count = count; self.to = to
+        self.container = container; self.secret = secret; self.detail = detail
+    }
+
+    enum CodingKeys: String, CodingKey { case action, item, count, to, container, secret, detail }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        action = try c.decode(String.self, forKey: .action)
+        item = try c.decode(String.self, forKey: .item)
+        count = try c.decodeIfPresent(Int.self, forKey: .count)
+        to = try c.decodeIfPresent(String.self, forKey: .to)
+        container = try c.decodeIfPresent(String.self, forKey: .container)
+        secret = try c.decodeIfPresent(Bool.self, forKey: .secret) ?? false
+        detail = try c.decodeIfPresent(BagItem.self, forKey: .detail)
+    }
+
+    /// 换成 move_item 动作的参数。
+    func toArgs(seatId: String) -> [String: JsonValue] {
+        var args: [String: JsonValue] = ["character": .string(seatId), "action": .string(action), "item": .string(item), "secret": .bool(secret)]
+        if let count { args["count"] = .number(Double(count)) }
+        if let to { args["to"] = .string(to) }
+        if let container { args["container"] = .string(container) }
+        if let d = detail {
+            args["name"] = .string(d.name)
+            args["count"] = .number(Double(d.count))
+            args["kind"] = .string(d.kind.rawValue)
+            args["note"] = .string(d.note ?? "")
+            args["weight"] = d.weight.map { .number($0) } ?? .string("")
+            args["capacity"] = d.capacity.map { .number($0) } ?? .string("")
+            args["is_container"] = .bool(d.container)
+        }
+        return args
+    }
+}
+
 public enum GuestMsg: Codable, Equatable, Sendable {
     case join(v: Int, code: String, name: String, token: String?, lastSeq: Int)
     case seat(seatId: String, character: Character?)
@@ -82,6 +135,7 @@ public enum GuestMsg: Codable, Equatable, Sendable {
     case advance
     case spectate
     case ready(Bool)
+    case item(ItemMsg)
 
     private enum Keys: String, CodingKey {
         case t, v, code, name, token, lastSeq, seatId, character, channel, text, secret, skill, extra, expr, checkId, how, id, ok, ready
@@ -117,6 +171,8 @@ public enum GuestMsg: Codable, Equatable, Sendable {
             self = .spectate
         case "ready":
             self = .ready(try c.decode(Bool.self, forKey: .ready))
+        case "item":
+            self = .item(try ItemMsg(from: decoder))
         default:
             throw DecodingError.dataCorruptedError(forKey: .t, in: c, debugDescription: "未知的 GuestMsg 类型：\(t)")
         }
@@ -146,6 +202,9 @@ public enum GuestMsg: Codable, Equatable, Sendable {
             try c.encode("spectate", forKey: .t)
         case .ready(let r):
             try c.encode("ready", forKey: .t); try c.encode(r, forKey: .ready)
+        case .item(let m):
+            try c.encode("item", forKey: .t)
+            try m.encode(to: encoder)
         }
     }
 }

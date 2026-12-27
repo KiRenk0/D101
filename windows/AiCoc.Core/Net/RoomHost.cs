@@ -122,7 +122,7 @@ public sealed class RoomHost(RoomHostOptions o)
                     if (c.SeatId == Seat.SpectatorId) Send(id, new ErrorMsg("旁观者只能观看，不能操作"));
                     else if (o.OnReady is { } fn) await fn(c.SeatId, r.Ready);
                     break;
-                case SayMsg or CheckMsg or RollMsg or PushMsg or AdvanceMsg when c.Stage == Stage.Seated:
+                case SayMsg or CheckMsg or RollMsg or PushMsg or AdvanceMsg or ItemMsg when c.Stage == Stage.Seated:
                     if (c.SeatId == Seat.SpectatorId) Send(id, new ErrorMsg("旁观者只能观看，不能操作"));
                     else await o.Act(c.SeatId, m);
                     break;

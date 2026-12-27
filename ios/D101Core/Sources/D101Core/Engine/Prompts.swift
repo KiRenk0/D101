@@ -137,6 +137,15 @@ public enum Prompts {
         }.joined(separator: "、")
     }
 
+    private static func carried(_ c: Character, _ s: Status) -> String {
+        if s.items.isEmpty { return "" }
+        let list = s.held
+        let load = Backpack.load(c, list)
+        var out = "；携带 " + (s.bag == nil ? s.items.joined(separator: "、") : Backpack.describe(list))
+        if load.over, let limit = load.limit { out += "；超重 \(Backpack.number(load.weight))/\(Backpack.number(limit))\(load.unit)" }
+        return out
+    }
+
     public static func statusLine(_ seat: Seat, _ s: Status) -> String {
         guard let ch = seat.character else { return seat.displayName }
         let d = ch.derived
@@ -146,7 +155,7 @@ public enum Prompts {
         return "\(seat.displayName)：生命\(s.hp)/\(d.hpMax) 理智\(s.san) 魔法\(s.mp)/\(d.mpMax) 幸运\(s.luck)"
             + (fl.isEmpty ? "" : "；\(fl)")
             + (ammo.isEmpty ? "" : "；弹药 \(ammo)")
-            + (s.items.isEmpty ? "" : "；携带 \(s.items.joined(separator: "、"))")
+            + carried(ch, s)
     }
 
     private static func rpgStatusLine(_ name: String, _ c: Character, _ r: RpgSheet, _ s: Status, _ fl: String) -> String {
@@ -164,7 +173,7 @@ public enum Prompts {
         }
         return "\(name)：\(parts.joined(separator: " "))"
             + (fl.isEmpty ? "" : "；\(fl)")
-            + (s.items.isEmpty ? "" : "；携带 \(s.items.joined(separator: "、"))")
+            + carried(c, s)
     }
 
     public static func eventText(_ e: GameEvent, seats: [Seat]) -> String {
@@ -198,6 +207,8 @@ public enum Prompts {
             return "\(secret)[理智] \(who(sn.seatId))：掷出 \(sn.result.roll.value)，损失 \(sn.result.loss) 点\(reason)"
         case .status(let st):
             return st.note.isEmpty ? "" : "\(secret)[状态] \(who(st.seatId))：\(st.note)"
+        case .stash(let b):
+            return b.note.isEmpty ? "" : "[公共物品] \(b.note)"
         case .clue(let cl):
             return "\(secret)[线索] \(cl.title)：\(cl.text)"
         case .handout(let ho):
@@ -353,6 +364,7 @@ public enum Prompts {
         for inv in s.investigators {
             if let st = s.status[inv.id] { stateLines.append(statusLine(inv, st)) }
         }
+        if !s.stash.isEmpty { stateLines.append("全队公共物品：\(Backpack.describe(s.stash))") }
         if let cb = s.combat { stateLines.append(combatLine(cb, system: system, kp: true)) }
         if !s.clues.isEmpty { stateLines.append("已发现线索：\(s.clueList.map(\.title).joined(separator: "、"))") }
         if !handouts.isEmpty { stateLines.append("已发手书：\(handouts.map(\.body.title).joined(separator: "、"))") }
@@ -430,6 +442,7 @@ public enum Prompts {
         let handouts = s.handoutList
         var stLines: [String] = []
         if let st = s.status[seatId] { stLines.append(statusLine(me, st)) }
+        if !s.stash.isEmpty { stLines.append("全队公共物品：\(Backpack.describe(s.stash))") }
         if let sc = s.scene { stLines.append("当前场景：\(sc.title)") }
         if let cb = s.combat { stLines.append(combatLine(cb.publicFor(seatId), system: system, kp: false)) }
         if !s.clues.isEmpty { stLines.append("已知线索：\n" + s.clueList.map { "- \($0.title)：\($0.text)" }.joined(separator: "\n")) }
@@ -566,6 +579,7 @@ public enum Prompts {
         let handouts = s.handoutList
         var stLines: [String] = []
         if let st = s.status[seatId] { stLines.append(statusLine(me, st)) }
+        if !s.stash.isEmpty { stLines.append("全队公共物品：\(Backpack.describe(s.stash))") }
         if let sc = s.scene { stLines.append("当前场景：\(sc.title)") }
         if let cb = s.combat { stLines.append(combatLine(cb.publicFor(seatId), system: system, kp: false)) }
         if !s.clueList.isEmpty {

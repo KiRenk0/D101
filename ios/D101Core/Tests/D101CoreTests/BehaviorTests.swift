@@ -125,6 +125,8 @@ final class BehaviorTests: XCTestCase {
             .ready(true),
             .say(channel: .action, text: "推门", secret: false),
             .check(skill: "潜行", extra: CheckExtra(advantage: 1, luck: 0)),
+            .item(ItemMsg(action: "give", item: "绷带", count: 2, to: "p2", secret: true)),
+            .item(ItemMsg(action: "edit", item: "怀表", detail: BagItem(id: "怀表", name: "怀表", note: "停了", weight: 0.5))),
         ]
         for m in msgs {
             let enc = try JsonCodec.encodeString(m)
@@ -378,6 +380,60 @@ final class BehaviorTests: XCTestCase {
 
         let discovered = await waitUntil(4000) { found.contains(where: { $0.title == "雾港夜航" && $0.port == 38917 }) }
         XCTAssertTrue(discovered, "应通过 UDP 信标发现局域网房间")
+    }
+
+    @MainActor
+    func testBackpackNeverLosesItemsOrLeaksSecrets() async throws {
+        let (store, dir) = try makeStore()
+        defer { store.close(); try? FileManager.default.removeItem(at: dir) }
+        let secrets = MemorySecretStore()
+        let services = Services(store: store, secrets: secrets, llm: LlmClient(secrets: secrets))
+        var a = Character.create(name: "甲一")
+        a.items = ["绷带×50", "怀表", "背包"]
+        var b = Character.create(name: "乙二")
+        b.items = ["绷带×50"]
+        try store.save(Game(id: "g-bag", title: "背包", seats: [
+            Seat(id: Seat.kp, name: "KP", control: .local),
+            Seat(id: "p1", name: "甲", control: .local, character: a),
+            Seat(id: "p2", name: "乙", control: .local, character: b),
+        ]))
+        let table = try HostTable.open(services: services, gameId: "g-bag")
+        func held(_ id: String) -> [BagItem] { table.view.state.status[id]?.held ?? [] }
+        func total(_ name: String) -> Int {
+            (held("p1") + held("p2") + table.view.state.stash).filter { $0.name == name }.reduce(0) { $0 + $1.count }
+        }
+
+        // 同时转交和存放，总数不变
+        var jobs: [Task<Void, Error>] = []
+        for _ in 0..<15 {
+            jobs.append(Task { @MainActor in try await table.item(seatId: "p1", ItemMsg(action: "give", item: "绷带", count: 2, to: "p2")) })
+            jobs.append(Task { @MainActor in try await table.item(seatId: "p2", ItemMsg(action: "give", item: "绷带", count: 1, to: "p1")) })
+            jobs.append(Task { @MainActor in try await table.item(seatId: "p1", ItemMsg(action: "stash", item: "绷带", count: 1)) })
+        }
+        for j in jobs { try await j.value }
+        XCTAssertEqual(total("绷带"), 100)
+        XCTAssertEqual(table.view.state.stash.first?.count, 15)
+
+        // 说明和私下转交不能传给第三个人
+        try await table.item(seatId: "p1", ItemMsg(action: "edit", item: "怀表", detail: BagItem(id: "怀表", name: "怀表", note: "SECRET_NOTE")))
+        try await table.item(seatId: "p1", ItemMsg(action: "give", item: "怀表", to: "p2", secret: true))
+        XCTAssertEqual(held("p2").last?.note, "SECRET_NOTE")
+        let third = try JsonCodec.encodeString(Privacy.logForDevice(table.session.log, viewer: "p3"))
+        XCTAssertFalse(third.contains("SECRET_NOTE"))
+        XCTAssertFalse(third.contains("怀表"))
+
+        // 物品名写错时不能先把伤害写进去
+        let hp = table.view.state.status["p1"]!.hp
+        do {
+            try await table.session.act(name: "update_status", args: ["investigator": .string("p1"), "hp": .number(-3), "remove_items": .array([.string("飞船")])])
+            XCTFail("应当报错")
+        } catch is CocError {}
+        XCTAssertEqual(table.view.state.status["p1"]?.hp, hp)
+
+        // 角色卡上整理物品
+        let packed = try await Actions.moveOnCard(a, ItemMsg(action: "edit", item: "背包", detail: BagItem(id: "背包", name: "背包", container: true)))
+        XCTAssertEqual(packed.held.first(where: { $0.container })?.name, "背包")
+        XCTAssertEqual(packed.items, a.items)
     }
 
     @MainActor

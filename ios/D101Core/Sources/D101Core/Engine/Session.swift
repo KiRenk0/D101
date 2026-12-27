@@ -89,7 +89,31 @@ public final class Session {
     private func tools() -> [ToolDef] { Actions.toolsFor(o.system, rules: !library.rules.isEmpty) }
     private func lookupTools() -> [ToolDef] { tools().filter { $0.name.hasPrefix("lookup_") } }
 
+    // 写入排队进行：等待存储期间别的操作可能插进来，不排队会按旧状态计算
+    private var writing = false
+    private var writers: [CheckedContinuation<Void, Never>] = []
+
+    private func beginWrite() async {
+        if !writing {
+            writing = true
+            return
+        }
+        await withCheckedContinuation { writers.append($0) }
+    }
+
+    private func endWrite() {
+        if writers.isEmpty { writing = false } else { writers.removeFirst().resume() }
+    }
+
     private func emit(_ items: [GameEvent], by: String = Seat.kp) async throws {
+        try await update(by: by) { _ in items }
+    }
+
+    /// 排到时才按最新状态生成事件，中间不会插入别的写入。
+    private func update(by: String = Seat.kp, _ build: @escaping (GameState) throws -> [GameEvent]) async throws {
+        await beginWrite()
+        defer { endWrite() }
+        let items = try build(state)
         guard !items.isEmpty else { return }
         let appended = try await o.append(items, by)
         log.append(contentsOf: appended)
@@ -97,17 +121,18 @@ public final class Session {
         o.onChanged()
     }
 
-    private func context() -> ActionContext {
+    private func context(by: String = Seat.kp) -> ActionContext {
         ActionContext(
             state: { [unowned self] in self.state },
-            emit: { [unowned self] items in try await self.emit(items, by: Seat.kp) },
+            emit: { [unowned self] items in try await self.emit(items, by: by) },
             rng: o.rng,
             gates: o.gates,
             lookupModule: { [unowned self] q in self.library.searchModule(q, limit: 5) },
             lookupLore: { [unowned self] q in self.library.searchLore(q, limit: 5) },
             system: o.system,
             lookupRules: { [unowned self] q in self.library.searchRules(q, limit: 5) },
-            check: library.check
+            check: library.check,
+            update: { [unowned self] build in try await self.update(by: by, build) }
         )
     }
 
@@ -140,9 +165,10 @@ public final class Session {
         if !t.isEmpty { try await emit([.message(.npc, speaker: n.isEmpty ? "NPC" : n, text: t, vis: vis)]) }
     }
 
+    /// - Parameter by: 发起者座位；玩家整理自己的物品时为他的座位
     @discardableResult
-    public func act(name: String, args: [String: JsonValue]) async throws -> String {
-        try await Actions.run(context(), name: name, args: args)
+    public func act(name: String, args: [String: JsonValue], by: String = Seat.kp) async throws -> String {
+        try await Actions.run(context(by: by), name: name, args: args)
     }
 
     @discardableResult
@@ -225,6 +251,7 @@ public final class Session {
         case "roll_dice": return "掷骰"
         case "combat": return "更新战斗"
         case "give_clue": return "记录线索"
+        case "move_item": return "整理物品"
         case "set_scene": return "切换场景"
         default: return "执行工具"
         }

@@ -48,7 +48,7 @@ public sealed class RpgEditor : ICardEditor
         var name = _c.Name.Trim();
         if (name.Length == 0) throw new CocException("请填写姓名");
         if (_c.Hp > _c.HpMax) throw new CocException("当前生命不能超过上限");
-        return (_c with { Name = name, Items = [.. _items.Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0)] }).Validated();
+        return (_c with { Name = name }).WithItems(_items.Split('\n')).Validated();
     }
     public void Saved() => Dirty = false;
 
@@ -282,7 +282,7 @@ internal static class EditorParts
         var story = Ui.Input(get().Backstory, v => set(get() with { Backstory = v }), max: 20000, multiline: true).Story();
         story.MinHeight = 180;
         return Ui.Panel("物品与背景", null, first,
-            Ui.Field("随身物品", Ui.Input(items, v => onItems(v.Replace("\r", "")), multiline: true), "每行一件"),
+            Ui.Field("随身物品", Ui.Input(items, v => onItems(v.Replace("\r", "")), multiline: true), "每行一件，数量写作“绷带×3”。分类、重量、装备和容器在“背包”里整理。"),
             Ui.Field("现金与资产", Ui.Input(get().Cash, v => set(get() with { Cash = v }), max: 200)), Ui.Field("背景故事", story));
     }
 }

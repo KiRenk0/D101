@@ -24,6 +24,7 @@ public abstract class SidePanel
 public sealed class SheetPanel : SidePanel
 {
     private readonly Table _t;
+    private readonly Action<string> _openBag;
     private readonly ContentControl _who = new() { Focusable = false };
     private readonly VStack _top = new() { Spacing = 10 }, _bottom = new() { Spacing = 8 };
     private readonly UiTextBox _search;
@@ -31,9 +32,11 @@ public sealed class SheetPanel : SidePanel
 
     public override UIElement View { get; }
 
-    public SheetPanel(Table t)
+    /// <param name="openBag">打开某个座位的背包</param>
+    public SheetPanel(Table t, Action<string> openBag)
     {
         _t = t;
+        _openBag = openBag;
         _search = Ui.Input("", _ => ShowSkills(_t.View), "查找技能").Name("查找技能");
         View = Pad(Ui.Col(12, _who, _top, _search, _bottom));
     }
@@ -100,6 +103,13 @@ public sealed class SheetPanel : SidePanel
         ShowSkills(v);
     }
 
+    /// <summary>角色页只留一行摘要，细节在“背包”栏。</summary>
+    private Border BagLine(Seat seat, Status st)
+    {
+        var load = Backpack.Load(seat.Character!, st.Held);
+        return Ui.Line(Ui.Col(0, Ui.Text("物品", 14, true), Ui.Muted($"{(st.Items.Count > 0 ? $"{st.Items.Count} 种" : "没有物品")}{(load.Over ? "，已超重" : "")}", 12)), Ui.Btn("打开背包", () => _openBag(seat.Id), icon: Icon.Backpack24));
+    }
+
     private void ShowSkills(View v)
     {
         _bottom.Children.Clear();
@@ -109,7 +119,7 @@ public sealed class SheetPanel : SidePanel
         var q = _search.Text.Trim();
         if (c.Rpg is not null)
         {
-            RpgSheetView.Bottom(_bottom, _t, seat, st, q);
+            RpgSheetView.Bottom(_bottom, _t, seat, st, q, BagLine(seat, st));
             return;
         }
         var names = c.Skills.Keys.Concat(st.Skills.Keys).Concat(q.Length > 0 ? Skills.All : []).Distinct().Where(n => n.Contains(q))
@@ -136,7 +146,7 @@ public sealed class SheetPanel : SidePanel
                 var ammoNote = maxAmmo > 0 ? $"弹药 {st.Ammo?.GetValueOrDefault(w.Name, maxAmmo) ?? maxAmmo}/{maxAmmo}" : "";
                 return Ui.Col(0, Ui.Text(w.Name), Ui.Muted(string.Join(" · ", new[] { w.Skill, w.Damage, w.Range, ammoNote }.Where(x => x.Length > 0)), 12));
             })]));
-        _bottom.Children.Add(Ui.Col(4, Ui.Text("物品", 14, true), Ui.Text(st.Items.Count > 0 ? string.Join('、', st.Items) : "无")));
+        _bottom.Children.Add(BagLine(seat, st));
         if (c.Backstory.Length > 0) _bottom.Children.Add(Ui.Col(4, Ui.Text("背景", 14, true), Ui.Text(c.Backstory, 13).Story()));
     }
 }

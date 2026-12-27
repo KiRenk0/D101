@@ -69,7 +69,7 @@ class RpgEditor(private val app: AppModel, character: Character) : CardEditor {
     override fun result(): Character {
         val name = c.name.trim().ifEmpty { throw CocException("请填写姓名") }
         if (c.hp > c.derived.hpMax) throw CocException("当前生命不能超过上限")
-        return c.copy(name = name, items = lines(items)).validated()
+        return c.copy(name = name).withItems(lines(items)).validated()
     }
 
     override fun saved(r: Character) {
@@ -276,7 +276,7 @@ fun WeaponList(all: List<Weapon>, fresh: Weapon, skill: String, hint: String, se
 @Composable
 fun StoryPanel(c: Character, items: String, onItems: (String) -> Unit, set: (Character) -> Unit, first: @Composable () -> Unit = {}) = Panel("物品与背景") {
     first()
-    Field("随身物品", items, hint = "每行一件", max = 20000, lines = 3, onChange = onItems)
+    Field("随身物品", items, hint = "每行一件，数量写作“绷带×3”。分类、重量和容器在“背包”里整理。", max = 20000, lines = 3, onChange = onItems)
     Field("现金与资产", c.cash) { set(c.copy(cash = it)) }
     Field("背景故事", c.backstory, max = 20000, lines = 6, story = true) { set(c.copy(backstory = it)) }
 }

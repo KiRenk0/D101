@@ -195,6 +195,11 @@ public sealed class CharacterPage(string id) : PageView
     {
         get
         {
+            yield return Ui.Btn("背包", () =>
+            {
+                if (_editor!.Dirty) throw new CocException("请先保存这张卡，再整理背包");
+                Shell.Open(new CardBagPage(id));
+            }, icon: Icon.Backpack24);
             yield return Ui.Btn("导出 JSON", () =>
             {
                 var c = _editor!.Result();

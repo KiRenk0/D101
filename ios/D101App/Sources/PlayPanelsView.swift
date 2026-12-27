@@ -7,8 +7,12 @@ struct PlayPanelsView: View {
     @Environment(\.dismiss) private var dismiss
     let table: GameTable
     let hostTable: HostTable?
+    /// 局面每次变化都会递增，靠它刷新已经打开的页面
+    let version: Int
 
     @State private var tab = 0
+    @State private var bagSeat = ""
+    @State private var bagSheet: BagSheet?
     @State private var noteText = ""
     @State private var summaryText = ""
     @State private var summaryRevealed = false
@@ -29,6 +33,7 @@ struct PlayPanelsView: View {
             VStack(spacing: 0) {
                 Picker("", selection: $tab) {
                     Text("角色").tag(0)
+                    Text("背包").tag(4)
                     Text("线索").tag(1)
                     Text("笔记").tag(2)
                     Text("管理").tag(3)
@@ -41,6 +46,7 @@ struct PlayPanelsView: View {
                     case 0: charactersTab
                     case 1: cluesTab
                     case 2: notesTab
+                    case 4: bagTab
                     default: manageTab
                     }
                 }
@@ -55,6 +61,11 @@ struct PlayPanelsView: View {
                 summaryText = state.summary?.text ?? ""
             }
             .sheet(item: $shareFile) { f in ShareSheet(items: [f.url]) }
+            .sheet(item: $bagSheet) { s in
+                if let seat = currentBagSeat, let src = bagSource(seat) {
+                    BagSheetView(source: src, sheet: s).environmentObject(app)
+                }
+            }
             .sheet(item: $patchTarget) { seat in
                 if let host = hostTable, let st = state.status[seat.id], let ch = seat.character {
                     ManualPatchSheet(host: host, seat: seat, character: ch, current: st)
@@ -107,8 +118,13 @@ struct PlayPanelsView: View {
                         Text("状态：" + st.conditions.map { Status.formatCondition($0, rounds: st.conditionRounds) }.joined(separator: "、"))
                             .font(.caption).foregroundColor(.orange)
                     }
-                    if !st.items.isEmpty {
-                        Text("携带：\(st.items.joined(separator: "、"))").font(.caption).foregroundColor(.secondary)
+                    if hostTable != nil || table.mine.contains(seat.id) {
+                        Button {
+                            bagSeat = seat.id
+                            tab = 4
+                        } label: {
+                            Label("背包（\(st.items.count) 种\(Backpack.load(ch, st.held).over ? "，已超重" : "")）", systemImage: "bag").font(.caption)
+                        }
                     }
                     if hostTable != nil && table.isKp {
                         Button {
@@ -160,6 +176,40 @@ struct PlayPanelsView: View {
                 }
                 .buttonStyle(.borderedProminent)
             }
+        }
+    }
+
+    private var bagSeats: [Seat] {
+        let all = state.investigators.filter { hostTable != nil || table.mine.contains($0.id) }
+        return all.filter { table.mine.contains($0.id) } + all.filter { !table.mine.contains($0.id) }
+    }
+
+    private var currentBagSeat: Seat? { bagSeats.first(where: { $0.id == bagSeat }) ?? bagSeats.first }
+
+    private func bagSource(_ seat: Seat) -> BagSource? {
+        guard let ch = seat.character, let st = state.status[seat.id] else { return nil }
+        let table = self.table
+        return BagSource(
+            card: ch, status: st, items: st.held, stash: state.stash,
+            mates: state.investigators.filter { $0.id != seat.id },
+            canAct: hostTable != nil || table.mine.contains(seat.id), canEdit: hostTable != nil
+        ) { m in
+            try await table.item(seatId: seat.id, m)
+        }
+    }
+
+    @ViewBuilder
+    private var bagTab: some View {
+        if let seat = currentBagSeat, let src = bagSource(seat) {
+            if bagSeats.count > 1 {
+                Picker("谁的背包", selection: Binding(get: { seat.id }, set: { bagSeat = $0 })) {
+                    ForEach(bagSeats) { s in Text(s.displayName).tag(s.id) }
+                }
+            }
+            BagSections(source: src) { bagSheet = $0 }
+        } else {
+            Text("没有可以查看的背包。").font(.subheadline).foregroundColor(.secondary)
+            if !state.stash.isEmpty { Text("全队公共物品：\(Backpack.names(state.stash))").font(.subheadline) }
         }
     }
 

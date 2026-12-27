@@ -19,6 +19,8 @@ public sealed class ActionContext
     public required Func<GameState> State { get; init; }
     /// <summary>可见范围取事件自带的 Vis</summary>
     public required Func<IReadOnlyList<GameEvent>, Task> Emit { get; init; }
+    /// <summary>按写入那一刻的状态生成事件，用于不能被别人的操作打断的修改</summary>
+    public required Func<Func<GameState, IReadOnlyList<GameEvent>>, Task> Update { get; init; }
     public required Rng Rng { get; init; }
     public IGates? Gates { get; init; }
     public required Func<string, string> LookupModule { get; init; }
@@ -52,6 +54,15 @@ internal sealed class Args(JsonObject o)
         if (!Has(key)) return fallback ?? throw Bad(key, "不能为空");
         if (!double.TryParse(Str(key), NumberStyles.Float, CultureInfo.InvariantCulture, out var n) || n % 1 != 0) throw Bad(key, "应为整数");
         return n >= min && n <= max ? (int)n : throw Bad(key, $"须在 {min}–{max} 之间");
+    }
+
+    /// <summary>可以留空的数字；没有给出时保留原值，空文字表示清空</summary>
+    public double? Number(string key, double? fallback)
+    {
+        if (!Has(key)) return fallback;
+        var t = Str(key).Trim();
+        if (t.Length == 0) return null;
+        return double.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out var n) && double.IsFinite(n) ? n : throw Bad(key, "应为数字");
     }
 
     public bool Bool(string key, bool fallback = false) => o[key]?.GetValueKind() switch
@@ -298,7 +309,7 @@ public static partial class Actions
     public static Task<string> Run(ActionContext ctx, string name, JsonObject args)
     {
         var a = new Args(args);
-        if (ctx.System != RuleSystem.Coc7 && name is not ("roll_dice" or "give_clue" or "set_scene" or "whisper" or "combat" or "lookup_module" or "lookup_lore" or "lookup_rules")) return RunRpg(ctx, name, a);
+        if (ctx.System != RuleSystem.Coc7 && name is not ("roll_dice" or "give_clue" or "set_scene" or "whisper" or "combat" or "move_item" or "lookup_module" or "lookup_lore" or "lookup_rules")) return RunRpg(ctx, name, a);
         return name switch
         {
             "request_check" => RequestCheck(ctx, a),
@@ -314,6 +325,7 @@ public static partial class Actions
             "set_scene" => SetScene(ctx, a),
             "whisper" => Whisper(ctx, a),
             "combat" => DoCombat(ctx, a),
+            "move_item" => MoveItem(ctx, a),
             "lookup_module" => Task.FromResult(ctx.LookupModule(a.Str("query")) is { Length: > 0 } m ? m : "模组里没有找到相关内容"),
             "lookup_lore" => Task.FromResult(ctx.LookupLore(a.Str("query")) is { Length: > 0 } l ? l : "资料里没有找到相关内容"),
             "lookup_rules" => Task.FromResult(ctx.LookupRules(a.Str("query")) is { Length: > 0 } u ? u : "规则书里没有找到相关内容"),
@@ -637,6 +649,8 @@ public static partial class Actions
         bool heal = a.Bool("heal_major_wound"), recover = a.Bool("recover_sanity");
         var reason = a.Str("reason", "");
 
+        // 物品名不对时先报错，免得伤害已经写入
+        ChangeItems(StatusOf(ctx, seat), new(), addI, delI);
         var notes = new List<string>();
         if (hp < 0) notes.Add((await Hurt(ctx, seat, -hp, 0, reason, null))[me.Length..]);
         var d = seat.Character!.Derived;
@@ -695,10 +709,12 @@ public static partial class Actions
             set = set with { Ammo = new(st.Ammo ?? []) { [w.Name] = maxAmmo } };
             notes.Add($"{w.Name}装填至 {maxAmmo}/{maxAmmo}");
         }
-        if (addI.Length + delI.Length > 0) set = set with { Items = [.. st.Items.Where(x => !delI.Contains(x)), .. addI] };
-        foreach (var (label, xs) in new[] { ("获得", addI), ("失去", delI) })
-            if (xs.Length > 0) notes.Add($"{label}：{string.Join('、', xs)}");
-        if (set != new StatusPatch()) await ctx.Emit([Change(seat, set, string.Join('；', notes.Prepend(reason).Where(x => x.Length > 0)))]);
+        await ctx.Update(s =>
+        {
+            var (full, itemNotes) = ChangeItems(s.Status[seat.Id], set, addI, delI);
+            notes.AddRange(itemNotes);
+            return full == new StatusPatch() ? [] : [Change(seat, full, string.Join('；', notes.Prepend(reason).Where(x => x.Length > 0)))];
+        });
         return $"{me}：{(notes.Count > 0 ? string.Join('；', notes) : "没有变化")}";
     }
 

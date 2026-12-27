@@ -1,5 +1,6 @@
 package com.aicoc.core.net
 
+import com.aicoc.core.Backpack
 import com.aicoc.core.Channel
 import com.aicoc.core.Character
 import com.aicoc.core.CocException
@@ -120,6 +121,10 @@ class RoomHost(private val o: RoomHostOptions) {
             )
             is RollMsg -> need(filled(m.expr, 100))
             is PushMsg -> need(filled(m.checkId, 80) && m.how.length <= 4000)
+            is ItemMsg -> need(
+                m.action in ItemMsg.allowed && filled(m.item, 210) && (m.count == null || m.count in 1..Backpack.MAX_COUNT) && (m.to?.length ?: 0) <= 80 &&
+                    (m.container?.length ?: 0) <= 210 && (m.action == "edit") == (m.detail != null) && (m.detail == null || Backpack.valid(m.detail)),
+            )
             is AnswerMsg, AdvanceMsg, SpectateMsg, is ReadyMsg -> Unit
         }
     }
@@ -147,7 +152,7 @@ class RoomHost(private val o: RoomHostOptions) {
                     if (c.seatId == Seat.SPECTATOR) send(id, ErrorMsg("旁观者只能观看，不能操作"))
                     else o.onReady(c.seatId, m.ready)
                 }
-                (m is SayMsg || m is CheckMsg || m is RollMsg || m is PushMsg || m is AdvanceMsg) && c.stage == Stage.Seated -> {
+                (m is SayMsg || m is CheckMsg || m is RollMsg || m is PushMsg || m is AdvanceMsg || m is ItemMsg) && c.stage == Stage.Seated -> {
                     if (c.seatId == Seat.SPECTATOR) send(id, ErrorMsg("旁观者只能观看，不能操作"))
                     else o.act(c.seatId, m)
                 }

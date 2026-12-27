@@ -49,7 +49,9 @@ public enum Transcript {
             let reason = sn.reason.isEmpty ? "" : "（\(sn.reason)）"
             return "\(who(seats, sn.seatId)) 理智检定：掷出 \(sn.result.roll.value) / \(sn.result.before)，损失 \(sn.result.loss) 点\(reason)"
         case .status(let st):
-            return "\(who(seats, st.seatId))：\(st.note)"
+            return st.note.isEmpty ? "" : "\(who(seats, st.seatId))：\(st.note)"
+        case .stash(let b):
+            return b.note.isEmpty ? "" : "公共物品：\(b.note)"
         case .clue(let cl):
             return "线索 · \(cl.title)\n\(cl.text)"
         case .handout(let ho):
@@ -87,6 +89,7 @@ public enum Transcript {
             case .check, .test, .roll, .san: kindLabel = "检定"
             case .status: kindLabel = "状态"
             case .combat: kindLabel = "战斗"
+            case .stash: kindLabel = "物品"
             default: kindLabel = "记录"
             }
             let start = text.index(range.lowerBound, offsetBy: -20, limitedBy: text.startIndex) ?? text.startIndex

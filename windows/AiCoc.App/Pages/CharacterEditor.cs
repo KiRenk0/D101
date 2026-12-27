@@ -41,8 +41,7 @@ public sealed class CharacterEditor : ICardEditor
     {
         var name = _c.Name.Trim();
         if (name.Length == 0) throw new CocException("请填写姓名");
-        var items = _items.Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
-        return (_c with { Name = name, Items = items }).Validated();
+        return (_c with { Name = name }).WithItems(_items.Split('\n')).Validated();
     }
     public void Saved() => Dirty = false;
 

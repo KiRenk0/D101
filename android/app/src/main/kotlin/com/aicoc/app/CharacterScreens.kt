@@ -253,6 +253,10 @@ class CharacterScreen(app: AppModel, character: Character) : Screen(app) {
         MoreMenu(
             "更多",
             buildList {
+                add("背包" to {
+                    if (editor.dirty) throw CocException("请先保存这张卡，再整理背包")
+                    app.open(CardBagScreen(app, editor.result()) { editor.saved(it) })
+                })
                 add("导出 JSON" to {
                     val c = editor.result()
                     if (app.saveFile("${c.name}.json", com.aicoc.core.importer.CardPack.write(c))) app.say("角色卡已导出")

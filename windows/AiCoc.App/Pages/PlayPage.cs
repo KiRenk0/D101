@@ -175,7 +175,8 @@ public sealed class PlayPage : PageView
         _wasKp = isKp;
         _panels.Clear();
         if (_host is not null && isKp) _panels.Add(("tools", "主持", new KpToolsPanel(_host)));
-        _panels.Add(("sheet", "角色", new SheetPanel(_t)));
+        _panels.Add(("sheet", "角色", new SheetPanel(_t, OpenBag)));
+        _panels.Add(("bag", "背包", new BagPanel(_t)));
         _panels.Add(("clues", "线索", new CluesPanel(_t)));
         _panels.Add(("world", "人物地点", new WorldPanel(_t, SearchFor)));
         _panels.Add(("notes", "笔记", new NotesPanel(_t)));
@@ -191,14 +192,28 @@ public sealed class PlayPage : PageView
         _panel = picked.Panel;
         _panel.Update(_t.View);
         _side.Content = _panel.View;
+        ShowTabs();
+    }
+
+    private void ShowTabs()
+    {
         _tabs.Children.Clear();
-        _tabs.Children.Add(Ui.Segments(_panels.Select(p => new Option(p.Id, p.Label)), _activeTab, id =>
-        {
-            _activeTab = id;
-            _panel = _panels.Find(p => p.Id == id).Panel;
-            _panel.Update(_t.View);
-            _side.Content = _panel.View;
-        }));
+        _tabs.Children.Add(Ui.Segments(_panels.Select(p => new Option(p.Id, p.Label)), _activeTab, OpenTab));
+    }
+
+    private void OpenTab(string id)
+    {
+        _activeTab = id;
+        _panel = _panels.Find(p => p.Id == id).Panel;
+        _panel.Update(_t.View);
+        _side.Content = _panel.View;
+    }
+
+    private void OpenBag(string seatId)
+    {
+        ((BagPanel)_panels.Find(p => p.Id == "bag").Panel).Show(seatId);
+        OpenTab("bag");
+        ShowTabs();
     }
 
     public override string Title => _t.View.State.Scene?.Title ?? _t.Title;
@@ -408,6 +423,7 @@ public sealed class PlayPage : PageView
         {
             SummaryEvent or AssistantEvent or SeatEvent => false,
             StatusEvent s => s.Note.Length > 0,
+            StashEvent s => s.Note.Length > 0,
             // 花费幸运后会再记一次，只显示后一次
             CheckEvent c => c.LuckSpent is > 0 || !checks[c.CheckId].Any(x => x.LuckSpent is > 0),
             _ => true,
@@ -527,6 +543,7 @@ public sealed class PlayPage : PageView
             SanEvent e => Card(Ui.Col(2, Ui.Text($"{Who(e.SeatId)}　理智检定", 14, true), e.Reason.Length > 0 ? Ui.Muted(e.Reason) : null, Ui.Num($"{e.Result.Roll.Value} / {e.Result.Before}　损失 {e.Result.Loss}")),
                 e.Result.Permanent ? "永久疯狂" : e.Result.Fumble ? "大失败" : e.Result.Success ? "稳住" : "动摇", e.Result.Success, e.Result.Fumble || e.Result.Permanent),
             StatusEvent e => Small(Ui.Text($"{Who(e.SeatId)}：{e.Note}", 13)),
+            StashEvent e => Small(Ui.Text($"公共物品：{e.Note}", 13)),
             ClueEvent e => Ui.Note(Ui.Col(2, Ui.Text($"发现线索　{e.Title}", 14, true), Ui.Text(e.Text).Story())),
             HandoutEvent e => HandoutCard(e),
             SceneEvent e => SceneLine(e),

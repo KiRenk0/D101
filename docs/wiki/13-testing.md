@@ -27,21 +27,23 @@
 
 ## 跨端标准用例
 
-`main` 分支的 Windows 和 Android 两端核心各写了一份，靠 `shared/spec` 里的同一组用例保证一致（iOS 6 已独立至 `iOS_classic` 分支，默认不同步）。目前共 1884 条：
+`main` 分支的三端核心各写了一份，靠 `shared/spec` 里的同一组用例保证一致（iOS 6 已独立至 `iOS_classic` 分支，默认不同步）。目前共 1991 条：
 
 | 文件 | 条数 | 内容 |
 |---|--:|---|
 | `rpg.json` | 650 | D&D、赛博朋克、通用规则和规则书 |
-| `rules.json` | 540 | COC 判定、理智、伤害、成长 |
+| `rules.json` | 568 | COC 判定、理智、伤害、成长 |
 | `chargen.json` | 275 | COC 车卡 |
 | `skills.json` | 133 | 技能名称 |
 | `dice.json` | 78 | 骰子 |
 | `character.json` | 73 | 角色状态、数值查找、结团 |
+| `bag.json` | 64 | 背包：文字互换、增减、容器、负重、合并 |
 | `thinking.json` | 59 | 思考参数 |
 | `update.json` | 24 | 版本比较和发布说明 |
 | `import.json` | 23 | 各种导入格式 |
 | `retrieval.json` | 21 | 切块、分词、检索 |
-| `events.json` | 8 | 事件重放与可见范围 |
+| `events.json` | 15 | 事件重放与可见范围 |
+| `ideas.json` | 8 | 行动灵感的解析 |
 
 每条用例写明调用什么、输入什么、应该得到什么：
 
@@ -81,6 +83,18 @@ dotnet run --project windows/AiCoc.UiTests -- "$(cygpath -w "$PWD/test-results/w
 **Android**：用 Robolectric 在电脑上运行，不需要手机或模拟器。测试都在 [FlowTest.kt](../../android/app/src/test/kotlin/com/aicoc/app/FlowTest.kt)，截图在 `test-results/android`。
 
 改了界面文字后，测试可能因为找不到按钮而失败，要一起修改。
+
+## 跨端联机
+
+[LanTest.kt](../../android/core/src/test/kotlin/com/aicoc/core/LanTest.kt) 用 Kotlin 的加入者连接 Windows 核心开的房间，核对两端的消息真的互通。平时跳过，要先开房：
+
+```bash
+source scripts/env.sh
+dotnet run --project windows/AiCoc.LanHost -- .tools/tmp/lan 38990 38917   # 记下输出里的 code
+AICOC_LAN=127.0.0.1:38917:房间码 bash scripts/gradle.sh :core:test --tests '*LanTest*'
+```
+
+每次要用新的数据目录，因为测试会占用唯一的空位。
 
 ## 自动测试发现不了的
 

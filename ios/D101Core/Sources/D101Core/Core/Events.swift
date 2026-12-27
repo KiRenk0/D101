@@ -79,6 +79,8 @@ public struct Seat: Codable, Equatable, Identifiable, Sendable {
         ch.skills = [:]
         ch.weapons = []
         ch.items = []
+        ch.bag = nil
+        ch.carryMax = nil
         ch.cash = ""
         ch.backstory = ""
         ch.settled = nil
@@ -174,6 +176,8 @@ public struct StatusPatch: Codable, Equatable, Sendable {
     public var ticked: [String]?
     public var items: [String]?
     public var rpg: RpgState?
+    /// 空列表表示物品细节已清空，以 items 为准
+    public var bag: [BagItem]?
 
     public init(
         hp: Int? = nil, mp: Int? = nil, san: Int? = nil, luck: Int? = nil,
@@ -181,25 +185,45 @@ public struct StatusPatch: Codable, Equatable, Sendable {
         dayStartSan: Int? = nil, sanLostToday: Int? = nil,
         conditions: [String]? = nil, conditionRounds: [String: Int]? = nil,
         ammo: [String: Int]? = nil, skills: [String: Int]? = nil, ticked: [String]? = nil,
-        items: [String]? = nil, rpg: RpgState? = nil
+        items: [String]? = nil, rpg: RpgState? = nil, bag: [BagItem]? = nil
     ) {
         self.hp = hp; self.mp = mp; self.san = san; self.luck = luck
         self.majorWound = majorWound; self.life = life; self.sanity = sanity
         self.dayStartSan = dayStartSan; self.sanLostToday = sanLostToday
         self.conditions = conditions; self.conditionRounds = conditionRounds
         self.ammo = ammo; self.skills = skills; self.ticked = ticked; self.items = items; self.rpg = rpg
+        self.bag = bag
     }
 
     public func applyTo(_ s: Status) -> Status {
         let nextRounds: [String: Int]? = conditionRounds.map { $0.isEmpty ? nil : $0 } ?? s.conditionRounds
         let nextAmmo: [String: Int]? = ammo.map { $0.isEmpty ? nil : $0 } ?? s.ammo
+        // 只有文字的旧事件：沿用原有细节，再按文字对齐
+        let nextBag: [BagItem]?
+        if let bag {
+            nextBag = bag.isEmpty ? nil : bag
+        } else if let old = s.bag, let items {
+            nextBag = Backpack.write(Backpack.of(items, old)).bag
+        } else {
+            nextBag = s.bag
+        }
         return Status(
             hp: hp ?? s.hp, mp: mp ?? s.mp, san: san ?? s.san, luck: luck ?? s.luck,
             majorWound: majorWound ?? s.majorWound, life: life ?? s.life, sanity: sanity ?? s.sanity,
             dayStartSan: dayStartSan ?? s.dayStartSan, sanLostToday: sanLostToday ?? s.sanLostToday,
             conditions: conditions ?? s.conditions, conditionRounds: nextRounds, ammo: nextAmmo,
-            skills: skills ?? s.skills, ticked: ticked ?? s.ticked, items: items ?? s.items, rpg: rpg ?? s.rpg
+            skills: skills ?? s.skills, ticked: ticked ?? s.ticked, items: items ?? s.items, rpg: rpg ?? s.rpg,
+            bag: nextBag
         )
+    }
+
+    /// 写入新的物品清单。
+    public func carrying(_ s: Status, _ list: [BagItem]) -> StatusPatch {
+        let w = Backpack.write(list)
+        var next = self
+        next.items = w.items
+        next.bag = w.bag ?? (s.bag == nil ? nil : [])
+        return next
     }
 }
 
@@ -318,6 +342,15 @@ public struct CombatBody: Codable, Equatable, Sendable {
     }
 }
 
+/// 全队公共物品的完整清单，所有人可见。
+public struct StashBody: Codable, Equatable, Sendable {
+    public var items: [BagItem]
+    public var note: String
+    public init(items: [BagItem], note: String = "") {
+        self.items = items; self.note = note
+    }
+}
+
 public struct AssistantBody: Codable, Equatable, Sendable {
     public var role: String
     public var text: String
@@ -345,6 +378,7 @@ public enum GameEventKind: Equatable, Sendable {
     case handout(HandoutBody)
     case scene(Scene)
     case combat(CombatBody)
+    case stash(StashBody)
     case summary(Summary)
     case assistant(AssistantBody)
     case seat(SeatBody)
@@ -407,6 +441,9 @@ public struct GameEvent: Codable, Equatable, Sendable, Identifiable {
     public static func combat(_ combat: Combat?, note: String? = nil, vis: Visibility = .public, by: String = Seat.kp) -> GameEvent {
         GameEvent(.combat(CombatBody(combat: combat, note: note)), vis: vis, by: by)
     }
+    public static func stash(items: [BagItem], note: String, vis: Visibility = .public, by: String = Seat.kp) -> GameEvent {
+        GameEvent(.stash(StashBody(items: items, note: note)), vis: vis, by: by)
+    }
     public static func summary(upToSeq: Int, text: String) -> GameEvent {
         GameEvent(.summary(Summary(upToSeq: upToSeq, text: text)), vis: .kp, by: Seat.kp)
     }
@@ -433,6 +470,7 @@ public struct GameEvent: Codable, Equatable, Sendable, Identifiable {
         case handoutId, caption, image
         case description, time
         case combat
+        case items
         case upToSeq
         case role
         case seat, removed
@@ -520,6 +558,11 @@ public struct GameEvent: Codable, Equatable, Sendable, Identifiable {
                 combat: try c.decodeIfPresent(Combat.self, forKey: .combat),
                 note: try c.decodeIfPresent(String.self, forKey: .note)
             ))
+        case "stash":
+            kind = .stash(StashBody(
+                items: try c.decode([BagItem].self, forKey: .items),
+                note: try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+            ))
         case "summary":
             kind = .summary(Summary(
                 upToSeq: try c.decode(Int.self, forKey: .upToSeq),
@@ -605,6 +648,10 @@ public struct GameEvent: Codable, Equatable, Sendable, Identifiable {
             try c.encode("combat", forKey: .type)
             try c.encodeIfPresent(b.combat, forKey: .combat)
             try c.encodeIfPresent(b.note, forKey: .note)
+        case .stash(let b):
+            try c.encode("stash", forKey: .type)
+            try c.encode(b.items, forKey: .items)
+            try c.encode(b.note, forKey: .note)
         case .summary(let b):
             try c.encode("summary", forKey: .type)
             try c.encode(b.upToSeq, forKey: .upToSeq)
@@ -652,6 +699,14 @@ public struct GameState: Codable, Equatable, Sendable {
             }
         }
         return out
+    }
+
+    /// 全队公共物品
+    public var stash: [BagItem] {
+        for e in events.reversed() {
+            if case .stash(let b) = e.kind { return b.items }
+        }
+        return []
     }
 
     public func seat(_ id: String) -> Seat? { seats.first { $0.id == id } }

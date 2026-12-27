@@ -1,5 +1,6 @@
 package com.aicoc.core.net
 
+import com.aicoc.core.BagItem
 import com.aicoc.core.Channel
 import com.aicoc.core.Character
 import com.aicoc.core.GameEvent
@@ -9,13 +10,16 @@ import com.aicoc.core.engine.Draft
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonClassDiscriminator
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.net.URI
 import java.net.URISyntaxException
 import java.net.URLDecoder
 
 // 与 Windows 端通用的联机消息。改动这里要同时改 C# 版，并提高 PROTOCOL_VERSION。
 
-const val PROTOCOL_VERSION = 4
+const val PROTOCOL_VERSION = 5
 
 @Serializable
 @JsonClassDiscriminator("t")
@@ -70,6 +74,43 @@ data object SpectateMsg : GuestMsg
 @Serializable
 @SerialName("ready")
 data class ReadyMsg(val ready: Boolean) : GuestMsg
+
+/**
+ * 整理自己的物品。含义同 move_item 动作，但不能凭空增加物品或改动名称和数量。
+ * @param item 物品编号或名称
+ * @param to 转交对象的座位编号
+ * @param container 放进哪个容器；空表示取出来
+ * @param detail edit 时的新内容，只取分类、说明、重量和容器设置
+ */
+@Serializable
+@SerialName("item")
+data class ItemMsg(
+    val action: String, val item: String, val count: Int? = null, val to: String? = null, val container: String? = null, val secret: Boolean = false, val detail: BagItem? = null,
+) : GuestMsg {
+    /** 换成 move_item 动作的参数。 */
+    internal fun toArgs(seatId: String): JsonObject = buildJsonObject {
+        put("character", seatId)
+        put("action", action)
+        put("item", item)
+        put("secret", secret)
+        count?.let { put("count", it) }
+        to?.let { put("to", it) }
+        container?.let { put("container", it) }
+        detail?.let { d ->
+            put("name", d.name)
+            put("count", d.count)
+            put("kind", d.kind.name)
+            put("note", d.note.orEmpty())
+            d.weight?.let { put("weight", it) } ?: put("weight", "")
+            d.capacity?.let { put("capacity", it) } ?: put("capacity", "")
+            put("is_container", d.container)
+        }
+    }
+
+    companion object {
+        val allowed = setOf("use", "drop", "give", "stash", "take", "equip", "unequip", "store", "edit")
+    }
+}
 
 @Serializable
 enum class GateKind {

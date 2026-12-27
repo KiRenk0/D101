@@ -28,6 +28,7 @@ object Transcript {
         is TestEvent -> "${ev.name} ${ev.skillName}${if (ev.reason.isNullOrEmpty()) "" else "（${ev.reason}）"}：${RpgRules.describe(ev.result)}"
         is SanEvent -> "${who(seats, ev.seatId)} 理智检定：掷出 ${ev.result.roll.value} / ${ev.result.before}，损失 ${ev.result.loss} 点${if (ev.reason.isEmpty()) "" else "（${ev.reason}）"}"
         is StatusEvent -> "${who(seats, ev.seatId)}：${ev.note}"
+        is StashEvent -> if (ev.note.isEmpty()) "" else "公共物品：${ev.note}"
         is ClueEvent -> "线索 · ${ev.title}\n${ev.text}"
         is HandoutEvent -> if (ev.caption.isNotEmpty()) "手书 · ${ev.title}\n${ev.caption}" else "手书 · ${ev.title}"
         is SceneEvent -> "${ev.title}${if (ev.time.isNullOrEmpty()) "" else "（${ev.time}）"}${if (ev.description.isEmpty()) "" else "\n${ev.description}"}"
@@ -208,6 +209,7 @@ object Transcript {
             val idx = text.indexOf(q, ignoreCase = true)
             if (idx < 0) continue
             val kind = when (ev) {
+                is StashEvent -> "物品"
                 is ClueEvent -> "线索"
                 is HandoutEvent -> "手书"
                 is SceneEvent -> "场景"

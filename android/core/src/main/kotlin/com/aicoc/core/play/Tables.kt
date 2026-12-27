@@ -33,6 +33,7 @@ import com.aicoc.core.net.GateInfo
 import com.aicoc.core.net.GateKind
 import com.aicoc.core.net.GuestMsg
 import com.aicoc.core.net.GuestStatus
+import com.aicoc.core.net.ItemMsg
 import com.aicoc.core.net.JoinInfo
 import com.aicoc.core.net.PushMsg
 import com.aicoc.core.net.RollMsg
@@ -235,6 +236,9 @@ abstract class Table {
     abstract suspend fun roll(expr: String)
     abstract suspend fun push(checkId: String, how: String)
     abstract suspend fun advance()
+
+    /** 整理物品，含义同 move_item 动作。add、discard 和改名改数量只有房主能用。 */
+    abstract suspend fun item(seatId: String, m: ItemMsg)
     abstract fun answer(gateId: String, ok: Boolean)
     abstract fun close()
 }
@@ -702,9 +706,9 @@ class HostTable private constructor(private val s: Services, game: Game, library
     val turnHasMechanics: Boolean
         get() {
             val events = session.state.events
-            val last = events.lastOrNull { it.by != Seat.KP }?.seq ?: 0
+            val last = lastSpoken(events)
             return events.any {
-                it.seq > last && (it is RollEvent || it is CheckEvent || it is TestEvent || it is SanEvent || it is StatusEvent || it is ClueEvent || it is SceneEvent || it is CombatEvent)
+                it.seq > last && (it is RollEvent || it is CheckEvent || it is TestEvent || it is SanEvent || it is StatusEvent || it is StashEvent || it is ClueEvent || it is SceneEvent || it is CombatEvent)
             }
         }
 
@@ -727,7 +731,7 @@ class HostTable private constructor(private val s: Services, game: Game, library
     suspend fun regenerate() {
         if (busy) throw CocException("上一轮还在进行中")
         val events = session.state.events
-        val last = events.lastOrNull { it.by != Seat.KP }?.seq ?: 0
+        val last = lastSpoken(events)
         events.firstOrNull { it.seq > last && it !is SeatEvent }?.let { session.retractFrom(it.seq) }
         work {
             if (session.kpTurn()) notify("这段叙述因为长度上限被截断，可以在设置里调大“最大输出”")
@@ -863,11 +867,26 @@ class HostTable private constructor(private val s: Services, game: Game, library
         bump(logChanged = false)
     }
 
+    override suspend fun item(seatId: String, m: ItemMsg) {
+        session.act("move_item", m.toArgs(seatId), seatId)
+    }
+
+    /** 玩家最后一次发言。整理物品不算发言，否则“整轮重来”会找不到要重来的内容。 */
+    private fun lastSpoken(events: List<GameEvent>): Int = events.lastOrNull { it is MessageEvent && it.by != Seat.KP }?.seq ?: 0
+
     private suspend fun guestAct(seatId: String, msg: GuestMsg) {
         when (msg) {
             is SayMsg -> say(seatId, msg.channel, msg.text, msg.secret)
             is CheckMsg -> check(seatId, msg.skill, msg.extra)
             is RollMsg -> roll(msg.expr)
+            is ItemMsg -> {
+                val d = msg.detail
+                if (d == null) item(seatId, msg)
+                else {
+                    val cur = session.state.status.getValue(seatId).held.find { it.id == msg.item } ?: throw CocException("这件物品已经不在背包里了")
+                    item(seatId, msg.copy(detail = d.copy(name = cur.name, count = cur.count)))
+                }
+            }
             is AdvanceMsg -> if (aiKp) advance() else throw CocException("由 KP 决定何时推进")
             is PushMsg -> {
                 val ok = session.state.events.filterIsInstance<CheckEvent>().any { it.checkId == msg.checkId && it.seatId == seatId && it.vis !is Visibility.Kp }
@@ -992,6 +1011,7 @@ class GuestTable(private val s: Services, info: JoinInfo, scope: CoroutineScope,
     override suspend fun roll(expr: String) = guest.act(RollMsg(expr))
     override suspend fun push(checkId: String, how: String) = guest.act(PushMsg(checkId, how))
     override suspend fun advance() = guest.act(AdvanceMsg)
+    override suspend fun item(seatId: String, m: ItemMsg) = guest.act(m)
     override fun answer(gateId: String, ok: Boolean) = guest.answer(gateId, ok)
     override fun close() = guest.close()
 }

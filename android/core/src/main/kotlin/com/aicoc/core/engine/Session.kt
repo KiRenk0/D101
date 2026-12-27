@@ -79,15 +79,22 @@ class Session(private val o: SessionOptions) {
     }
 
     /** 所有写入排队进行。不可中断，否则内存与存储会不一致。 */
-    private suspend fun emit(items: List<GameEvent>, by: String = Seat.KP) = withContext(NonCancellable) {
-        writing.withLock {
-            log = log + o.append(items, by)
-            cached = null
+    private suspend fun emit(items: List<GameEvent>, by: String = Seat.KP) = update(by) { items }
+
+    /** 排到时才按最新状态生成事件，中间不会插入别的写入。 */
+    private suspend fun update(by: String = Seat.KP, build: (GameState) -> List<GameEvent>) = withContext(NonCancellable) {
+        val wrote = writing.withLock {
+            val items = build(state)
+            if (items.isNotEmpty()) {
+                log = log + o.append(items, by)
+                cached = null
+            }
+            items.isNotEmpty()
         }
-        o.onChanged()
+        if (wrote) o.onChanged()
     }
 
-    private fun context(): ActionContext = ActionContext({ state }, { emit(it) }, o.rng, o.gates, { library.searchModule(it, 5) }, { library.searchLore(it, 5) }, o.system, { library.searchRules(it, 5) }, library.check)
+    private fun context(by: String = Seat.KP): ActionContext = ActionContext({ state }, { emit(it, by) }, o.rng, o.gates, { library.searchModule(it, 5) }, { library.searchLore(it, 5) }, o.system, { library.searchRules(it, 5) }, library.check, { update(by, it) })
 
     /** 开局后更换模组、故事书、规则书、战役或额外要求，下一轮起生效。 */
     fun updateConfig(library: Library, house: String, campaign: Campaign? = null) {
@@ -116,7 +123,10 @@ class Session(private val o: SessionOptions) {
     }
 
     /** 真人 KP 直接使用与 AI KP 相同的动作。 */
-    suspend fun act(name: String, args: JsonObject): String = Actions.run(context(), name, args)
+    suspend fun act(name: String, args: JsonObject): String = act(name, args, Seat.KP)
+
+    /** @param by 发起者座位；玩家整理自己的物品时为他的座位 */
+    suspend fun act(name: String, args: JsonObject, by: String): String = Actions.run(context(by), name, args)
 
     suspend fun push(checkId: String, how: String): String {
         val seatId = state.events.filterIsInstance<CheckEvent>().lastOrNull { it.checkId == checkId }?.seatId
@@ -183,6 +193,7 @@ class Session(private val o: SessionOptions) {
         "roll_dice" -> "掷骰"
         "combat" -> "更新战斗"
         "give_clue" -> "记录线索"
+        "move_item" -> "整理物品"
         "set_scene" -> "切换场景"
         else -> "执行工具"
     }

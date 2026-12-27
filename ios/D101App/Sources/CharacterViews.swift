@@ -186,9 +186,11 @@ struct CharacterDetailView: View {
                 }
             }
 
-            if !character.items.isEmpty {
-                Section("携带物品") {
-                    Text(character.items.joined(separator: "、"))
+            Section("背包") {
+                NavigationLink {
+                    CardBagView(card: character) { character = $0 }
+                } label: {
+                    Text(character.items.isEmpty ? "没有物品" : character.items.joined(separator: "、")).lineLimit(2)
                 }
             }
 

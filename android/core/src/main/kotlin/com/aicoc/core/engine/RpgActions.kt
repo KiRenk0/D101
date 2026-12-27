@@ -275,6 +275,7 @@ internal object RpgActions {
         val reason = a.str("reason", "")
         val notes = mutableListOf<String>()
         var st = statusOf(seat)
+        ItemActions.change(st, StatusPatch(), addI, delI)
         val res = LinkedHashMap(st.rpg?.resources.orEmpty())
         for ((raw, by) in wanted) {
             val name = if (raw in res) raw else res.keys.firstOrNull { raw in it || it in raw } ?: throw CocException("${me}没有“$raw”。现有资源：${res.keys.joinToString("、").ifEmpty { "无" }}")
@@ -318,11 +319,13 @@ internal object RpgActions {
             if (m.added.isNotEmpty()) notes += "状态：${m.added.joinToString("、")}"
             if (m.removed.isNotEmpty()) notes += "解除：${m.removed.joinToString("、")}"
         }
-        if ((addI + delI).isNotEmpty()) set = set.copy(items = (st.items - delI.toSet()) + addI)
-        for ((label, xs) in listOf("获得" to addI, "失去" to delI)) if (xs.isNotEmpty()) notes += "$label：${xs.joinToString("、")}"
-        // 失去生命的部分已经单独写过日志
-        val shown = if (hp < 0) notes.drop(1) else listOf(reason) + notes
-        if (set != StatusPatch()) emit(listOf(change(seat, set, shown.filter { it.isNotEmpty() }.joinToString("；"))))
+        update { s ->
+            val (full, itemNotes) = ItemActions.change(s.status.getValue(seat.id), set, addI, delI)
+            notes += itemNotes
+            // 失去生命的部分已经单独写过日志
+            val shown = if (hp < 0) notes.drop(1) else listOf(reason) + notes
+            if (full == StatusPatch()) emptyList() else listOf(change(seat, full, shown.filter { it.isNotEmpty() }.joinToString("；")))
+        }
         return "$me：${notes.joinToString("；").ifEmpty { "没有变化" }}"
     }
 

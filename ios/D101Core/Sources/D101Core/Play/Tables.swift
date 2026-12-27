@@ -217,6 +217,8 @@ public protocol GameTable: AnyObject {
     func roll(expr: String) async throws
     func push(checkId: String, how: String) async throws
     func advance() async throws
+    /// 整理物品，含义同 move_item 动作。add、discard 和改名改数量只有房主能用。
+    func item(seatId: String, _ m: ItemMsg) async throws
     func answer(gateId: String, ok: Bool)
     func close()
 }
@@ -676,7 +678,11 @@ public final class HostTable: ObservableObject, GameTable, Gates {
     public func regenerate() async throws {
         if busy { throw CocError("上一轮还在进行中") }
         let events = session.state.events
-        let lastNonKp = events.last(where: { $0.by != Seat.kp })?.seq ?? 0
+        // 整理物品不算发言，否则会找不到要重来的内容
+        let lastNonKp = events.last(where: { e in
+            if case .message = e.kind { return e.by != Seat.kp }
+            return false
+        })?.seq ?? 0
         if let first = events.first(where: {
             if case .seat = $0.kind { return false }
             return $0.seq > lastNonKp
@@ -879,8 +885,21 @@ public final class HostTable: ObservableObject, GameTable, Gates {
         bump(logChanged: false)
     }
 
+    public func item(seatId: String, _ m: ItemMsg) async throws {
+        try await session.act(name: "move_item", args: m.toArgs(seatId: seatId), by: seatId)
+    }
+
     private func guestAct(seatId: String, msg: GuestMsg) async throws {
         switch msg {
+        case .item(let m):
+            var next = m
+            if var d = m.detail {
+                guard let cur = session.state.status[seatId]?.held.first(where: { $0.id == m.item }) else { throw CocError("这件物品已经不在背包里了") }
+                d.name = cur.name
+                d.count = cur.count
+                next.detail = d
+            }
+            try await item(seatId: seatId, next)
         case .say(let ch, let text, let secret):
             try await say(seatId: seatId, channel: ch, text: text, secret: secret)
         case .check(let skill, let extra):
@@ -1191,6 +1210,7 @@ public final class GuestTable: ObservableObject, GameTable {
     public func roll(expr: String) async throws { try guest.act(.roll(expr: expr)) }
     public func push(checkId: String, how: String) async throws { try guest.act(.push(checkId: checkId, how: how)) }
     public func advance() async throws { try guest.act(.advance) }
+    public func item(seatId: String, _ m: ItemMsg) async throws { try guest.act(.item(m)) }
     public func answer(gateId: String, ok: Bool) { try? guest.answer(id: gateId, ok: ok) }
     public func close() { guest.close() }
 }

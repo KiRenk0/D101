@@ -21,6 +21,7 @@ public enum Privacy {
                         st.set.ticked = nil
                         st.set.skills = nil
                         st.set.items = nil
+                        st.set.bag = nil
                         st.set.ammo = nil
                         if var r = st.set.rpg {
                             r.resources = [:]

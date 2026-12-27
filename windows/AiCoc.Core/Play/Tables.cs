@@ -174,6 +174,8 @@ public abstract class Table : IDisposable
     public abstract Task Roll(string expr);
     public abstract Task Push(string checkId, string how);
     public abstract Task Advance();
+    /// <summary>整理物品，含义同 move_item 动作。add、discard 和改名改数量只有房主能用。</summary>
+    public abstract Task Item(string seatId, ItemMsg m);
     public abstract void Answer(string gateId, bool ok);
     public abstract void Dispose();
 }
@@ -672,14 +674,17 @@ public sealed class HostTable : Table, IGates
     /// <summary>当前末尾有连续的 KP 叙述，可以“换个说法”而不重掷骰子。</summary>
     public bool CanRewrite => !Busy && AiKp && Session.State.Events.LastOrDefault() is MessageEvent { By: Seat.KpId, Channel: not Channel.Ooc };
 
+    /// <summary>玩家最后一次发言。整理物品不算发言，否则“整轮重来”会找不到要重来的内容。</summary>
+    private static int LastSpoken(IReadOnlyList<GameEvent> events) => events.LastOrDefault(e => e is MessageEvent && e.By != Seat.KpId)?.Seq ?? 0;
+
     /// <summary>KP 最近一轮是否包含骰子、检定、理智、状态、线索、场景或战斗变动。</summary>
     public bool TurnHasMechanics
     {
         get
         {
             var events = Session.State.Events;
-            var last = events.LastOrDefault(e => e.By != Seat.KpId)?.Seq ?? 0;
-            return events.Any(e => e.Seq > last && e is RollEvent or CheckEvent or TestEvent or SanEvent or StatusEvent or ClueEvent or SceneEvent or CombatEvent);
+            var last = LastSpoken(events);
+            return events.Any(e => e.Seq > last && e is RollEvent or CheckEvent or TestEvent or SanEvent or StatusEvent or StashEvent or ClueEvent or SceneEvent or CombatEvent);
         }
     }
 
@@ -704,7 +709,7 @@ public sealed class HostTable : Table, IGates
     {
         if (Busy) throw new CocException("上一轮还在进行中");
         var events = Session.State.Events;
-        var last = events.LastOrDefault(e => e.By != Seat.KpId)?.Seq ?? 0;
+        var last = LastSpoken(events);
         if (events.FirstOrDefault(e => e.Seq > last && e is not SeatEvent) is { } first) await Session.RetractFrom(first.Seq);
         await Work(async () =>
         {
@@ -726,6 +731,8 @@ public sealed class HostTable : Table, IGates
         await Session.Push(checkId, how);
         if (AutoRun) await Run();
     }
+
+    public override Task Item(string seatId, ItemMsg m) => Session.Act("move_item", m.ToArgs(seatId), seatId);
 
     // ---------- 房间 ----------
 
@@ -783,6 +790,10 @@ public sealed class HostTable : Table, IGates
             case SayMsg m: return Say(seatId, m.Channel, m.Text, m.Secret);
             case CheckMsg m: return Check(seatId, m.Skill, m.Extra);
             case RollMsg m: return Roll(m.Expr);
+            case ItemMsg { Detail: { } d } m:
+                var cur = Session.State.Status[seatId].Held.Find(x => x.Id == m.Item) ?? throw new CocException("这件物品已经不在背包里了");
+                return Item(seatId, m with { Detail = d with { Name = cur.Name, Count = cur.Count } });
+            case ItemMsg m: return Item(seatId, m);
             case AdvanceMsg: return AiKp ? Advance() : throw new CocException("由 KP 决定何时推进");
             case PushMsg m:
                 return Session.State.Events.OfType<CheckEvent>().Any(e => e.CheckId == m.CheckId && e.SeatId == seatId && !e.Vis.IsKp)
@@ -964,6 +975,7 @@ public sealed class GuestTable : Table
     public override Task Roll(string expr) => Act(new RollMsg(expr));
     public override Task Push(string checkId, string how) => Act(new PushMsg(checkId, how));
     public override Task Advance() => Act(new AdvanceMsg());
+    public override Task Item(string seatId, ItemMsg m) => Act(m);
     public override void Answer(string gateId, bool ok) => Guest.Answer(gateId, ok);
     public override void Dispose() => Guest.Dispose();
 }

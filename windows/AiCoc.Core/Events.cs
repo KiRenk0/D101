@@ -68,7 +68,7 @@ public sealed record Seat
     /// <summary>队友只能看到公开信息；自己的卡完整保留。</summary>
     public Seat PublicFor(string viewer) => Id == viewer || Character is null ? this : this with
     {
-        Character = Character with { PlayerName = "", Residence = "", Birthplace = "", Skills = [], Weapons = [], Items = [], Cash = "", Backstory = "", Settled = null, Rpg = Character.Rpg is { } r ? new() { Origin = r.Origin, Level = r.Level, Armor = r.Armor, HeadArmor = r.HeadArmor } : null },
+        Character = Character with { PlayerName = "", Residence = "", Birthplace = "", Skills = [], Weapons = [], Items = [], Bag = null, CarryMax = null, Cash = "", Backstory = "", Settled = null, Rpg = Character.Rpg is { } r ? new() { Origin = r.Origin, Level = r.Level, Armor = r.Armor, HeadArmor = r.HeadArmor } : null },
     };
 }
 
@@ -120,6 +120,8 @@ public sealed record StatusPatch
     public Dictionary<string, int>? Skills { get; init; }
     public List<string>? Ticked { get; init; }
     public List<string>? Items { get; init; }
+    /// <summary>空列表表示物品细节已清空，以 Items 为准</summary>
+    public List<BagItem>? Bag { get; init; }
     public RpgState? Rpg { get; init; }
 
     public Status Apply(Status s) => s with
@@ -131,7 +133,16 @@ public sealed record StatusPatch
         ConditionRounds = ConditionRounds is null ? s.ConditionRounds : ConditionRounds.Count == 0 ? null : ConditionRounds,
         Ammo = Ammo is null ? s.Ammo : Ammo.Count == 0 ? null : Ammo,
         Skills = Skills ?? s.Skills, Ticked = Ticked ?? s.Ticked, Items = Items ?? s.Items, Rpg = Rpg ?? s.Rpg,
+        // 只有文字的旧事件：沿用原有细节，再按文字对齐
+        Bag = Bag is { Count: > 0 } ? Bag : Bag is not null || s.Bag is null ? null : Items is null ? s.Bag : Backpack.Write(Backpack.Of(Items, s.Bag)).Bag,
     };
+
+    /// <summary>写入新的物品清单。</summary>
+    public StatusPatch Carrying(Status s, IReadOnlyList<BagItem> list)
+    {
+        var (items, bag) = Backpack.Write(list);
+        return this with { Items = items, Bag = bag ?? (s.Bag is null ? null : []) };
+    }
 }
 
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "type")]
@@ -145,6 +156,7 @@ public sealed record StatusPatch
 [JsonDerivedType(typeof(HandoutEvent), "handout")]
 [JsonDerivedType(typeof(SceneEvent), "scene")]
 [JsonDerivedType(typeof(CombatEvent), "combat")]
+[JsonDerivedType(typeof(StashEvent), "stash")]
 [JsonDerivedType(typeof(SummaryEvent), "summary")]
 [JsonDerivedType(typeof(AssistantEvent), "assistant")]
 [JsonDerivedType(typeof(SeatEvent), "seat")]
@@ -175,6 +187,8 @@ public sealed record ClueEvent(string ClueId, string Title, string Text) : GameE
 public sealed record HandoutEvent(string HandoutId, string Title, string Caption, string Image) : GameEvent;
 public sealed record SceneEvent(string Title, string Description, string? Time = null) : GameEvent;
 public sealed record CombatEvent(Combat? Combat, string? Note = null) : GameEvent;
+/// <summary>全队公共物品的完整清单，所有人可见。</summary>
+public sealed record StashEvent(List<BagItem> Items, string Note) : GameEvent;
 public sealed record SummaryEvent(int UpToSeq, string Text) : GameEvent;
 /// <param name="Role">user 或 assistant</param>
 public sealed record AssistantEvent(string Role, string Text) : GameEvent;
@@ -194,6 +208,8 @@ public sealed class GameState
     public List<ClueEvent> Clues { get; } = [];
     [JsonIgnore] public List<HandoutEvent> Handouts { get; } = [];
     public Combat? Combat { get; set; }
+    /// <summary>全队公共物品</summary>
+    public List<BagItem> Stash { get; set; } = [];
     public Summary? Summary { get; set; }
     public int LastSeq { get; init; }
 }
@@ -240,6 +256,9 @@ public static class GameLog
                 case CombatEvent e:
                     s.Combat = e.Combat;
                     break;
+                case StashEvent e:
+                    s.Stash = e.Items;
+                    break;
                 case SummaryEvent e:
                     s.Summary = new(e.UpToSeq, e.Text);
                     break;
@@ -273,7 +292,7 @@ public static class GameLog
         {
             SeatEvent x => x with { Seat = x.Seat.PublicFor(viewer) },
             CombatEvent x when x.Combat is not null => x with { Combat = x.Combat.PublicFor(viewer) },
-            StatusEvent x when x.SeatId != viewer => x with { Set = x.Set with { Ticked = null, Skills = null, Items = null, Ammo = null, Rpg = x.Set.Rpg is { } r ? r with { Resources = [] } : null } },
+            StatusEvent x when x.SeatId != viewer => x with { Set = x.Set with { Ticked = null, Skills = null, Items = null, Bag = null, Ammo = null, Rpg = x.Set.Rpg is { } r ? r with { Resources = [] } : null } },
             _ => e,
         })];
 

@@ -376,6 +376,7 @@ internal static class Tests
         await V07Flow(s);
         await V08Flow(s);
         await V09Flow(s, data);
+        await V11Flow(s);
         await Systems(s);
     }
 
@@ -482,6 +483,86 @@ internal static class Tests
         await Click("保存到战役");
         await Until(() => s.Store.Campaign(camp.Id)!.Facts.Contains("水闸下有青石碑"), "战役已更新");
         await Click("关闭");
+        await Click("返回");
+    }
+
+    private static async Task V11Flow(Services s)
+    {
+        var shen = s.Store.Character("sample-shen")! with { Items = ["绷带×3", "帆布背包", "怀表"], Bag = null };
+        var gu = s.Store.Character("sample-gu")!;
+        const string gid = "v11-bag";
+        s.Store.Save(new Core.Data.Game
+        {
+            Id = gid, Title = "背包测试",
+            Seats =
+            [
+                new() { Id = Seat.KpId, Name = "KP", Control = SeatControl.Ai },
+                new() { Id = "p1", Name = "甲", Control = SeatControl.Local, Character = shen },
+                new() { Id = "p2", Name = "乙", Control = SeatControl.Ai, Character = gu },
+            ],
+        });
+        s.Store.Append(gid, [new MessageEvent(Channel.Narration, "KP", "雨下了一整夜。")], Seat.KpId);
+        GameState Now() => GameLog.Replay(s.Store.Game(gid)!.Seats, s.Store.Log(gid));
+
+        await Click("跑团");
+        await Click("背包测试");
+        await UntilText("雨下了一整夜");
+        await Click("打开背包");
+        await UntilText("全队公共物品");
+        Check("角色页能打开背包", Has("绷带×3"));
+
+        // 把背包设成容器，放进绷带
+        await Click("帆布背包");
+        await Click("编辑物品");
+        (await Find<CheckBox>("可以装别的东西（容器）")).RaiseEvent(new(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        var box = await Find<CheckBox>("可以装别的东西（容器）");
+        if (box.IsChecked != true)
+        {
+            box.IsChecked = true;
+            box.RaiseEvent(new(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        }
+        await Click("保存");
+        await Until(() => Now().Status["p1"].Held.Any(x => x.Container), "背包成为容器");
+        await Click("绷带×3");
+        await Choose("存放位置", "帆布背包");
+        await Click("移动");
+        await Until(() => Now().Status["p1"].Held.Any(x => x.Name == "绷带" && x.Inside == "帆布背包"), "绷带放进背包");
+        await Until(() => Has("折叠帆布背包"), "容器可以折叠");
+        await Shot("v11-bag");
+
+        // 使用、转交和公共物品
+        await Click("绷带×3");
+        await Click("使用一份");
+        await Until(() => Now().Status["p1"].Items.Contains("绷带×2"), "使用后减少一份");
+        await Click("绷带×2");
+        await Fill("操作数量", "1");
+        await Shot("v11-item");
+        await Click("转交");
+        await Until(() => Now().Status["p2"].Items.Contains("绷带"), "转交给队友");
+        await Click("怀表");
+        await Click("放入公共物品");
+        await Until(() => Now().Stash.Count == 1, "放入公共物品");
+        await Until(() => Has("取走怀表"), "公共物品可以取走");
+        await Shot("v11-stash");
+        await Click("取走怀表");
+        await Until(() => Now().Stash.Count == 0 && Now().Status["p1"].Items.Contains("怀表"), "取回公共物品");
+        await Click("添加物品");
+        await Fill("名称", "手电筒");
+        await Click("添加");
+        await Until(() => Now().Status["p1"].Items.Contains("手电筒"), "房主可以添加物品");
+        await Click("返回");
+
+        // 角色卡里的背包
+        await Click("角色卡");
+        await Click(gu.Name);
+        await Click("背包");
+        await UntilText("负重上限");
+        await Fill("负重上限", "20");
+        await Click("保存上限");
+        await Until(() => s.Store.Character("sample-gu")!.CarryMax == 20, "负重上限已保存");
+        await Shot("v11-card-bag");
+        s.Store.Save(gu);
+        await Click("返回");
         await Click("返回");
     }
 

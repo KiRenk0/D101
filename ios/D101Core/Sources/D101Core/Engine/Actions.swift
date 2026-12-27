@@ -16,6 +16,8 @@ public final class ActionContext {
     public let system: RuleSystem
     public let lookupRules: (String) -> String
     public let check: RuleSheet?
+    /// 按写入那一刻的状态生成事件，用于不能被别人的操作打断的修改
+    public let update: (@escaping (GameState) throws -> [GameEvent]) async throws -> Void
 
     public init(
         state: @escaping () -> GameState,
@@ -26,11 +28,13 @@ public final class ActionContext {
         lookupLore: @escaping (String) -> String = { _ in "" },
         system: RuleSystem = .coc7,
         lookupRules: @escaping (String) -> String = { _ in "" },
-        check: RuleSheet? = nil
+        check: RuleSheet? = nil,
+        update: ((@escaping (GameState) throws -> [GameEvent]) async throws -> Void)? = nil
     ) {
         self.state = state; self.emit = emit; self.rng = rng; self.gates = gates
         self.lookupModule = lookupModule; self.lookupLore = lookupLore
         self.system = system; self.lookupRules = lookupRules; self.check = check
+        self.update = update ?? { build in try await emit(try build(state())) }
     }
 }
 
@@ -78,6 +82,15 @@ final class Args {
 
     func optInt(_ key: String, _ min: Int, _ max: Int) throws -> Int? {
         has(key) ? try int(key, min, max) : nil
+    }
+
+    /// 可以留空的数字；没有给出时保留原值，空文字表示清空
+    func number(_ key: String, fallback: Double?) throws -> Double? {
+        guard has(key) else { return fallback }
+        let t = try str(key).trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty { return nil }
+        guard let v = Double(t), v.isFinite else { throw bad(key, "应为数字") }
+        return v
     }
 
     func map(_ key: String) throws -> [String: Int] {
@@ -155,10 +168,15 @@ public enum Actions {
     }
 
     private static let sharedTools: Set<String> = [
-        "roll_dice", "give_clue", "set_scene", "whisper", "combat",
+        "roll_dice", "give_clue", "set_scene", "whisper", "combat", "move_item",
         "lookup_module", "lookup_lore", "lookup_rules",
     ]
     private static let noTick: Set<String> = [Skills.credit, Skills.mythos]
+
+    /// 不在跑团时整理角色卡上的物品，规则与局内相同。
+    public static func moveOnCard(_ card: Character, _ m: ItemMsg) async throws -> Character {
+        try await ItemActions.onCard(card, m)
+    }
 
     public static func findSeat(_ s: GameState, name: String) throws -> Seat {
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -507,6 +525,9 @@ public enum Actions {
         case "combat":
             return try await combatAction(ctx, a)
 
+        case "move_item":
+            return try await ItemActions.move(ctx, a)
+
         case "lookup_module":
             let res = ctx.lookupModule(try a.str("query"))
             return res.isEmpty ? "模组里没有找到相关内容" : res
@@ -757,6 +778,8 @@ public enum Actions {
         let recover = try a.bool("recover_sanity")
         let reason = try a.str("reason", fallback: "")
 
+        // 物品名不对时先报错，免得伤害已经写入
+        _ = try ItemActions.change(ctx.state().status[seat.id] ?? Status.initial(ch), StatusPatch(), add: addI, del: delI)
         var notes: [String] = []
         if hp < 0 {
             let h = try await hurt(ctx, seat: seat, amount: -hp, armor: 0, reason: reason, rollEv: nil)
@@ -817,14 +840,12 @@ public enum Actions {
             set.ammo = ammo
             notes.append("\(w.name)装填至 \(maxAmmo)/\(maxAmmo)")
         }
-        if !addI.isEmpty || !delI.isEmpty {
-            let delSet = Set(delI)
-            set.items = st.items.filter { !delSet.contains($0) } + addI
-            if !addI.isEmpty { notes.append("获得：\(addI.joined(separator: "、"))") }
-            if !delI.isEmpty { notes.append("失去：\(delI.joined(separator: "、"))") }
-        }
-        if set != StatusPatch() {
-            try await ctx.emit([.status(seatId: seat.id, set: set, note: joinNote(reason, notes.joined(separator: "；")))])
+        let base = set
+        try await ctx.update { (s: GameState) throws -> [GameEvent] in
+            let (full, itemNotes) = try ItemActions.change(s.status[seat.id] ?? st, base, add: addI, del: delI)
+            notes += itemNotes
+            if full == StatusPatch() { return [] }
+            return [GameEvent.status(seatId: seat.id, set: full, note: Actions.joinNote(reason, notes.joined(separator: "；")))]
         }
         return "\(me)：\(notes.isEmpty ? "没有变化" : notes.joined(separator: "；"))"
     }

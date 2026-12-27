@@ -40,7 +40,7 @@ class CharacterEditor(private val app: AppModel, character: Character) : CardEdi
 
     override fun result(): Character {
         val name = c.name.trim().ifEmpty { throw CocException("请填写姓名") }
-        return c.copy(name = name, items = lines(items)).validated()
+        return c.copy(name = name).withItems(lines(items)).validated()
     }
 
     override fun saved(r: Character) {

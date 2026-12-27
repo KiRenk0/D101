@@ -58,10 +58,10 @@ flowchart TB
 
 ### 数据共用，代码各写
 
-`main` 分支维护 Windows 和 Android 两端（iOS 6 已独立至 `iOS_classic` 分支，后续改动默认不同步）。各端语言不同，没有共用的核心代码。为了不走样：
+`main` 分支维护 Windows、Android 和 iOS 16+ 三端（iOS 6 已独立至 `iOS_classic` 分支，后续改动默认不同步）。各端语言不同，没有共用的核心代码。为了不走样：
 
 - 规则表、提示词、工具定义和示例放在 `shared/data`，改一次各端都生效。
-- 同一组输入在各端必须得到同样的结果，由 `shared/spec` 里的 1877 条用例检查。
+- 同一组输入在各端必须得到同样的结果，由 `shared/spec` 里的 1991 条用例检查。
 - 各端的文件和类型尽量同名，方便对照。
 
 ## 三端对照
@@ -72,7 +72,8 @@ flowchart TB
 | 其他规则 | `Rpg/` | `rpg/` | `Rpg` |
 | 事件与状态 | `Events` | `Events` | `Events` |
 | 回合流程 | `Engine/Session` | `engine/Session` | `Session` |
-| 执行动作 | `Engine/Actions` `Actions.Rpg` | `engine/Actions` `RpgActions` | `Actions` |
+| 执行动作 | `Engine/Actions` `Actions.Rpg` `Actions.Items` | `engine/Actions` `RpgActions` `ItemActions` | `Actions` |
+| 背包 | `Backpack` | `Backpack` | 没有 |
 | 提示词 | `Engine/Prompts` | `engine/Prompts` | `Prompts` |
 | 资料与规则书 | `Engine/Library` `RuleBook` `Retrieval` | `engine/Library` `RuleBook` `Retrieval` | `RuleBook` `Coc` |
 | AI 车卡与整理 | `Engine/AiLibrary*` | `engine/AiLibrary` `RpgLibrary` | `Ai` |
@@ -83,7 +84,7 @@ flowchart TB
 | 检查更新 | `Net/Updater` | `net/Updater` | `Update` |
 | 一桌游戏 | `Play/Tables` | `play/Tables` | `Table` |
 
-本 wiki 主要引用 Windows 端的代码，另外两端按上表找对应文件即可。
+本 wiki 主要引用 Windows 端的代码，另外两端按上表找对应文件即可。iOS 16+ 版在 `ios/D101Core/Sources/D101Core`，文件名与 Android 端基本相同。
 
 ## 报错方式
 

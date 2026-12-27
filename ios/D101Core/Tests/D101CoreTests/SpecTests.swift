@@ -145,6 +145,34 @@ final class SpecTests: XCTestCase {
                 latest: try opt(x, "latest"), game: try opt(x, "game") ?? ""
             ))
 
+        case "bagParse":
+            let p = Backpack.parse(x.stringValue ?? "")
+            return .object(["name": .string(p.name), "count": p.count.map { .number(Double($0)) } ?? .null])
+        case "bagOf": return try enc(Backpack.of(try at(x, "items"), try opt(x, "bag")))
+        case "bagWrite":
+            let w = Backpack.write(try dec(x, as: [BagItem].self))
+            return .object(["items": try enc(w.items), "bag": try w.bag.map { try enc($0) } ?? .null])
+        case "bagAdd": return try enc(try Backpack.add(try at(x, "bag"), try at(x, "add")))
+        case "bagRemove":
+            let r = try Backpack.remove(try at(x, "bag"), try at(x, "remove"))
+            return .object(["list": try enc(r.list), "removed": try enc(r.removed)])
+        case "bagMove":
+            let r = try Backpack.take(try at(x, "from"), id: try at(x, "id"), count: try opt(x, "count"))
+            return .object(["from": try enc(r.left), "to": try enc(try Backpack.put(try at(x, "to"), r.taken))])
+        case "bagStore":
+            return try enc(try Backpack.store(try at(x, "system"), try at(x, "bag"), id: try at(x, "id"), box: try opt(x, "box"), count: try opt(x, "count")))
+        case "bagKnown":
+            guard let g = Backpack.known(try at(x, "system"), try at(x, "name")) else { return .null }
+            return try enc(g)
+        case "bagLoad":
+            let c = try dec(x, as: Character.self)
+            return try enc(Backpack.load(c, c.held))
+        case "bagDescribe": return .string(Backpack.describe(try dec(x, as: [BagItem].self)))
+        case "bagMerge": return try enc(Backpack.merge(try at(x, "latest"), before: try at(x, "before"), now: try at(x, "now")))
+        case "bagPatch":
+            let set: StatusPatch = try at(x, "set")
+            return try enc(set.applyTo(try at(x, "status")))
+
         case "rollAttrs": return try enc(Chargen.rollAttrs(rng: rng))
         case "rollLuck": return .number(Double(try Chargen.rollLuck(age: x.intValue ?? 0, rng: rng)))
         case "checkPointBuy": return try enc(Chargen.checkPointBuy(dec(x, as: Attrs.self)))
@@ -455,4 +483,5 @@ final class SpecTests: XCTestCase {
     func testRpg() throws { try matches("rpg") }
     func testUpdate() throws { try matches("update") }
     func testIdeas() throws { try matches("ideas") }
+    func testBag() throws { try matches("bag") }
 }

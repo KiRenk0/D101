@@ -75,6 +75,12 @@ public struct Character: Codable, Equatable, Sendable {
     public var system: RuleSystem
     public var rpg: RpgSheet?
     public var settled: [SettledGame]?
+    /// 文字表达不了的物品细节；没有时为空，读取请用 held
+    public var bag: [BagItem]?
+    /// 用户填写的负重上限；为空时按规则计算
+    public var carryMax: Double?
+
+    public var held: [BagItem] { Backpack.of(items, bag) }
 
     public init(
         id: String, name: String, playerName: String = "", occupation: String = "",
@@ -84,7 +90,8 @@ public struct Character: Codable, Equatable, Sendable {
         skills: [String: Int] = [:], weapons: [Weapon] = [], items: [String] = [],
         cash: String = "", backstory: String = "", avatar: String? = nil,
         source: CardSource = .manual, system: RuleSystem = .coc7,
-        rpg: RpgSheet? = nil, settled: [SettledGame]? = nil
+        rpg: RpgSheet? = nil, settled: [SettledGame]? = nil,
+        bag: [BagItem]? = nil, carryMax: Double? = nil
     ) {
         self.id = id; self.name = name; self.playerName = playerName; self.occupation = occupation
         self.age = age; self.gender = gender; self.residence = residence; self.birthplace = birthplace
@@ -93,12 +100,13 @@ public struct Character: Codable, Equatable, Sendable {
         self.skills = skills; self.weapons = weapons; self.items = items
         self.cash = cash; self.backstory = backstory; self.avatar = avatar
         self.source = source; self.system = system; self.rpg = rpg; self.settled = settled
+        self.bag = bag; self.carryMax = carryMax
     }
 
     enum CodingKeys: String, CodingKey {
         case id, name, playerName, occupation, age, gender, residence, birthplace, era
         case attrs, luck, hp, mp, san, hpMax, mpMax, skills, weapons, items, cash
-        case backstory, avatar, source, system, rpg, settled
+        case backstory, avatar, source, system, rpg, settled, bag, carryMax
     }
 
     public init(from decoder: Decoder) throws {
@@ -129,6 +137,8 @@ public struct Character: Codable, Equatable, Sendable {
         system = try c.decodeIfPresent(RuleSystem.self, forKey: .system) ?? .coc7
         rpg = try c.decodeIfPresent(RpgSheet.self, forKey: .rpg)
         settled = try c.decodeIfPresent([SettledGame].self, forKey: .settled)
+        bag = try c.decodeIfPresent([BagItem].self, forKey: .bag)
+        carryMax = try c.decodeIfPresent(Double.self, forKey: .carryMax)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -159,6 +169,8 @@ public struct Character: Codable, Equatable, Sendable {
         if system != .coc7 { try c.encode(system, forKey: .system) }
         try c.encodeIfPresent(rpg, forKey: .rpg)
         try c.encodeIfPresent(settled, forKey: .settled)
+        try c.encodeIfPresent(bag, forKey: .bag)
+        try c.encodeIfPresent(carryMax, forKey: .carryMax)
     }
 
     public var sanMax: Int { max(0, 99 - (skills[Skills.mythos] ?? 0)) }
@@ -190,6 +202,7 @@ public struct Character: Codable, Equatable, Sendable {
             "武器"
         )
         try need(items.count <= 100 && items.allSatisfy { $0.count <= 200 } && cash.count <= 200, "物品")
+        try need((bag.map { Backpack.valid($0) } ?? true) && (carryMax.map { (0...99999).contains($0) } ?? true), "物品")
         try need(backstory.count <= 20000, "背景")
         if system == .coc7 {
             try need(rpg == nil, "规则数据")
@@ -226,24 +239,30 @@ public struct Status: Codable, Equatable, Sendable {
     public var ticked: [String]
     public var items: [String]
     public var rpg: RpgState?
+    /// 同 Character.bag
+    public var bag: [BagItem]?
+
+    public var held: [BagItem] { Backpack.of(items, bag) }
 
     public init(
         hp: Int, mp: Int, san: Int, luck: Int,
         majorWound: Bool = false, life: LifeState = .ok, sanity: Sanity = .ok,
         dayStartSan: Int = 0, sanLostToday: Int = 0,
         conditions: [String] = [], conditionRounds: [String: Int]? = nil, ammo: [String: Int]? = nil,
-        skills: [String: Int] = [:], ticked: [String] = [], items: [String] = [], rpg: RpgState? = nil
+        skills: [String: Int] = [:], ticked: [String] = [], items: [String] = [], rpg: RpgState? = nil,
+        bag: [BagItem]? = nil
     ) {
         self.hp = hp; self.mp = mp; self.san = san; self.luck = luck
         self.majorWound = majorWound; self.life = life; self.sanity = sanity
         self.dayStartSan = dayStartSan; self.sanLostToday = sanLostToday
         self.conditions = conditions; self.conditionRounds = conditionRounds; self.ammo = ammo
         self.skills = skills; self.ticked = ticked; self.items = items; self.rpg = rpg
+        self.bag = bag
     }
 
     enum CodingKeys: String, CodingKey {
         case hp, mp, san, luck, majorWound, life, sanity, dayStartSan, sanLostToday
-        case conditions, conditionRounds, ammo, skills, ticked, items, rpg
+        case conditions, conditionRounds, ammo, skills, ticked, items, rpg, bag
     }
 
     public init(from decoder: Decoder) throws {
@@ -264,6 +283,7 @@ public struct Status: Codable, Equatable, Sendable {
         ticked = try c.decodeIfPresent([String].self, forKey: .ticked) ?? []
         items = try c.decodeIfPresent([String].self, forKey: .items) ?? []
         rpg = try c.decodeIfPresent(RpgState.self, forKey: .rpg)
+        bag = try c.decodeIfPresent([BagItem].self, forKey: .bag)
     }
 
     public static func formatCondition(_ name: String, rounds: [String: Int]?) -> String {
@@ -288,7 +308,8 @@ public struct Status: Codable, Equatable, Sendable {
                 var res: [String: Int] = [:]
                 for x in r.resources { res[x.name] = x.cur }
                 return RpgState(resources: res)
-            }
+            },
+            bag: c.bag
         )
     }
 
@@ -481,7 +502,9 @@ public enum Sheet {
         var base = c
         base.hp = hp
         base.luck = merge(c.luck, from.luck, s.luck, 99)
-        base.items = mergeItems(c.items, from.items, s.items)
+        let carried = Backpack.write(Backpack.merge(c.held, before: from.held, now: s.held))
+        base.items = carried.items
+        base.bag = carried.bag
         if let r = c.rpg {
             base.settled = record([])
             if c.system == .cpred { base.luck = r.stats["幸运"] ?? 0 }
@@ -543,19 +566,5 @@ public enum Sheet {
         if latest == before { return now }
         let cap = max(maxVal, max(latest, now))
         return max(0, min(cap, latest + now - before))
-    }
-
-    private static func mergeItems(_ latest: [String], _ before: [String], _ now: [String]) -> [String] {
-        if latest == before { return now }
-        var result = latest
-        var gained = now
-        for x in before {
-            if let i = gained.firstIndex(of: x) {
-                gained.remove(at: i)
-            } else if let j = result.firstIndex(of: x) {
-                result.remove(at: j)
-            }
-        }
-        return result + gained
     }
 }

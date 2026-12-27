@@ -106,6 +106,19 @@ class SpecTest {
 
         "settleState" -> out(Sheet.settled(x.at("character"), x.at("status"), x.opt("latest"), x.opt("game") ?: ""))
 
+        "bagParse" -> Backpack.parse(x.s).let { (n, c) -> obj("name" to out(n), "count" to out(c)) }
+        "bagOf" -> out(Backpack.of(x.at("items"), x.opt("bag")))
+        "bagWrite" -> Backpack.write(x.to()).let { (i, b) -> obj("items" to out(i), "bag" to out(b)) }
+        "bagAdd" -> out(Backpack.add(x.at("bag"), x.at("add")))
+        "bagRemove" -> Backpack.remove(x.at("bag"), x.at("remove")).let { (l, r) -> obj("list" to out(l), "removed" to out(r)) }
+        "bagMove" -> Backpack.take(x.at("from"), x.at("id"), x.opt("count")).let { (from, taken) -> obj("from" to out(from), "to" to out(Backpack.put(x.at("to"), taken))) }
+        "bagStore" -> out(Backpack.store(x.at("system"), x.at("bag"), x.at("id"), x.opt("box"), x.opt("count")))
+        "bagKnown" -> out(Backpack.known(x.at("system"), x.at("name")))
+        "bagLoad" -> x.to<Character>().let { out(Backpack.load(it, it.held)) }
+        "bagDescribe" -> JsonPrimitive(Backpack.describe(x.to()))
+        "bagMerge" -> out(Backpack.merge(x.at("latest"), x.at("before"), x.at("now")))
+        "bagPatch" -> out(x.at<StatusPatch>("set").applyTo(x.at("status")))
+
         "rollAttrs" -> out(Chargen.rollAttrs(r))
         "rollLuck" -> JsonPrimitive(Chargen.rollLuck(x.jsonPrimitive.int, r))
         "checkPointBuy" -> out(Chargen.checkPointBuy(x.to()))
@@ -244,6 +257,7 @@ class SpecTest {
     @Test fun events() = matches("events")
     @Test fun thinking() = matches("thinking")
     @Test fun rpg() = matches("rpg")
+    @Test fun bag() = matches("bag")
     @Test fun update() = matches("update")
     @Test fun ideas() = matches("ideas")
 }

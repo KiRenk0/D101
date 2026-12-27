@@ -46,7 +46,12 @@ public sealed record Character
     /// <summary>只存与初始值不同的技能</summary>
     public Dictionary<string, int> Skills { get; init; } = [];
     public List<Weapon> Weapons { get; init; } = [];
+    /// <summary>文字形式的物品清单，始终可用；数量写作“绷带×3”</summary>
     public List<string> Items { get; init; } = [];
+    /// <summary>文字表达不了的物品细节；没有时为空，读取请用 Held</summary>
+    public List<BagItem>? Bag { get; init; }
+    /// <summary>用户填写的负重上限；为空时按规则计算</summary>
+    public double? CarryMax { get; init; }
     public string Cash { get; init; } = "";
     public string Backstory { get; init; } = "";
     /// <summary>data: URL，限制体积以免拖慢联机</summary>
@@ -55,6 +60,13 @@ public sealed record Character
     /// <summary>已经结算到这张卡上的局。没有结算过时为空，旧版会忽略它</summary>
     public List<SettledGame>? Settled { get; init; }
 
+    [JsonIgnore] public List<BagItem> Held => Backpack.Of(Items, Bag);
+    /// <summary>用户按行编辑文字后，把原有细节对齐过来。</summary>
+    public Character WithItems(IEnumerable<string> lines)
+    {
+        List<string> items = [.. lines.Select(x => x.Trim()).Where(x => x.Length > 0)];
+        return items.SequenceEqual(Items) ? this : this with { Items = items, Bag = Bag is null ? null : Backpack.Write(Backpack.Of(items, Bag)).Bag };
+    }
     [JsonIgnore] public int SanMax => Math.Max(0, 99 - Skills.GetValueOrDefault(Core.Skills.Mythos));
 
     [JsonIgnore]
@@ -92,7 +104,7 @@ public sealed record Character
         Need(Score(Luck) && Score(Hp) && Score(Mp) && Score(San) && Score(HpMax ?? 0) && Score(MpMax ?? 0), "当前状态");
         Need(Skills.Count <= 300 && Skills.All(x => x.Key.Length is > 0 and <= 60 && Score(x.Value)), "技能");
         Need(Weapons.Count <= 30 && Weapons.All(w => w.Name.Length <= 60 && w.Skill.Length <= 40 && w.Damage.Length <= 60 && w.Range.Length <= 30 && w.Attacks.Length <= 20 && w.Ammo.Length <= 20 && w.Malfunction.Length <= 10), "武器");
-        Need(Items.Count <= 100 && Items.All(x => x.Length <= 200) && Cash.Length <= 200, "物品");
+        Need(Items.Count <= 100 && Items.All(x => x.Length <= 200) && Cash.Length <= 200 && (Bag is null || Backpack.Valid(Bag)) && CarryMax is null or (>= 0 and <= 99999), "物品");
         Need(Backstory.Length <= 20000, "背景");
         Need(System == RuleSystem.Coc7 ? Rpg is null : Rpg is { } r && HpMax is > 0 && r.Valid(), "规则数据");
         Need(Avatar is null || Avatar.Length <= 400_000, "头像");
@@ -123,6 +135,9 @@ public sealed record Status
     /// <summary>本局成功使用过的技能，供幕后成长</summary>
     public List<string> Ticked { get; init; } = [];
     public List<string> Items { get; init; } = [];
+    /// <summary>同 Character.Bag</summary>
+    public List<BagItem>? Bag { get; init; }
+    [JsonIgnore] public List<BagItem> Held => Backpack.Of(Items, Bag);
     public RpgState? Rpg { get; init; }
 
     public static string FormatCondition(string name, IReadOnlyDictionary<string, int>? rounds) =>
@@ -130,7 +145,7 @@ public sealed record Status
 
     public static Status Initial(Character c) => new()
     {
-        Hp = c.Hp, Mp = c.Mp, San = c.San, Luck = c.Luck, DayStartSan = c.San, Items = [.. c.Items],
+        Hp = c.Hp, Mp = c.Mp, San = c.San, Luck = c.Luck, DayStartSan = c.San, Items = [.. c.Items], Bag = c.Bag,
         MajorWound = c.System == RuleSystem.Cpred && c.Hp > 0 && c.Hp * 2 < c.Derived.HpMax,
         Life = c.System != RuleSystem.Coc7 && c.Hp == 0 ? LifeState.Unconscious : LifeState.Ok,
         Rpg = c.Rpg is null ? null : new() { Resources = c.Rpg.Resources.ToDictionary(x => x.Name, x => x.Cur) },
@@ -294,7 +309,9 @@ public static partial class Sheet
             : Math.Min(hpMax, Math.Max(1, Merge(c.Hp, old is null || old.Life == LifeState.Dead ? from.Hp : Math.Max(1, from.Hp), s.Hp, hpMax)));
         List<SettledGame>? Record(List<GrowthLine> added) => game.Length == 0 ? c.Settled : [.. (c.Settled ?? []).Where(x => x.Game != game).TakeLast(SettledGame.Keep - 1),
             new(game, s with { Ticked = [.. from.Ticked.Union(s.Ticked)] }) { Lines = added.Count > 0 ? [.. last?.Lines ?? [], .. added] : last?.Lines }];
-        var next = c with { Hp = hp, Luck = Merge(c.Luck, from.Luck, s.Luck, 99), Items = MergeItems(c.Items, from.Items, s.Items) };
+        var next = c with { Hp = hp, Luck = Merge(c.Luck, from.Luck, s.Luck, 99) };
+        var (items, bag) = Backpack.Write(Backpack.Merge(c.Held, from.Held, s.Held));
+        next = next with { Items = items, Bag = bag };
         if (c.Rpg is { } rpg)
         {
             int Left(RpgResource x) => s.Rpg is { } now && now.Resources.TryGetValue(x.Name, out var v) ? Merge(x.Cur, from.Rpg?.Resources.GetValueOrDefault(x.Name, v) ?? v, v, x.Max) : x.Cur;
@@ -333,13 +350,4 @@ public static partial class Sheet
     /// <summary>把 before 到 now 的变化加到 latest 上。只有一边改过时，结果就是改过的那个值。</summary>
     private static int Merge(int latest, int before, int now, int max) =>
         now == before ? latest : latest == before ? now : Math.Clamp(latest + now - before, 0, Math.Max(max, Math.Max(latest, now)));
-
-    private static List<string> MergeItems(List<string> latest, List<string> before, List<string> now)
-    {
-        if (latest.SequenceEqual(before)) return [.. now];
-        List<string> result = [.. latest], gained = [.. now];
-        foreach (var x in before)
-            if (!gained.Remove(x)) result.Remove(x);
-        return [.. result, .. gained];
-    }
 }

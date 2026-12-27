@@ -204,6 +204,11 @@ public final class RoomHost {
             try need(filled(expr, 100))
         case .push(let checkId, let how):
             try need(filled(checkId, 80) && how.count <= 4000)
+        case .item(let i):
+            let sizes = filled(i.item, 210) && (i.to?.count ?? 0) <= 80 && (i.container?.count ?? 0) <= 210
+            let counts = i.count.map { (1...Backpack.maxCount).contains($0) } ?? true
+            let detail = (i.action == "edit") == (i.detail != nil) && (i.detail.map { Backpack.valid($0) } ?? true)
+            try need(ItemMsg.allowed.contains(i.action) && sizes && counts && detail)
         case .gate, .advance, .spectate, .ready:
             break
         }
@@ -246,7 +251,7 @@ public final class RoomHost {
                 } else {
                     try await opts.onReady(c.seatId, r)
                 }
-            case .say, .check, .roll, .push, .advance:
+            case .say, .check, .roll, .push, .advance, .item:
                 guard c.stage == .seated else { return }
                 if c.seatId == Seat.spectator {
                     send(id, .error(text: "旁观者只能观看，不能操作"))
