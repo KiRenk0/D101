@@ -183,6 +183,7 @@ public enum Backup {
 
         var added = 0, copied = 0, skipped = 0
         return try store.transaction {
+            var cardIdMap: [String: String] = [:]
             for row in data.characters {
                 var c = row.character
                 c.id = row.id
@@ -191,6 +192,7 @@ public enum Backup {
                         skipped += 1
                     } else {
                         c.id = CocChars.newId()
+                        cardIdMap[row.id] = c.id
                         c.name = String("\(c.name)（导入）".prefix(60))
                         try store.save(c, updated: row.updatedAt)
                         copied += 1
@@ -222,6 +224,14 @@ public enum Backup {
             }
             var campIdMap: [String: String] = [:]
             for var c in data.campaigns.reversed() {
+                // 换了编号的角色，新旧编号都算在场：旧存档里仍是旧编号
+                if !cardIdMap.isEmpty, let all = c.memories {
+                    c.memories = all.map { m in
+                        var next = m
+                        next.who += m.who.compactMap { cardIdMap[$0] }
+                        return next
+                    }
+                }
                 if let old = store.campaign(c.id) {
                     var normOld = old
                     normOld.createdAt = c.createdAt

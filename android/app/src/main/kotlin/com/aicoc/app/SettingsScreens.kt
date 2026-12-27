@@ -124,9 +124,10 @@ class SettingsScreen(app: AppModel) : Screen(app) {
             item("habit") {
                 Panel("跑团习惯") {
                     SwitchRow("检定时由我亲自掷骰", "关闭后自动掷出，失败时也不再询问是否花费幸运。", p.manualRoll) { set(p.copy(manualRoll = it)) }
-                    SwitchRow("AI 队友自动跟着行动", "AI 主持时，你发言后队友会先行动，再由 KP 推进。每名队友多一次模型请求。", p.autoMates) { set(p.copy(autoMates = it)) }
+                    SwitchRow("AI 队友自动跟着行动", "AI 主持时，你发言后，被叫到名字的队友会先回应；没叫到谁时，最多一两名队友开口，也可能谁都不说。话多话少可以在每局的“节奏”里选。", p.autoMates) { set(p.copy(autoMates = it)) }
                 }
             }
+            item("sound") { SoundPanel(p) }
             item("backup") {
                 Panel("备份") {
                     Text("把角色卡、资料和全部存档打包成一个文件，可以在电脑或另一台手机上导入。API 密钥不会导出。")
@@ -150,6 +151,39 @@ class SettingsScreen(app: AppModel) : Screen(app) {
             item("update") { UpdatePanel(p.autoUpdate) { set(p.copy(autoUpdate = it)) } }
             item("about") { Panel("规则与版权") { Muted(about) } }
         }
+    }
+
+    @Composable
+    private fun SoundPanel(p: Prefs) = Panel("声音") {
+        fun update(next: Prefs) {
+            set(next)
+            Ambient.setVolume(next.soundVolume)
+            if (!next.read) Voice.stop()
+        }
+        SwitchRow("朗读主持人和 AI 角色的话", "用系统自带的语音，只读所有人都看得到的内容，私密内容和暗骰不会读出来。文字始终照常显示。", p.read) { update(p.copy(read = it)) }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("语速（-5 到 5）", Modifier.weight(1f))
+            NumBox("朗读语速", p.readRate, Modifier.fillMaxWidth(0.35f), -5..5) { update(p.copy(readRate = it)) }
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("朗读音量", Modifier.weight(1f))
+            NumBox("朗读音量", p.readVolume, Modifier.fillMaxWidth(0.35f), 0..100) { update(p.copy(readVolume = it)) }
+        }
+        Buttons {
+            Btn("试听", icon = Icons.VolumeUp) {
+                Voice.init(context, services)
+                Voice.stop()
+                Voice.say(com.aicoc.core.SpeechLine(com.aicoc.core.Seat.KP, "雨声盖住了轮子的响动。"))
+                Voice.say(com.aicoc.core.SpeechLine("npc:沈医生", "这么晚了，你们找谁？"))
+            }
+            Btn("停下", Look.Text) { Voice.stop() }
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("环境声音量", Modifier.weight(1f))
+            NumBox("环境声音量", p.soundVolume, Modifier.fillMaxWidth(0.35f), 0..100) { update(p.copy(soundVolume = it)) }
+        }
+        Muted("在跑团页的“桌面”栏里添加和播放环境声。")
+        SwitchRow("减弱动效", "掷骰直接显示结果，不再滚动数字。", p.calm) { update(p.copy(calm = it)) }
     }
 
     @Composable

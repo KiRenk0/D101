@@ -79,6 +79,8 @@ public struct Character: Codable, Equatable, Sendable {
     public var bag: [BagItem]?
     /// 用户填写的负重上限；为空时按规则计算
     public var carryMax: Double?
+    /// 立场与心事；没有填写时为空。只有本人和 KP 看得到
+    public var persona: Persona?
 
     public var held: [BagItem] { Backpack.of(items, bag) }
 
@@ -91,7 +93,7 @@ public struct Character: Codable, Equatable, Sendable {
         cash: String = "", backstory: String = "", avatar: String? = nil,
         source: CardSource = .manual, system: RuleSystem = .coc7,
         rpg: RpgSheet? = nil, settled: [SettledGame]? = nil,
-        bag: [BagItem]? = nil, carryMax: Double? = nil
+        bag: [BagItem]? = nil, carryMax: Double? = nil, persona: Persona? = nil
     ) {
         self.id = id; self.name = name; self.playerName = playerName; self.occupation = occupation
         self.age = age; self.gender = gender; self.residence = residence; self.birthplace = birthplace
@@ -100,13 +102,13 @@ public struct Character: Codable, Equatable, Sendable {
         self.skills = skills; self.weapons = weapons; self.items = items
         self.cash = cash; self.backstory = backstory; self.avatar = avatar
         self.source = source; self.system = system; self.rpg = rpg; self.settled = settled
-        self.bag = bag; self.carryMax = carryMax
+        self.bag = bag; self.carryMax = carryMax; self.persona = persona
     }
 
     enum CodingKeys: String, CodingKey {
         case id, name, playerName, occupation, age, gender, residence, birthplace, era
         case attrs, luck, hp, mp, san, hpMax, mpMax, skills, weapons, items, cash
-        case backstory, avatar, source, system, rpg, settled, bag, carryMax
+        case backstory, avatar, source, system, rpg, settled, bag, carryMax, persona
     }
 
     public init(from decoder: Decoder) throws {
@@ -139,6 +141,7 @@ public struct Character: Codable, Equatable, Sendable {
         settled = try c.decodeIfPresent([SettledGame].self, forKey: .settled)
         bag = try c.decodeIfPresent([BagItem].self, forKey: .bag)
         carryMax = try c.decodeIfPresent(Double.self, forKey: .carryMax)
+        persona = try c.decodeIfPresent(Persona.self, forKey: .persona)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -171,6 +174,7 @@ public struct Character: Codable, Equatable, Sendable {
         try c.encodeIfPresent(settled, forKey: .settled)
         try c.encodeIfPresent(bag, forKey: .bag)
         try c.encodeIfPresent(carryMax, forKey: .carryMax)
+        try c.encodeIfPresent(persona, forKey: .persona)
     }
 
     public var sanMax: Int { max(0, 99 - (skills[Skills.mythos] ?? 0)) }
@@ -204,6 +208,7 @@ public struct Character: Codable, Equatable, Sendable {
         try need(items.count <= 100 && items.allSatisfy { $0.count <= 200 } && cash.count <= 200, "物品")
         try need((bag.map { Backpack.valid($0) } ?? true) && (carryMax.map { (0...99999).contains($0) } ?? true), "物品")
         try need(backstory.count <= 20000, "背景")
+        try need(persona?.valid ?? true, "立场")
         if system == .coc7 {
             try need(rpg == nil, "规则数据")
         } else {

@@ -31,7 +31,7 @@ public enum MapActions {
     }
 
     /// 坐标或棋子名字都可以。
-    private static func spot(_ s: MapState, _ text: String) throws -> Cell {
+    static func spot(_ s: MapState, _ text: String) throws -> Cell {
         if let t = find(s, text) { return t.at }
         let c = try Cell.parse(text)
         if c.x < s.map.width && c.y < s.map.height { return c }
@@ -45,7 +45,7 @@ public enum MapActions {
         return near.count == 1 ? near[0] : nil
     }
 
-    private static func tokenId(_ s: MapState, _ name: String) -> String {
+    static func tokenId(_ s: MapState, _ name: String) -> String {
         var id = name
         var n = 2
         while s.token(id) != nil {
@@ -55,16 +55,17 @@ public enum MapActions {
         return id
     }
 
-    private static func fits(_ s: MapState, _ g: MapGrid, _ at: Cell, _ size: Int, except: String? = nil) -> Bool {
+    /// - Parameter flat: 不挡路的东西，可以和别的棋子在同一格
+    static func fits(_ s: MapState, _ g: MapGrid, _ at: Cell, _ size: Int, except: String? = nil, flat: Bool = false) -> Bool {
         MapGrid.footprint(at, size).allSatisfy { c in
             guard g.inside(c), g.at(c) != BattleMap.solid, g.at(c) != BattleMap.obstacle else { return false }
-            return !s.tokens.contains { $0.id != except && $0.cells.contains(c) }
+            return flat || !s.tokens.contains { $0.id != except && $0.prop?.block != .clear && $0.cells.contains(c) }
         }
     }
 
     /// 离 near 大约 distance 格、能走到又没被占的格子。
     private static func free(_ s: MapState, _ near: Cell, _ distance: Int = 0) -> Cell? {
-        let g = MapGrid(s.map)
+        let g = s.grid()
         let all = (g.reach(near, MapGrid.anyBudget) + [near]).filter { fits(s, g, $0, 1) }
         return all.min { a, b in
             let da = abs(MapGrid.distance(near, a) - distance), db = abs(MapGrid.distance(near, b) - distance)
@@ -94,7 +95,8 @@ public enum MapActions {
 
     /// 开战时为还没有棋子的角色和敌人安排位置。没有展开地图时返回空。
     static func placeFighters(_ game: GameState, _ combat: Combat) -> (event: GameEvent, text: String)? {
-        guard let old = game.board else { return nil }
+        // 分头行动时不动全队共用的地图
+        guard game.split == nil, let old = game.board else { return nil }
         var s = placeParty(old, game)
         var placed: [String] = []
         for x in combat.order where x.seatId == nil && find(s, x.name) == nil {
@@ -111,7 +113,7 @@ public enum MapActions {
     static func hint(_ game: GameState, _ who: String, _ target: String) -> String {
         guard let s = game.board, let a = find(s, who), let b = find(s, target), a.id != b.id else { return "" }
         let far = MapRules.length(s.map, MapGrid.distance(a.at, b.at, a.side, b.side))
-        return "\n地图：\(a.name)与\(b.name)相距 \(far)\(MapRules.sees(MapGrid(s.map), a, b) ? "" : "，视线被挡住，请判断是否合理")"
+        return "\n地图：\(a.name)与\(b.name)相距 \(far)\(MapRules.sees(s.grid(), a, b) ? "" : "，视线被挡住，请判断是否合理")"
     }
 
     private static func draw(_ ctx: ActionContext, _ a: Args) async throws -> String {
@@ -159,11 +161,12 @@ public enum MapActions {
         let foes = Set((game.combat?.order ?? []).filter { $0.seatId == nil && $0.hp != 0 }.map(\.name))
         var blocked: Set<Cell> = []
         var occupied: Set<Cell> = []
-        for x in seen.tokens where x.id != t.id {
+        // 挡路的物件已经算进网格，不挡路的可以直接走过去
+        for x in seen.tokens where x.id != t.id && x.prop == nil {
             let foe = t.seatId == nil ? x.seatId != nil : foes.contains(x.name)
             if foe { blocked.formUnion(x.cells) } else { occupied.formUnion(x.cells) }
         }
-        guard let path = MapGrid(seen.map).path(t.at, to, size: t.side, blocked: blocked, occupied: occupied) else {
+        guard let path = seen.grid(except: t.id).path(t.at, to, size: t.side, blocked: blocked, occupied: occupied) else {
             throw CocError("\(t.name)走不到 \(to)：中间有墙、关着的门、障碍或别的棋子")
         }
         let turn = MapRules.turnOf(game.combat)
@@ -175,7 +178,7 @@ public enum MapActions {
         return (moved, path)
     }
 
-    private static func with(_ s: MapState, _ t: MapToken) -> MapState {
+    static func with(_ s: MapState, _ t: MapToken) -> MapState {
         var next = s
         next.tokens = s.tokens.map { $0.id == t.id ? t : $0 }
         return next
@@ -271,6 +274,14 @@ public enum MapActions {
             if at.x >= old.map.width || at.y >= old.map.height || !old.isExplored(at) { throw CocError("那里还没有探索过") }
             let left = MapRules.left(t, card(game, t), old.map, game.combat)
             let plan = try planMove(game, old, t, to: at, player: true)
+            // 黑暗里看不见的东西也挡得住人
+            var solid: Set<Cell> = []
+            for x in old.tokens {
+                if let block = x.prop?.block, block != .clear { solid.formUnion(x.cells) }
+            }
+            if plan.path.cells.contains(where: { c in MapGrid.footprint(c, t.side).contains { solid.contains($0) } }) {
+                throw CocError("走不过去，中间有东西挡着")
+            }
             if let left, left < plan.path.cost {
                 throw CocError("这一轮还能走 \(left) 格，到 \(at) 需要 \(plan.path.cost) 格。想疾跑请告诉主持人")
             }
@@ -287,7 +298,7 @@ public enum MapActions {
         let size = (length / s.map.cellSize + 1e-9).rounded(.down)
         if abs(size) > 1000 { throw CocError("参数不正确：length 太大") }
         let toward: Cell? = try a.has("toward") ? spot(s, a.str("toward")) : nil
-        let cells = Set(try MapGrid(s.map).area(try a.str("shape", fallback: "circle"), try spot(s, try a.str("origin")), Int(size), toward: toward))
+        let cells = Set(try s.grid().area(try a.str("shape", fallback: "circle"), try spot(s, try a.str("origin")), Int(size), toward: toward))
         let hit = s.tokens.filter { t in t.cells.contains { cells.contains($0) } }.map { "\($0.name)\($0.hidden ? "（隐藏）" : "")" }
         return "范围共 \(cells.count) 格，其中有：\(hit.isEmpty ? "没有棋子" : hit.joined(separator: "、"))"
     }

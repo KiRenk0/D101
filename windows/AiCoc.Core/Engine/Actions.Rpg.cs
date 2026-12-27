@@ -13,10 +13,20 @@ public static partial class Actions
     /// <param name="rules">本局选用了规则书，另给查阅工具</param>
     /// <param name="picture">当前地图有底图，另给看图工具</param>
     /// <param name="tables">桌上有随机表或牌堆，另给抽表工具</param>
-    public static ToolDef[] ToolsFor(RuleSystem s, bool rules = false, bool picture = false, bool tables = false)
+    /// <param name="now">现在的局面：用不上的工具不给，省下篇幅。为空时给全部</param>
+    public static ToolDef[] ToolsFor(RuleSystem s, bool rules = false, bool picture = false, bool tables = false, GameState? now = null)
     {
         var all = s == RuleSystem.Coc7 ? Tools : RpgTools[s];
-        return [.. all, .. rules ? [RulesTool] : Array.Empty<ToolDef>(), .. picture ? [LookTool] : Array.Empty<ToolDef>(), .. tables ? [DrawTool] : Array.Empty<ToolDef>()];
+        bool Useful(ToolDef t) => now is null || t.Name switch
+        {
+            "split_party" => Investigators(now).Skip(1).Any(),
+            "set_light" or "noise" => now.Board is not null,
+            "travel" => now.Places.Count > 1,
+            "downtime" => now.Hours >= Journey.DayHours || now.Projects.Count > 0,
+            "base" => now.Hours > 0 || now.Places.Count > 0 || now.Bases.Count > 0,
+            _ => true,
+        };
+        return [.. ((ToolDef[])[.. all, RulingTool(s), SplitTool, MemoryTool, .. WorldTools, .. SceneTools, .. JourneyTools, .. rules ? [RulesTool] : Array.Empty<ToolDef>(), .. picture ? [LookTool] : Array.Empty<ToolDef>(), .. tables ? [DrawTool] : Array.Empty<ToolDef>()]).Where(Useful)];
     }
 
     /// <summary>通用规则没有指明掷法时按规则书。</summary>
@@ -71,6 +81,8 @@ public static partial class Actions
             await g.ConfirmRoll(seat, $"{name}{(o.Attack ? "攻击" : "检定")}{(o.Reason.Length > 0 ? $"：{o.Reason}" : "")}", ctx.Ct);
         var v = value();
         var parts = v.Parts;
+        var boost = o.Hidden ? null : BoostOf(ctx, seat);
+        if (boost is not null) o = ctx.System switch { RuleSystem.Dnd5e => o with { Mode = Math.Min(1, o.Mode + 1) }, RuleSystem.Cpred => o with { Modifier = o.Modifier + 1 }, _ => o };
         if (ctx.System != RuleSystem.Custom && o.Modifier != 0) parts += $" 调整{RpgRules.Signed(o.Modifier)}";
         if (o.Luck > 0) parts += $" 幸运+{o.Luck}";
         var sum = v.Modifier + o.Modifier + o.Luck;
@@ -82,6 +94,7 @@ public static partial class Actions
         };
         var events = new List<GameEvent> { new TestEvent(NewId(), seat.Id, seat.DisplayName, name, r) { Reason = o.Reason, LuckSpent = o.Luck > 0 ? o.Luck : null, Vis = o.Hidden ? Visibility.Kp : Visibility.Public } };
         if (o.Luck > 0) events.Add(Change(seat, new() { Luck = Math.Max(0, StatusOf(ctx, seat).Luck - o.Luck) }, $"花费 {o.Luck} 点幸运"));
+        if (boost is not null) events.Add(boost);
         await ctx.Emit(events);
         return r;
     }
@@ -239,8 +252,10 @@ public static partial class Actions
         if (StatusOf(ctx, seat).Life == LifeState.Dead) throw new CocException($"{me}已经死亡");
         if (ctx.System == RuleSystem.Dnd5e)
         {
-            var hit = RpgRules.D20(a.Int("to_hit", -10, 30), "", seat.Character!.Rpg!.Armor, Mode(a), true, ctx.Rng);
-            await ctx.Emit([NpcTest(npc, how, hit, reason: $"攻击{me}")]);
+            // 有人掩护时按半身掩护算
+            var cover = BoostOf(ctx, seat, cover: true);
+            var hit = RpgRules.D20(a.Int("to_hit", -10, 30), "", seat.Character!.Rpg!.Armor + (cover is null ? 0 : 2), Mode(a), true, ctx.Rng);
+            await ctx.Emit(cover is null ? [NpcTest(npc, how, hit, reason: $"攻击{me}")] : [NpcTest(npc, how, hit, reason: $"攻击{me}"), cover]);
             if (!hit.Success) return $"{npc} {how}：{RpgRules.Describe(hit)}，没有命中{me}";
             var crit = hit.Outcome == Outcome.Critical;
             return $"{npc} {how}：{RpgRules.Describe(hit)}。{me}{await RpgHurt(ctx, seat, Dice.Roll(crit ? RpgRules.DoubleDice(damage) : damage, ctx.Rng), new() { Critical = crit }, $"{npc}的{how}")}";
@@ -388,7 +403,7 @@ public static partial class Actions
     {
         var s = ctx.State();
         var npcs = a.Objects("npcs").ToList();
-        var order = Investigators(s).Where(x => s.Status[x.Id].Life == LifeState.Ok)
+        var order = Here(s).Where(x => s.Status[x.Id].Life == LifeState.Ok)
             .Select(x => new Combatant(x.Id, x.DisplayName, RpgRules.Initiative(x.Character!, s.Status[x.Id], ctx.Rng).Total, x.Id)).ToList();
         for (var i = 0; i < npcs.Count; i++)
         {

@@ -43,7 +43,8 @@ enum RpgActions {
         var low: Bool = false
     }
 
-    private static func doRoll(_ ctx: ActionContext, seat: Seat, o: RollOpts, value: () throws -> RpgValue) async throws -> TestResult {
+    private static func doRoll(_ ctx: ActionContext, seat: Seat, o given: RollOpts, value: () throws -> RpgValue) async throws -> TestResult {
+        var o = given
         let name = try value().name
         if o.luck > statusOf(ctx, seat).luck {
             throw CocError("\(seat.displayName)只剩 \(statusOf(ctx, seat).luck) 点幸运")
@@ -52,6 +53,12 @@ enum RpgActions {
             try await gates.confirmRoll(seat: seat, what: "\(name)\(o.attack ? "攻击" : "检定")\(o.reason.isEmpty ? "" : "：\(o.reason)")")
         }
         let v = try value()
+        // 有人帮忙：按各规则给加成，用过就没了。通用规则由主持人决定
+        let boost: GameEvent? = o.hidden ? nil : SceneActions.boost(ctx, seat)
+        if boost != nil {
+            if ctx.system == .dnd5e { o.mode = min(1, o.mode + 1) }
+            if ctx.system == .cpred { o.modifier += 1 }
+        }
         let parts = [
             v.parts,
             (ctx.system != .custom && o.modifier != 0) ? "调整\(RpgRules.signed(o.modifier))" : "",
@@ -71,11 +78,12 @@ enum RpgActions {
             let curLuck = statusOf(ctx, seat).luck
             evs.append(.status(seatId: seat.id, set: StatusPatch(luck: max(0, curLuck - o.luck)), note: "花费 \(o.luck) 点幸运"))
         }
+        if let boost { evs.append(boost) }
         try await ctx.emit(evs)
         return r
     }
 
-    private static func freeRoll(_ ctx: ActionContext, _ a: Args) throws -> (dice: String, low: Bool, target: Int?) {
+    static func freeRoll(_ ctx: ActionContext, _ a: Args) throws -> (dice: String, low: Bool, target: Int?) {
         let low = try a.choice("compare", fallback: (ctx.check?.low == true) ? "at_most" : "at_least", "at_least", "at_most") == "at_most"
         let dice = try a.str("dice", fallback: ctx.check?.dice ?? "1D20")
         let target = try a.optInt("target", -999, 999) ?? (low ? nil : ctx.check?.target)
@@ -268,8 +276,11 @@ enum RpgActions {
         _ = try Dice.range(damage)
         if statusOf(ctx, seat).life == .dead { throw CocError("\(me)已经死亡") }
         if ctx.system == .dnd5e {
-            let hit = RpgRules.d20(modifier: try a.int("to_hit", -10, 30), parts: "", target: seat.character!.rpg!.armor, mode: try a.int("advantage", -1, 1, fallback: 0), attack: true, rng: ctx.rng)
-            try await ctx.emit([npcTest(npc, how, hit, reason: "攻击\(me)")])
+            // 有人掩护时按半身掩护算
+            let cover = SceneActions.boost(ctx, seat, cover: true)
+            let armor = seat.character!.rpg!.armor + (cover == nil ? 0 : 2)
+            let hit = RpgRules.d20(modifier: try a.int("to_hit", -10, 30), parts: "", target: armor, mode: try a.int("advantage", -1, 1, fallback: 0), attack: true, rng: ctx.rng)
+            try await ctx.emit([npcTest(npc, how, hit, reason: "攻击\(me)")] + (cover.map { [$0] } ?? []))
             if !hit.success { return "\(npc) \(how)：\(RpgRules.describe(hit))，没有命中\(me)" }
             let crit = hit.outcome == .critical
             let dmgRoll = try Dice.roll(crit ? RpgRules.doubleDice(damage) : damage, rng: ctx.rng)
@@ -451,7 +462,7 @@ enum RpgActions {
     static func initiative(_ ctx: ActionContext, _ a: Args) throws -> [Combatant] {
         let s = ctx.state()
         let npcArgs = try a.objects("npcs")
-        let pcs = s.investigators.filter { s.status[$0.id]?.life == .ok }.compactMap { seat -> Combatant? in
+        let pcs = s.here.filter { s.status[$0.id]?.life == .ok }.compactMap { seat -> Combatant? in
             guard let ch = seat.character else { return nil }
             let total = (try? RpgRules.initiative(ch, status: s.status[seat.id], rng: ctx.rng).total) ?? 0
             return Combatant(id: seat.id, name: seat.displayName, dex: total, seatId: seat.id)

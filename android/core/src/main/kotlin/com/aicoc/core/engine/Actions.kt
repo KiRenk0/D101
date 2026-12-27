@@ -108,9 +108,22 @@ object Actions {
      * @param picture 当前地图有底图，另给看图工具
      * @param tables 桌上有随机表或牌堆，另给抽表工具
      */
-    fun toolsFor(s: RuleSystem, rules: Boolean = false, picture: Boolean = false, tables: Boolean = false): List<ToolDef> = (if (s == RuleSystem.Coc7) tools else RpgActions.tools.getValue(s)) + (if (rules) listOf(rulesTool) else emptyList()) + (if (picture) listOf(MapActions.lookTool) else emptyList()) + if (tables) listOf(DeskActions.drawTool) else emptyList()
+    fun toolsFor(s: RuleSystem, rules: Boolean = false, picture: Boolean = false, tables: Boolean = false, now: GameState? = null): List<ToolDef> =
+        ((if (s == RuleSystem.Coc7) tools else RpgActions.tools.getValue(s)) + RulingActions.tool(s) + PartyActions.tool + MemoryActions.tool + WorldActions.tools + SceneActions.tools + JourneyActions.tools + (if (rules) listOf(rulesTool) else emptyList()) + (if (picture) listOf(MapActions.lookTool) else emptyList()) + if (tables) listOf(DeskActions.drawTool) else emptyList()).filter { t ->
+            now == null || when (t.name) {
+                "split_party" -> now.investigators.size > 1
+                "set_light", "noise" -> now.board != null
+                "travel" -> now.places.size > 1
+                "downtime" -> now.hours >= Journey.DAY_HOURS || now.projects.isNotEmpty()
+                "base" -> now.hours > 0 || now.places.isNotEmpty() || now.bases.isNotEmpty()
+                else -> true
+            }
+        }
+
+    fun freeDays(s: GameState, seatId: String) = maxOf(0, (s.hours - (s.spent[seatId] ?: 0)) / Journey.DAY_HOURS)
+
     private val shared = setOf("roll_dice", "give_clue", "set_scene", "whisper", "combat", "move_item", "lookup_module", "lookup_lore", "lookup_rules")
-    private val noTick = setOf(Skills.CREDIT, Skills.MYTHOS)
+    internal val noTick = setOf(Skills.CREDIT, Skills.MYTHOS)
 
     /** 不在跑团时整理角色卡上的物品，规则与局内相同。 */
     suspend fun moveOnCard(card: Character, m: com.aicoc.core.net.ItemMsg): Character = ItemActions.onCard(card, m)
@@ -122,6 +135,9 @@ object Actions {
         val near = if (n.isEmpty()) emptyList() else all.filter { n in it.displayName || it.displayName in n }
         return near.singleOrNull() ?: throw CocException("没有叫“$name”的${RpgSystem.pc(all.firstOrNull()?.character?.system ?: RuleSystem.Coc7)}。在场的有：${all.joinToString("、") { it.displayName }.ifEmpty { "无" }}")
     }
+
+    /** 镜头所在处的角色。没有分头行动时是全部。 */
+    internal fun here(s: GameState): List<Seat> = s.focusGroup.let { g -> if (g == null) s.investigators else s.investigators.filter { it.id in g.seats } }
 
     fun findEnemy(s: GameState, name: String): Combatant? {
         val c = s.combat ?: return null
@@ -267,10 +283,11 @@ object Actions {
         if (human) gates?.confirmRoll(seat, "${Sheet.resolve(card, skill, statusOf(seat)).name}检定${if (o.reason.isNullOrEmpty()) "" else "：${o.reason}"}")
         // 等待期间数值可能已变化，掷骰前才取
         val v = Sheet.resolve(card, skill, statusOf(seat))
-        var result = Rules.check(v.value, o.difficulty, o.bonus, rng)
+        val boost = if (o.pushed || o.hidden) null else SceneActions.boostOf(this, seat)
+        var result = Rules.check(v.value, o.difficulty, minOf(2, o.bonus + if (boost == null) 0 else 1), rng)
         val vis = hiddenVis(o.hidden)
         fun event(spent: Int?) = CheckEvent(o.checkId, seat.id, seat.displayName, v.name, result, o.pushed, o.final, spent, o.reason, vis)
-        emit(listOf(event(null)))
+        emit(listOfNotNull(event(null), boost))
 
         // 幸运与理智检定、孤注一掷不能花费幸运
         var spent = 0
@@ -319,8 +336,20 @@ object Actions {
                 if (enemy.hp == null) throw CocException("${target}没有登记生命，尚未掷骰，请先核对敌人数值")
             }
         }
-        if (name in MapActions.names) return MapActions.run(ctx, name, a)
+        if (name in MapActions.names) {
+            // 地图和迷雾由全队共用，分头行动时改动会让另一组看到
+            if (ctx.state().split != null && name != "map_area" && name != "look_map") throw CocException("分头行动时不能改动共用的地图，请用文字描述位置，会合后再用")
+            return MapActions.run(ctx, name, a)
+        }
+        if (fromModel && (name == "answer_ruling" || name == "house_rule")) throw CocException("只有真人可以处理裁定或修改本桌规矩")
+        if (name in JourneyActions.names) return JourneyActions.run(ctx, name, a)
         if (name in DeskActions.names) return DeskActions.run(ctx, name, a)
+        if (name in RulingActions.names) return RulingActions.run(ctx, name, a)
+        if (name in SceneActions.names) return SceneActions.run(ctx, name, a)
+        if (name == "consequence") return WorldActions.consequence(ctx, a)
+        if (name == "standing") return WorldActions.standing(ctx, a, fromModel)
+        if (name == "remember") return MemoryActions.remember(ctx, a, fromModel)
+        if (name == "split_party") return PartyActions.split(ctx, a, fromModel)
         if (name != "attack" && name != "npc_attack") return runRules(ctx, name, a)
         // 攻击照规则结算，再附上地图上的距离。以攻击前的位置为准；参数不对时由动作本身报错
         val hint = try {
@@ -332,7 +361,7 @@ object Actions {
         return runRules(ctx, name, a) + hint
     }
 
-    private suspend fun runRules(ctx: ActionContext, name: String, a: Args): String {
+    internal suspend fun runRules(ctx: ActionContext, name: String, a: Args): String {
         if (ctx.system != RuleSystem.Coc7 && name !in shared) return RpgActions.run(ctx, name, a)
         return when (name) {
             "request_check" -> ctx.requestCheck(a)
@@ -725,8 +754,14 @@ object Actions {
 
     private suspend fun ActionContext.setScene(a: Args): String {
         val title = a.str("title")
+        val first = state().sceneNow == null
         emit(listOf(SceneEvent(title, a.str("description", ""), a.str("time", "").ifEmpty { null })))
-        return "场景已切换为“$title”"
+        // 开场不算换场景
+        val ticks = if (first) emptyList() else WorldActions.tickScene(state())
+        if (ticks.isNotEmpty()) emit(ticks)
+        val now = state()
+        val due = now.consequences.filter { Ledger.due(now, it.item) }.joinToString("") { "\n- ${it.item.id.take(8)} ${Ledger.line(it.item)}" }
+        return "场景已切换为“$title”${ticks.joinToString("") { "。${it.note}" }}${if (due.isEmpty()) "" else "\n可以兑现的后果：$due"}"
     }
 
     private suspend fun ActionContext.whisper(a: Args): String {
@@ -739,8 +774,17 @@ object Actions {
         val s = state()
         when (a.choice("action", "", "start", "next", "end", "add", "update")) {
             "end" -> {
-                if (s.combat != null) emit(listOf(CombatEvent(null)))
-                return "战斗结束"
+                val how = when (a.choice("outcome", "", "", "won", "fled", "talked", "evaded", "captured")) {
+                    "won" -> "打赢了"
+                    "fled" -> "成功撤离"
+                    "talked" -> "谈成了"
+                    "evaded" -> "躲过去了"
+                    "captured" -> "制服了对方"
+                    else -> ""
+                }
+                val over = if (how.isEmpty()) null else "战斗结束：$how"
+                if (s.combat != null) emit(listOf(CombatEvent(null, over)))
+                return over ?: "战斗结束"
             }
             "start" -> {
                 if (system != RuleSystem.Coc7) {
@@ -752,7 +796,7 @@ object Actions {
                     return "第 1 轮，先攻顺序：${rolled.joinToString(" → ") { "${it.name}(${it.dex})" }}。现在轮到 ${rolled[0].name}${spots?.second.orEmpty()}"
                 }
                 val npcs = a.objects("npcs").mapIndexed { i, n -> makeNpc(system, "npc$i", n, n.int("dex", 0, 999)) }
-                val order = (s.investigators.filter { s.status.getValue(it.id).life == LifeState.Ok }.map { Combatant(it.id, it.displayName, it.character!!.attrs.DEX, it.id) } + npcs).sortedByDescending { it.dex }
+                val order = (here(s).filter { s.status.getValue(it.id).life == LifeState.Ok }.map { Combatant(it.id, it.displayName, it.character!!.attrs.DEX, it.id) } + npcs).sortedByDescending { it.dex }
                 if (order.isEmpty()) throw CocException("没有可以参战的角色")
                 val fight = Combat(1, 0, order)
                 val spots = MapActions.placeFighters(s, fight)
@@ -843,7 +887,7 @@ object Actions {
         val expiredNotes = mutableListOf<String>()
         val eventsToEmit = mutableListOf<GameEvent>()
         if (round > c.round) {
-            for (seat in s.investigators) {
+            for (seat in here(s)) {
                 val st = s.status.getValue(seat.id)
                 if (st.conditionRounds.isNullOrEmpty()) continue
                 val ticked = Rules.tickConditions(st.conditions, st.conditionRounds)

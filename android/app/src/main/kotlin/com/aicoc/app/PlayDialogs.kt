@@ -2,6 +2,7 @@ package com.aicoc.app
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -27,12 +28,14 @@ import com.aicoc.core.CocException
 import com.aicoc.core.Control
 import com.aicoc.core.HandoutEvent
 import com.aicoc.core.LifeState
+import com.aicoc.core.Pace
 import com.aicoc.core.RpgRules
 import com.aicoc.core.RpgState
 import com.aicoc.core.RuleSystem
 import com.aicoc.core.Sanity
 import com.aicoc.core.Seat
 import com.aicoc.core.Visibility
+import com.aicoc.core.data.Game
 import com.aicoc.core.engine.Book
 import com.aicoc.core.engine.BookRole
 import com.aicoc.core.play.HostTable
@@ -158,12 +161,14 @@ class GameSettingsScreen(app: AppModel, private val host: HostTable) : Screen(ap
     private var house by mutableStateOf(g.house)
     private var lines by mutableStateOf(g.lines.orEmpty())
     private var veils by mutableStateOf(g.veils.orEmpty())
+    private var pace by mutableStateOf(g.pace ?: Pace())
+    private var guestIdeas by mutableIntStateOf(g.guestIdeas ?: Game.DEFAULT_GUEST_IDEAS)
     private val selected = mutableStateListOf<String>().apply { addAll(g.bookIds) }
     private val models = mutableStateMapOf<String, String>().apply { putAll(g.models) }
 
     @Composable
     override fun Actions(row: RowScope) = Btn("保存", Look.Primary, Icons.Save) {
-        host.updateGame(g.copy(title = name, moduleId = module.ifEmpty { null }, campaignId = campaignId.ifEmpty { null }, bookIds = selected.toList(), models = LinkedHashMap(models), house = house, tableIds = host.game.tableIds, lines = lines, veils = veils))
+        host.updateGame(g.copy(title = name, moduleId = module.ifEmpty { null }, campaignId = campaignId.ifEmpty { null }, bookIds = selected.toList(), models = LinkedHashMap(models), house = house, tableIds = host.game.tableIds, lines = lines, veils = veils, pace = pace, guestIdeas = guestIdeas))
         app.say("本局设置已保存，下一轮起生效")
         app.close(this@GameSettingsScreen)
     }
@@ -193,6 +198,18 @@ class GameSettingsScreen(app: AppModel, private val host: HostTable) : Screen(ap
                     Choose("规则书", books.filter { it.role == BookRole.Rules })
                     Choose("故事书", books.filter { it.role == BookRole.Story })
                     Field("给 AI 的额外要求", house, max = 4000, lines = 4) { house = it }
+                }
+            }
+            item("pace") {
+                Panel("节奏") {
+                    Pacing(pace) { pace = it }
+                    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("每名加入者可用几次行动灵感")
+                            Muted("用你的模型接口，每次开桌重新计算；0 为不开放")
+                        }
+                        NumBox("加入者的行动灵感次数", guestIdeas, Modifier.width(88.dp), 0..999) { guestIdeas = it }
+                    }
                 }
             }
             item("limits") {

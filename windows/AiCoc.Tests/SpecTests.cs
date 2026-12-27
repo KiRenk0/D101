@@ -112,6 +112,64 @@ public partial class SpecTests
         ["deskDrawn"] = (x, _) => Desk.Drawn(Get<List<GameEvent>>(x, "log"), Get<string>(x, "table")),
         ["deskLimits"] = (x, _) => Desk.Limits(Get<string>(x, "lines"), Get<string>(x, "veils")),
 
+        ["banterAliases"] = (x, _) => Banter.Aliases(x.GetString()!),
+        ["banterCalled"] = (x, _) => Banter.Called([.. Get<List<string[]>>(x, "mates").Select(m => KeyValuePair.Create(m[0], m[1]))], Get<string[]>(x, "said")),
+        ["banterWaiting"] = (x, _) => Banter.Waiting(Get<string[]>(x, "mates"), Get<string[]>(x, "speakers"), Int(x, "count")),
+        ["banterSilent"] = (x, _) => Banter.Silent(x.GetString()!),
+        ["banterQuiet"] = (x, _) => Banter.Quiet(Get<string[]>(x, "speakers"), Get<string[]>(x, "players")),
+        ["paceForKp"] = (x, _) => Get<Pace>(x).ForKp(),
+
+        ["memoryRecall"] = (x, _) => Memories.Recall(GameLog.Replay(Get<List<Seat>>(x, "seats"), Get<List<GameEvent>>(x, "log")), Camp(x)).Select(e => new { e.Memory.Id, e.Vis }),
+        ["memoryMerge"] = (x, _) => Memories.Merge(Camp(x).Memories, GameLog.Replay(Get<List<Seat>>(x, "seats"), Get<List<GameEvent>>(x, "log"))).Select(Memories.Line),
+        ["mapLook"] = (x, _) =>
+        {
+            var map = Get<BattleMap>(x, "map");
+            var s = new MapState { Map = map, Tokens = Get<List<MapToken>>(x, "tokens"), Explored = CellSet.Encode(map.Width, map.Height, _ => false) }.Look();
+            var all = Enumerable.Range(0, map.Width * map.Height).Select(i => new AiCoc.Core.Cell(i % map.Width, i / map.Width)).ToList();
+            return new { Visible = Names(all.Where(s.IsVisible)), Text = MapRules.Describe(s, true), Public = MapRules.Describe(s.Public(), false) };
+        },
+        ["boost"] = (x, _) => GameLog.Replay(Get<List<Seat>>(x, "seats"), Get<List<GameEvent>>(x, "log")).Boosts.Values.Select(b => b.Text(id => id, Get<RuleSystem>(x, "system"))),
+        ["speechOf"] = (x, _) => Speech.Of(Get<GameEvent>(x, "event"), Get<List<Seat>>(x, "seats")),
+        ["speechSplit"] = (x, _) => Speech.Split(Get<string>(x, "text"), Int(x, "max", 120)),
+        ["speechPitch"] = (x, _) => Speech.Pitch(x.GetString()!),
+        ["journeyClock"] = (x, _) => $"{Journey.Clock(Int(x, "hours"))}，{Journey.Span(Int(x, "hours"))}",
+        ["journeyWay"] = (x, _) => Journey.Way(Get<List<RegionRoute>>(x, "routes"), Get<string>(x, "from"), Get<string>(x, "to"))?.Select(w => $"{w.Route.Id}→{w.To}"),
+        ["journeyHeal"] = (x, r) => Journey.Heal(Get<Character>(x, "character"), Get<Status>(x, "status"), Int(x, "days"), r) is var (set, note) ? new { Set = set, Note = note } : null,
+        ["journeyState"] = (x, _) =>
+        {
+            var s = GameLog.Replay(Get<List<Seat>>(x, "seats"), Get<List<GameEvent>>(x, "log"));
+            var c = Get<AiCoc.Core.Data.Campaign>(x, "campaign");
+            var saved = Ledger.Save(c, s);
+            return new
+            {
+                s.Hours, s.Here, Places = s.Places.Select(p => p.Item.Name), Projects = s.Projects.Select(p => $"{p.Name} {p.Done}/{p.Need}"), Free = s.Seats.Where(p => p.Character is not null).Select(p => AiCoc.Core.Engine.Actions.FreeDays(s, p.Id)),
+                Recall = Ledger.Recall(s, c), Time = saved.Time, Saved = (saved.Places ?? []).Select(p => p.Id).Concat((saved.Projects ?? []).Select(p => $"{p.Id} {p.Done}")),
+            };
+        },
+        ["ledgerState"] = (x, _) =>
+        {
+            var s = GameLog.Replay(Get<List<Seat>>(x, "seats"), Get<List<GameEvent>>(x, "log"));
+            if (Opt<string>(x, "story") is { } story) s.Story = story;
+            var saved = Ledger.Save(Camp(x) with { Consequences = Opt<List<Consequence>>(x, "consequences"), Standings = Opt<List<Standing>>(x, "standings") }, s);
+            return new
+            {
+                Due = s.Consequences.Where(e => Ledger.Due(s, e.Item)).Select(e => e.Item.Id), Lines = s.Standings.Select(e => Ledger.Line(e.Item)).Concat(s.Consequences.Select(e => Ledger.Line(e.Item))),
+                Recall = Ledger.Recall(s, Camp(x) with { Consequences = Opt<List<Consequence>>(x, "consequences"), Standings = Opt<List<Standing>>(x, "standings") }).Select(e => new { Id = Ledger.IdOf(e), e.Vis }),
+                Saved = (saved.Consequences ?? []).Select(c => $"{c.Id}{(c.Done ? " done" : "")}").Concat((saved.Standings ?? []).Select(c => $"{c.Id} {c.Level}")),
+            };
+        },
+        ["persona"] = (x, _) => Get<Persona>(x).Describe(),
+        ["splitScope"] = (x, _) => Party.Scoped(GameLog.Replay(Get<List<Seat>>(x, "seats"), Get<List<GameEvent>>(x, "log")), Get<GameEvent>(x, "event"), Get<string>(x, "by")).Vis,
+        ["splitState"] = (x, _) => GameLog.Replay(Get<List<Seat>>(x, "seats"), GameLog.ForDevice(Get<List<GameEvent>>(x, "log"), Get<string>(x, "viewer"))) is var s ? new
+        {
+            Focus = s.FocusGroup?.Title, Scene = s.Scene?.Title, Now = s.SceneNow?.Title, Together = s.Together("p1", "p2"), Stayed = Party.Stayed(s.Events), Seqs = s.Events.Select(e => e.Seq),
+        } : null,
+        ["rulingState"] = (x, _) => GameLog.Replay([], GameLog.ForDevice(Get<List<GameEvent>>(x, "log"), Get<string>(x, "viewer"))) is var s ? new
+        {
+            Rulings = s.Rulings.Select(r => r.RulingId), Notes = s.RulingNotes.Keys, Rules = s.HouseRules.Select(r => r.Text),
+            Text = s.Events.Select(e => Prompts.EventText(e, [])),
+        } : null,
+
         ["rollAttrs"] = (_, r) => Chargen.RollAttrs(r),
         ["rollLuck"] = (x, r) => Chargen.RollLuck(x.GetInt32(), r),
         ["checkPointBuy"] = (x, _) => Chargen.CheckPointBuy(Get<Attrs>(x)),
@@ -198,6 +256,7 @@ public partial class SpecTests
         ["logFor"] = (x, _) => GameLog.ForDevice(Get<List<GameEvent>>(x, "log"), Get<string>(x, "viewer"), Int(x, "after")),
     };
 
+    private static AiCoc.Core.Data.Campaign Camp(JsonElement x) => new() { Id = "c", Memories = Opt<List<Memory>>(x, "campaign") };
     private static MapGrid Map(JsonElement x) => new(Get<BattleMap>(x, "map"));
     private static AiCoc.Core.Cell At(JsonElement x, string key) => AiCoc.Core.Cell.Parse(Get<string>(x, key));
     private static HashSet<AiCoc.Core.Cell>? Set(JsonElement x, string key) => Opt<string[]>(x, key)?.Select(AiCoc.Core.Cell.Parse).ToHashSet();
@@ -223,6 +282,14 @@ public partial class SpecTests
     [InlineData("import")]
     [InlineData("events")]
     [InlineData("desk")]
+    [InlineData("banter")]
+    [InlineData("rulings")]
+    [InlineData("split")]
+    [InlineData("memories")]
+    [InlineData("world")]
+    [InlineData("scene")]
+    [InlineData("journey")]
+    [InlineData("speech")]
     [InlineData("thinking")]
     [InlineData("update")]
     [InlineData("ideas")]

@@ -32,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -49,6 +50,7 @@ import com.aicoc.core.Attr
 import com.aicoc.core.Channel
 import com.aicoc.core.CocException
 import com.aicoc.core.Control
+import com.aicoc.core.Ledger
 import com.aicoc.core.MessageEvent
 import com.aicoc.core.RuleSystem
 import com.aicoc.core.Rules
@@ -58,6 +60,7 @@ import com.aicoc.core.Skills
 import com.aicoc.core.Visibility
 import com.aicoc.core.engine.Library
 import com.aicoc.core.engine.Prompts
+import com.aicoc.core.net.Stance
 import com.aicoc.core.play.HostTable
 import com.aicoc.core.play.Unsent
 import kotlinx.coroutines.delay
@@ -78,6 +81,12 @@ class Composer(private val page: PlayScreen, private val onSend: () -> Unit) {
     private var secret by mutableStateOf(false)
     private var dice by mutableStateOf(false)
 
+    /** 只说给这些座位听 */
+    private var whisper by mutableStateOf(emptyList<String>())
+
+    /** 离场的人和正在发言的角色自己不算 */
+    private fun heardBy(me: Seat): List<Seat> = page.view.state.investigators.filter { it.id != me.id && it.id in whisper }
+
     // ---------- 没发出的内容 ----------
 
     private var saved: Unsent? = null
@@ -94,7 +103,7 @@ class Composer(private val page: PlayScreen, private val onSend: () -> Unit) {
         }
     }
 
-    private fun now(): Unsent? = if (text.isBlank()) null else Unsent(text, seat, mode, to, npc, secret)
+    private fun now(): Unsent? = if (text.isBlank()) null else Unsent(text, seat, mode, to, npc, secret, whisper = whisper.ifEmpty { null })
 
     private fun put(u: Unsent) {
         seat = u.seat
@@ -102,6 +111,7 @@ class Composer(private val page: PlayScreen, private val onSend: () -> Unit) {
         to = u.to
         npc = u.npc
         secret = u.secret
+        whisper = u.whisper.orEmpty()
         text = u.text
     }
 
@@ -126,7 +136,16 @@ class Composer(private val page: PlayScreen, private val onSend: () -> Unit) {
             is Visibility.Seats -> v.seats.singleOrNull() ?: "kp"
             else -> "kp"
         }
-        put(Unsent(if (rest.isEmpty()) e.text else "${e.text}\n$rest", e.by, e.channel, if (kp) back else to, if (e.channel == Channel.Npc) e.speaker else npc, if (kp) secret else !open || (rest.isNotEmpty() && secret)))
+        val seats = (e.vis as? Visibility.Seats)?.seats.orEmpty()
+        // 分头行动时说给自己这组听的，不算私密，也不是纸条
+        val ours = page.view.state.groupOf(e.by)?.seats?.let { it.size == seats.size && seats.containsAll(it) } == true
+        val others = if (kp || ours) emptyList() else seats - e.by
+        put(
+            Unsent(
+                if (rest.isEmpty()) e.text else "${e.text}\n$rest", e.by, e.channel, if (kp) back else to, if (e.channel == Channel.Npc) e.speaker else npc,
+                if (kp) secret else (!open && !ours && seats.size == 1) || (rest.isNotEmpty() && secret), whisper = others.ifEmpty { null },
+            ),
+        )
     }
 
     @Composable
@@ -145,6 +164,8 @@ class Composer(private val page: PlayScreen, private val onSend: () -> Unit) {
         val modes = if (kp) listOf(Channel.Narration to "叙述", Channel.Npc to "NPC", Channel.Ooc to "场外") else listOf(Channel.Action to "行动", Channel.Say to "说话", Channel.Ooc to "场外")
         val now = modes.find { it.first == mode }?.first ?: modes[0].first
         val busy = page.busy
+        val aiKp = s.seat(Seat.KP)?.control == Control.Ai
+        val lastBy = s.events.filterIsInstance<MessageEvent>().lastOrNull()?.by
 
         Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.spacedBy(6.dp)) {
             val charNow = me.character
@@ -165,31 +186,72 @@ class Composer(private val page: PlayScreen, private val onSend: () -> Unit) {
                     }
                 }
             }
+            if (aiKp && !busy && !kp && (lastBy != null || s.combat != null) && page.readyTargets.size >= 2) Stances(me)
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                Flow(s.seat(Seat.KP)?.control == Control.Ai, s.events.filterIsInstance<MessageEvent>().lastOrNull()?.by, me, kp, busy)
+                Flow(aiKp, lastBy, me, kp, busy)
                 if (mine.size > 1) ChipPick("发言角色", mine.map { it.id to it.displayName }, me.id) { seat = it }
                 for ((m, label) in modes) FilterChip(m == now, { mode = m }, { Text(label) })
                 if (kp && now != Channel.Ooc) ChipPick("谁能看到", listOf("public" to "所有人", "kp" to "仅自己备注") + s.investigators.map { it.id to "只给 ${it.displayName}" }, to) { to = it }
-                if (!kp && now != Channel.Ooc) FilterChip(secret, { secret = !secret }, { Text("只让 KP 知道") })
+                if (!kp && now != Channel.Ooc) {
+                    FilterChip(secret, {
+                        secret = !secret
+                        if (secret) whisper = emptyList()
+                    }, { Text("只让 KP 知道") })
+                    val others = s.investigators.filter { it.id != me.id }
+                    val heard = heardBy(me)
+                    val missing = whisper.any { id -> others.none { it.id == id } }
+                    if (others.isNotEmpty() || missing) FilterChip(heard.isNotEmpty() || missing, { pickWhisper(others) }, {
+                        Text(when {
+                            missing -> "请重选收信人"
+                            heard.isEmpty() -> "递纸条"
+                            else -> "悄悄告诉 ${heard.joinToString("、") { it.displayName }} ✓"
+                        })
+                    })
+                }
                 FilterChip(dice, { dice = !dice }, { Text("骰子") }, leadingIcon = { Icon(Icons.Dice, null, Modifier.size(18.dp)) })
             }
             if (dice) Dice()
             if (!kp) Ideas(me)
             if (kp && now == Channel.Npc) Field("NPC 名字", npc, Modifier.padding(horizontal = 12.dp), max = 40) { npc = it }
+            // 喊了“等等”的人不用等这一轮结束
+            val holding = page.holder == me.id
             Row(Modifier.padding(start = 4.dp, end = 12.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
                 SafetyButton(page)
                 OutlinedTextField(
                     text, { text = it.take(20000) }, Modifier.weight(1f).semantics { contentDescription = "输入内容" }, textStyle = LocalTextStyle.current.story(), maxLines = 6, shape = MaterialTheme.shapes.extraLarge,
-                    placeholder = { Text(if (kp) "叙述场景或扮演 NPC" else if (busy) "可以先写好，这一轮结束再发" else "${me.displayName}要做什么？", maxLines = 1) },
+                    placeholder = { Text(if (kp) "叙述场景或扮演 NPC" else if (busy && !holding) "可以先写好，这一轮结束再发" else "${me.displayName}要做什么？", maxLines = 1) },
                 )
-                FilledIconButton({ page.task { send(me, now) } }, IconButtonDefaults.shapes(), Modifier.size(56.dp), text.isNotBlank() && (!busy || kp)) { Icon(Icons.Send, "发送") }
+                FilledIconButton({ page.task { send(me, now) } }, IconButtonDefaults.shapes(), Modifier.size(56.dp), text.isNotBlank() && (!busy || kp || holding)) { Icon(Icons.Send, "发送") }
             }
         }
+    }
+
+    /** 选择纸条给谁。 */
+    private fun pickWhisper(others: List<Seat>) = page.task {
+        val picked = mutableStateListOf<String>().apply { addAll(whisper) }
+        val ok = page.app.confirm("递纸条", "之后发出的话只有选中的人和 KP 能看到，直到你取消选择。", "确定") {
+            Column { for (x in others) CheckRow(x.displayName, x.id in picked, Modifier.fillMaxWidth()) { if (it) picked += x.id else picked -= x.id } }
+        }
+        if (!ok) return@task
+        whisper = others.map { it.id }.filter { it in picked }
+        secret = false
+    }
+
+    /** 多名真人时各人的表态。单独一行，免得把推进故事的按钮挤到屏幕外。 */
+    @Composable
+    private fun Stances(me: Seat) = Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        val now = page.stances[me.id]
+        for ((x, label, done) in listOf(Triple(Stance.Done, "我说完了", "已说完 ✓"), Triple(Stance.Pass, "这轮让过", "已让过 ✓"), Triple(Stance.More, "还要补充", "等我补充 ✓")))
+            FilterChip(now == x, { page.task { t.setStance(me.id, if (now == x) null else x) } }, { Text(if (now == x) done else label) })
+        InviteButton(page, me.id)
     }
 
     /** 推进故事的按钮放在最前面，不用滑动就能点到。 */
     @Composable
     private fun Flow(aiKp: Boolean, lastBy: String?, me: Seat, kp: Boolean, busy: Boolean) {
+        if (!kp && page.holder == null && busy == aiKp) Btn(if (aiKp) "等等" else "我要插话", icon = Icons.Hand) { t.hold(me.id, true) }
+        Btn("说话输入", Look.Text, Icons.Mic) { dictate() }
+        if (page.services.prefs.value.read) Btn("别读了", Look.Text, Icons.VolumeOff) { Voice.stop() }
         if (busy) {
             if (host != null) PlainBtn("停止", Look.Danger, icon = Icons.Stop) { host.stop() }
             return
@@ -197,11 +259,8 @@ class Composer(private val page: PlayScreen, private val onSend: () -> Unit) {
         if (aiKp && (lastBy != null || page.view.state.combat != null)) {
             val targets = page.readyTargets
             if (!kp && targets.size >= 2) {
-                val readyNow = page.readySeats
-                val isReady = me.id in readyNow
-                val doneCount = targets.count { it in readyNow }
-                FilterChip(isReady, { page.task { t.setReady(me.id, !isReady) } }, { Text(if (isReady) "已说完 ✓" else "我说完了") })
-                Muted("$doneCount/${targets.size}")
+                val more = page.view.state.seats.filter { it.id != me.id && page.stances[it.id] == Stance.More }.joinToString("、") { it.displayName }
+                Muted("${targets.count { it in page.readySeats }}/${targets.size}${if (more.isEmpty()) "" else "，${more}还要补充"}")
                 if (host != null) Btn("KP 继续（跳过等待）", icon = Icons.Play) {
                     onSend()
                     t.advance()
@@ -211,8 +270,8 @@ class Composer(private val page: PlayScreen, private val onSend: () -> Unit) {
                 t.advance()
             }
         }
-        if (host != null && !kp && me.character != null && lastBy != null && !page.pondering && page.ideas(me.id).isEmpty())
-            Btn("行动灵感", Look.Text, Icons.Sparkle) { host.ponder(me.id) }
+        if (page.canPonder && !kp && me.character != null && lastBy != null && !page.pondering && page.ideas(me.id).isEmpty())
+            Btn("行动灵感", Look.Text, Icons.Sparkle) { t.ponder(me.id) }
         if (host != null && aiKp && host.canRewrite) Btn("换个说法", Look.Text, Icons.Edit) {
             onSend()
             host.rewrite()
@@ -240,20 +299,19 @@ class Composer(private val page: PlayScreen, private val onSend: () -> Unit) {
     /** AI 按角色知道的事给的几个方向。点一下放进输入框，不直接发送。 */
     @Composable
     private fun Ideas(me: Seat) {
-        if (host == null) return
         val ideas = page.ideas(me.id)
         if (!page.pondering && ideas.isEmpty()) return
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             if (page.pondering) {
                 Muted("正在想几个方向，你可以照常输入…")
-                PlainBtn("不用想了", Look.Text) { host.stopPondering() }
+                Btn("不用想了", Look.Text) { t.stopPondering() }
                 return@Row
             }
             for (x in ideas) Surface({ take(x) }, Modifier.width(210.dp), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.secondaryContainer) {
                 Text(x, Modifier.padding(12.dp, 10.dp), style = MaterialTheme.typography.bodyMedium)
             }
-            if (!page.busy) Btn("换一批", Look.Text, Icons.Refresh) { host.ponder(me.id) }
-            PlainBtn("收起", Look.Text) { host.clearIdeas() }
+            if (!page.busy && !page.noMoreIdeas) Btn("换一批", Look.Text, Icons.Refresh) { t.ponder(me.id) }
+            PlainBtn("收起", Look.Text) { t.clearIdeas() }
         }
     }
 
@@ -276,12 +334,34 @@ class Composer(private val page: PlayScreen, private val onSend: () -> Unit) {
         t.roll(x)
     }
 
+    private suspend fun dictate() {
+        val told = "voiceNotice"
+        if (page.store.setting<Boolean>(told) != true) {
+            if (!page.app.confirm("使用系统语音输入", "会打开系统自带的语音识别。声音由系统识别服务处理；D101 只收到转好的文字，先放进输入框由你修改后再发，不保存录音。", "知道了，开始")) return
+            page.store.setSetting(told, true)
+        }
+        Voice.stop()
+        val spoken = page.app.dictate()?.trim().orEmpty()
+        if (spoken.isNotEmpty()) {
+            val rest = text.trimEnd()
+            text = if (rest.isEmpty()) spoken else "$rest\n$spoken"
+        }
+    }
+
     private suspend fun send(me: Seat, mode: Channel) {
+        if (me.id != Seat.KP && whisper.isNotEmpty()) {
+            val sNow = page.view.state
+            if (mode == Channel.Ooc || whisper.any { id -> id == me.id || sNow.seats.none { it.id == id && it.character != null } }) {
+                throw CocException("纸条不能作为场外发言公开。请切回说话或行动，重新选择收信人或取消递纸条。")
+            }
+        }
+        Voice.stop()
         val s = text.trim()
+        val heard = if (mode == Channel.Ooc) emptyList() else heardBy(me).map { it.id }
         text = ""
         onSend()
         val ok = page.app.guard {
-            if (me.id != Seat.KP || host == null) t.say(me.id, mode, s, secret && mode != Channel.Ooc)
+            if (me.id != Seat.KP || host == null) t.say(me.id, mode, s, secret && mode != Channel.Ooc, heard.ifEmpty { null })
             else {
                 val vis = when (to) {
                     "public" -> Visibility.Public
@@ -342,7 +422,8 @@ class SheetPanel(private val page: PlayScreen) {
             val host = page.host
             if (host != null) item("correct") {
                 Buttons {
-                    if (page.t.isKp && s.control == Control.Ai) Btn("让${s.displayName}行动", icon = Icons.Play, busy = "思考中…", enabled = !page.busy) { host.mateTurn(s.id) }
+                    val canAct = s.control == Control.Ai && (page.t.isKp || (state.combat == null && state.events.isNotEmpty() && host.mates.any { it.id == s.id }))
+                    if (canAct) Btn("让${s.displayName}行动", icon = Icons.Play, busy = "思考中…", enabled = !page.busy) { host.mateTurn(s.id) }
                     PlainBtn("修正数值", icon = Icons.Edit, enabled = !page.busy) { page.app.open(CorrectStatusScreen(page.app, host, s.id)) }
                 }
             }
@@ -409,7 +490,7 @@ class SheetPanel(private val page: PlayScreen) {
 fun CluesPanel(page: PlayScreen) {
     val clues = page.view.state.clueList
     val handouts = page.view.state.handoutList
-    val shared = !page.t.isKp && page.t.mine.size > 1
+    val shared = page.shared
     Pane {
         page.host?.let { h ->
             item("send-handout") {
@@ -420,9 +501,9 @@ fun CluesPanel(page: PlayScreen) {
             item("h-head") { Strong("手书") }
             items(handouts, { "h-${it.id}" }) { h ->
                 Note {
-                    Text(h.title, style = MaterialTheme.typography.titleMediumEmphasized)
-                    if (shared && h.vis != Visibility.Public) Muted("这是私人手书，请在对话中由本人查看。")
+                    if (shared && h.vis != Visibility.Public) Muted("有一份私人手书，请在对话中由本人查看。")
                     else {
+                        Text(h.title, style = MaterialTheme.typography.titleMediumEmphasized)
                         val bmp = remember(h.image) { decodeAvatar(h.image)?.asImageBitmap() }
                         if (bmp != null) {
                             androidx.compose.foundation.Image(
@@ -441,8 +522,11 @@ fun CluesPanel(page: PlayScreen) {
         if (clues.isEmpty() && handouts.isEmpty()) item { Muted("还没有发现线索或收到手书。") }
         items(clues, { it.id }) { c ->
             Note {
-                Text(c.title, style = MaterialTheme.typography.titleMediumEmphasized)
-                if (shared && c.vis != Visibility.Public) Muted("这是私人线索，请在对话中由本人查看。") else Story(c.text)
+                if (shared && c.vis != Visibility.Public) Muted("有一条私人线索，请在对话中由本人查看。")
+                else {
+                    Text(c.title, style = MaterialTheme.typography.titleMediumEmphasized)
+                    Story(c.text)
+                }
                 if (page.t.isKp && c.vis != Visibility.Public) Muted("并非所有人可见")
             }
         }
@@ -454,7 +538,8 @@ fun CluesPanel(page: PlayScreen) {
 class WorldPanel(private val page: PlayScreen, private val onFind: (String) -> Unit) {
     @Composable
     fun View() {
-        val itemsList = com.aicoc.core.data.WorldDirectory.build(page.view.state, page.t.worldNotes)
+        // 共用屏幕时只列大家都知道的
+        val itemsList = com.aicoc.core.data.WorldDirectory.build(page.common, page.t.worldNotes)
         val npcs = itemsList.filter { it.kind == "npc" }
         val places = itemsList.filter { it.kind == "place" }
         Pane {
@@ -741,6 +826,7 @@ class EndScreen(app: AppModel, private val play: PlayScreen) : Screen(app) {
         var facts by remember { mutableStateOf("") }
         var rels by remember { mutableStateOf("") }
         var clues by remember { mutableStateOf("") }
+        var ending by remember { mutableStateOf("") }
         var loaded by remember { mutableStateOf(false) }
         if (!loaded && camps != null) {
             loaded = true
@@ -771,11 +857,16 @@ class EndScreen(app: AppModel, private val play: PlayScreen) : Screen(app) {
             Field("已知事实", facts, max = 8000, lines = 3) { facts = it }
             Field("人物关系", rels, max = 4000, lines = 2) { rels = it }
             Field("遗留线索", clues, max = 4000, lines = 2) { clues = it }
+            Field("结局回访", ending, hint = "回头看几次重要的选择带来了什么。请核对后再保存，下一局的主持人和同伴都会知道", placeholder = "可以自己写，也可以让 AI 起草", max = 6000, lines = 4, story = true) { ending = it }
+            Btn("AI 写结局回访", icon = Icons.Sparkle, busy = "正在回顾…") { ending = host.writeEnding() }
+            val kept = play.view.let { host.session.state.memories.size }
+            if (kept > 0) Muted("目标、传闻和共同回忆 $kept 条会一并保存，可以先在“记事”栏核对。上面几项所有同伴都知道；这些只有当时在场的人知道。")
+            Muted("还没兑现的后果和各方态度也会带到下一局，可以在“幕后”里查看。")
             Btn("保存到战役", Look.Primary, Icons.Save) {
                 val now = System.currentTimeMillis()
                 val charIds = host.view.state.seats.mapNotNull { it.character?.id }
                 val existing = avail.find { it.id == targetId }
-                val next = if (existing != null) {
+                var next = if (existing != null) {
                     existing.copy(
                         facts = lines(facts), relations = lines(rels), openClues = lines(clues),
                         characterIds = (existing.characterIds + charIds).distinct(), updatedAt = now,
@@ -789,7 +880,15 @@ class EndScreen(app: AppModel, private val play: PlayScreen) : Screen(app) {
                         characterIds = charIds.distinct(), createdAt = now, updatedAt = now,
                     )
                 }
-                io { store.save(next, now) }
+                next = Ledger.save(next, host.session.state)
+                if (ending.isNotBlank()) {
+                    // 同一局再次保存时替换，不重复添加
+                    val story = host.session.state.story ?: host.game.id
+                    val saved = com.aicoc.core.data.CampaignEnding(story, host.title, ending.trim())
+                    next = next.copy(endings = next.endings.orEmpty().filter { it.game != story } + saved)
+                }
+                val made = next
+                io { store.save(made, now) }
                 host.updateGame(host.game.copy(campaignId = next.id))
                 targetId = next.id
                 app.say("已保存到战役《${next.title}》")

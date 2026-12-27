@@ -176,7 +176,7 @@ public sealed class CluesPanel : SidePanel
             {
                 if (shared && !h.Vis.IsPublic)
                 {
-                    _body.Children.Add(Ui.Note(Ui.Col(4, Ui.Head(h.Title, 15), Ui.Muted("这是私人手书，请在对话中由本人查看。"))));
+                    _body.Children.Add(Ui.Note(Ui.Muted("有一份私人手书，请在对话中由本人查看。")));
                     continue;
                 }
                 var img = Ui.DecodeDataUrl(h.Image) is { } bmp ? new Image { Source = bmp, MaxHeight = 160, Stretch = Stretch.Uniform, Cursor = System.Windows.Input.Cursors.Hand } : null;
@@ -188,7 +188,7 @@ public sealed class CluesPanel : SidePanel
         if (v.State.Clues.Count > 0 && v.State.Handouts.Count > 0) _body.Children.Add(Ui.Text("线索", 14, true));
         if (v.State.Clues.Count == 0 && v.State.Handouts.Count == 0) _body.Children.Add(Ui.Muted("还没有发现线索或收到手书。"));
         foreach (var c in v.State.Clues)
-            _body.Children.Add(Ui.Note(Ui.Col(4, Ui.Head(c.Title, 15), shared && !c.Vis.IsPublic ? Ui.Muted("这是私人线索，请在对话中由本人查看。") : Ui.Text(c.Text).Story(),
+            _body.Children.Add(shared && !c.Vis.IsPublic ? Ui.Note(Ui.Muted("有一条私人线索，请在对话中由本人查看。")) : Ui.Note(Ui.Col(4, Ui.Head(c.Title, 15), Ui.Text(c.Text).Story(),
                 _t.IsKp && !c.Vis.IsPublic ? Ui.Muted("并非所有人可见", 12) : null)));
     }
 }
@@ -211,7 +211,8 @@ public sealed class WorldPanel : SidePanel
     public override void Update(View v)
     {
         _body.Children.Clear();
-        var items = WorldDirectory.Build(v.State, _t.WorldNotes);
+        // 共用屏幕时只列大家都知道的
+        var items = WorldDirectory.Build(_t.Shared ? _t.PublicView().State : v.State, _t.WorldNotes);
         _body.Children.Add(Ui.Row(Ui.Muted("自动从可见记录整理", 12).Grow(100), Ui.Btn("添加记录", () => Edit(null, "npc"), icon: Icon.Add24)));
         if (items.Count == 0)
         {
@@ -277,6 +278,77 @@ public sealed class WorldPanel : SidePanel
                 Update(_t.View);
                 return Task.CompletedTask;
             }, 460, "取消");
+    }
+}
+
+/// <summary>共同回忆：只列看得到的，可以核对、修改和删除。</summary>
+public sealed class MemoryPanel : SidePanel
+{
+    private readonly Table _t;
+    private readonly Action<string> _jump;
+    private readonly VStack _body = new() { Spacing = 10 };
+    public override UIElement View { get; }
+
+    public MemoryPanel(Table t, Action<string> jump)
+    {
+        (_t, _jump) = (t, jump);
+        View = Pad(_body);
+    }
+
+    /// <summary>以谁的身份核对：KP，或在场的本机玩家</summary>
+    private string? As(MemoryEvent e) => _t.IsKp ? Seat.KpId : _t.Mine.FirstOrDefault(e.Vis.CanSee);
+
+    public override void Update(View v)
+    {
+        _body.Children.Clear();
+        var s = v.State;
+        var me = _t.IsKp ? Seat.KpId : _t.Mine.FirstOrDefault(id => s.Seats.Find(x => x.Id == id)?.Character is not null);
+        _body.Children.Add(Ui.Row(Ui.Muted("已经知道的目标、传闻，以及承诺、恩怨和大家都记得的笑话。只有在场的人知道，AI 同伴会据此说话。结团时可以存进战役。", 12).Grow(120),
+            me is null ? null : Ui.Btn("记一条", () => Edit(me, null), icon: Icon.Add24)));
+        // 共用屏幕时，只有一部分人知道的不直接显示
+        var hidden = _t.Shared ? s.Memories.Where(e => !_t.Mine.All(e.Vis.CanSee)).ToList() : [];
+        var shown = s.Memories.Except(hidden).OrderBy(e => !Memories.Journal(e.Memory.Kind)).ThenBy(e => e.Memory.Closed).ToList();
+        for (var i = 0; i < shown.Count; i++)
+        {
+            var (e, m) = (shown[i], shown[i].Memory);
+            var journal = Memories.Journal(m.Kind);
+            if (i == 0 || Memories.Journal(shown[i - 1].Memory.Kind) != journal) _body.Children.Add(Ui.Text(journal ? "目标与传闻" : "共同回忆", 14, true));
+            _body.Children.Add(Ui.Box(Ui.Col(4,
+                Ui.Row(Ui.Text(Memories.Name(m.Kind), 13, true, m.Closed ? "Muted" : "Accent"), m.Closed ? Ui.Muted("已了结", 12) : null),
+                Ui.Text(m.Text, 14).Story(), m.Due is { Length: > 0 } due ? Ui.Text($"期限：{due}", 13, color: m.Closed ? "Muted" : "Mark") : null, Ui.Muted($"在场：{string.Join('、', m.Names)}", 12),
+                As(e) is not { } who ? null : Ui.Row(
+                    m.EventId is { } from && s.Events.Any(x => x.Id == from) ? Ui.Btn("看原文", () => _jump(from)) : null,
+                    Ui.Btn(m.Closed ? "还没完" : "了结", () => _t.Memory(who, new(m.Closed ? "reopen" : "close", m.Id))),
+                    Ui.Btn("修改", () => Edit(who, m)),
+                    Ui.IconBtn(Icon.Delete24, $"删掉回忆：{m.Text}", async () =>
+                    {
+                        if (await Shell.Current.Confirm("删掉这条回忆？", "之后谁都不会再提起它，存进战役的也会一并去掉。", "删掉", true)) await _t.Memory(who, new("remove", m.Id));
+                    }))), "Panel2", null, 12, 6));
+        }
+        if (s.Memories.Count == 0) _body.Children.Add(Ui.Muted("还没有值得记住的事。"));
+        if (s.Standings.Any(x => x.Item.Shown))
+            _body.With([Ui.Text("看得出的态度", 14, true), .. s.Standings.Where(x => x.Item.Shown).Select(x => Ui.Text(Ledger.Line(x.Item), 13))]);
+        if (hidden.Count > 0) _body.Children.Add(Ui.Muted($"另有 {hidden.Count} 条只有部分人知道，共用屏幕时不显示。", 12));
+    }
+
+    private async Task Edit(string who, Memory? old)
+    {
+        var s = _t.View.State;
+        var people = Core.Engine.Actions.Investigators(s).ToList();
+        var kind = old?.Kind ?? MemoryKind.Promise;
+        var text = old?.Text ?? "";
+        var due = old?.Due ?? "";
+        var days = 0;
+        var present = people.Where(p => old is null ? s.Together(who == Seat.KpId ? people[0].Id : who, p.Id) : old.Who.Contains(p.Character!.Id)).Select(p => p.Id).ToHashSet();
+        await Shell.Current.Dialog(old is null ? "记一条回忆" : "修改回忆", Ui.Col(12,
+        [
+            Ui.Field("类型", Ui.Select(Enum.GetValues<MemoryKind>().Select(k => new Option(k.ToString(), Memories.Name(k))), kind.ToString(), v => kind = Enum.Parse<MemoryKind>(v)).Name("回忆类型")),
+            Ui.Field("内容", Ui.Input(text, v => text = v, "例如：答应沈医生替他保密", Memories.MaxText, true).Name("回忆内容")),
+            Ui.Field("期限（可以不填）", Ui.Input(due, v => due = v, "用故事里的时间写，例如：周五天亮前", 40).Name("期限")),
+            Ui.Field("或者几天之内", Ui.Number(days, v => days = v, 0, 3650, "几天之内"), "从现在算起，过期后会提醒主持人；0 为不计时"),
+            Ui.Text("当时谁在场", 14, true),
+            .. people.Select(p => Ui.Check(p.DisplayName, present.Contains(p.Id), on => _ = on ? present.Add(p.Id) : present.Remove(p.Id))),
+        ]), "保存", () => _t.Memory(who, new(old is null ? "add" : "edit", old?.Id, kind, text.Trim(), [.. people.Select(p => p.Id).Where(present.Contains)], due.Trim(), days > 0 ? days : null)), 460, "取消");
     }
 }
 
@@ -523,6 +595,9 @@ public sealed class KpToolsPanel : SidePanel
         ClueForm = new("give_clue", "线索", "发放线索", [new("title", "标题", Kind.Text, Need: true), new("text", "内容", Kind.Area, Need: true), new("to", "给谁", Kind.To)]),
         SceneForm = new("set_scene", "场景", "切换场景", [new("title", "地点", Kind.Text, Need: true), new("time", "时间", Kind.Text), new("description", "描述（玩家可见）", Kind.Area)]);
 
+    private static readonly Form AssistForm = new("assist", "配合", "记下配合", [new("helper", "谁出手", Kind.Seat), new("target", "帮谁", Kind.Seat),
+        new("kind", "方式", Kind.Select, "help", Options: [new("help", "帮忙"), new("distract", "引开注意"), new("cover", "掩护")]), new("how", "怎么帮", Kind.Text, Need: true)]);
+
     private static readonly Form[] CocForms =
     [
         new("request_check", "检定", "要求检定", [Who, new("skill", "技能或属性", Kind.Text, "侦查", Need: true), Hard, Bonus, Why, new("hidden", "暗骰，只有我知道结果", Kind.Bool)]),
@@ -542,6 +617,7 @@ public sealed class KpToolsPanel : SidePanel
             new("add_items", "获得物品", Kind.List), new("remove_items", "失去物品", Kind.List), new("add_conditions", "添加状态", Kind.List, Hint: "可写 名称:轮数，如 中毒:3"), new("remove_conditions", "移除状态", Kind.List),
             new("heal_major_wound", "重伤痊愈", Kind.Bool), new("recover_sanity", "恢复神智", Kind.Bool), Why]),
         ClueForm, SceneForm,
+        AssistForm,
         new("combat", "开始战斗", "开始战斗", [new("npcs", "敌人与敏捷 [生命] [护甲]", Kind.Npcs, Hint: "每行一个，如：食尸鬼 65 13 1")], "start"),
     ];
     // ---------- 其他规则 ----------
@@ -567,7 +643,7 @@ public sealed class KpToolsPanel : SidePanel
         new("rest", "休息", "全队休息", [new("kind", "类型", Kind.Select, "short", Options: [new("short", "短休"), new("long", "长休")]), new("hit_dice", "每人花费生命骰", Kind.Num, "1", Hint: "只对短休有效")]),
         new("opposed_check", "对抗", "判定", [Pc, new("name", "角色的技能", Kind.Text, "运动", Need: true), Npc, new("npc_name", "对手的技能", Kind.Text, "运动", Need: true), new("npc_modifier", "对手加值", Kind.Num, "0"), Edge]),
         new("npc_check", "NPC 检定", "掷骰", [new("npc", "NPC", Kind.Text, Need: true), new("name", "技能", Kind.Text, Need: true), new("modifier", "加值", Kind.Num, "0"), new("dc", "难度 DC", Kind.Num, "15"), Edge, new("hidden", "暗骰", Kind.Bool, "1")]),
-        RollForm, ClueForm, SceneForm, Fight("每行一个，例如：地精 +2"),
+        RollForm, ClueForm, SceneForm, AssistForm, Fight("每行一个，例如：地精 +2"),
     ];
     private static readonly Form[] CpForms =
     [
@@ -582,7 +658,7 @@ public sealed class KpToolsPanel : SidePanel
         new("opposed_check", "对抗", "判定", [Pc, new("name", "角色的技能", Kind.Text, "隐匿", Need: true), Npc, new("npc_name", "对手的技能", Kind.Text, "察觉", Need: true), new("npc_base", "对手基础值", Kind.Num, "10"),
             new("attacker", "主动方", Kind.Select, "character", Options: [new("character", "角色"), new("npc", "对手")]), Luck]),
         new("npc_check", "NPC 检定", "掷骰", [new("npc", "NPC", Kind.Text, Need: true), new("name", "技能", Kind.Text, Need: true), new("base", "基础值", Kind.Num, "10"), new("dv", "难度 DV", Kind.Num, "13"), new("hidden", "暗骰", Kind.Bool, "1")]),
-        RollForm, ClueForm, SceneForm, Fight("每行一个，例如：安保 +6"),
+        RollForm, ClueForm, SceneForm, AssistForm, Fight("每行一个，例如：安保 +6"),
     ];
     private static readonly Form[] FreeForms =
     [
@@ -591,7 +667,7 @@ public sealed class KpToolsPanel : SidePanel
         new("update_status", "调整状态", "应用", [Pc, new("hp", "生命增减", Kind.Num, Hint: "治疗填正数"), .. Change.Select(f => f.Key == "resources" ? f with { Hint = "例如：法力 -3" } : f)]),
         new("rest", "休息", "全队充分休息", []),
         new("npc_check", "NPC 检定", "掷骰", [new("npc", "NPC", Kind.Text, Need: true), new("name", "技能", Kind.Text, Need: true), new("value", "数值", Kind.Num, "0"), Dice, Way, new("target", "目标值", Kind.Num, "15"), new("hidden", "暗骰", Kind.Bool, "1")]),
-        RollForm, ClueForm, SceneForm, Fight("每行一个，例如：守卫 +2"),
+        RollForm, ClueForm, SceneForm, AssistForm, Fight("每行一个，例如：守卫 +2"),
     ];
 
     /// <summary>有规则书时，检定骰、成功条件和目标值按书里的填好。</summary>
@@ -628,7 +704,18 @@ public sealed class KpToolsPanel : SidePanel
         Build();
     }
 
-    private static Form[] FormsFor(HostTable t) => t.System switch { RuleSystem.Dnd5e => DndForms, RuleSystem.Cpred => CpForms, RuleSystem.Custom => Free(t.Library.Check), _ => CocForms };
+    private static Form[] FormsFor(HostTable t) => WithRuling(t.System switch { RuleSystem.Dnd5e => DndForms, RuleSystem.Cpred => CpForms, RuleSystem.Custom => Free(t.Library.Check), _ => CocForms });
+
+    /// <summary>裁定表单沿用检定的参数：先把打算和代价说给玩家听，照做时才掷骰。</summary>
+    private static Form[] WithRuling(Form[] forms)
+    {
+        var check = forms[0].Fields;
+        return [forms[0], new("offer_ruling", "裁定", "说给玩家听",
+        [
+            check[0], new("goal", "玩家想做什么", Kind.Area, Need: true), .. check[1..].Where(f => f != Why).Select(f => f.Need && f.Key is "skill" or "name" ? f with { Def = "", Need = false, Hint = "留空表示不用掷骰" } : f),
+            new("risk", "能预见的代价（玩家可见）", Kind.Area), new("fail", "失败的后果（只有你看到）", Kind.Area),
+        ]), .. forms[1..]];
+    }
     private void RebuildTabs()
     {
         _libSig = string.Join(',', _t.Library.Rules.Select(r => r.Book.Id));
@@ -663,7 +750,8 @@ public sealed class KpToolsPanel : SidePanel
         _sig = sig;
         _flow.Children.Clear();
         if (v.State.Combat is not null)
-            _flow.With(Ui.Btn("下一位", () => _t.Session.Act("combat", new() { ["action"] = "next" })), Ui.Btn("结束战斗", () => _t.Session.Act("combat", new() { ["action"] = "end" })));
+            _flow.With(Ui.Btn("下一位", () => _t.Session.Act("combat", new() { ["action"] = "next" })), Ui.Select([new("", "结束战斗…"), new("won", "打赢了"), new("fled", "撤离"), new("talked", "谈成了"), new("evaded", "躲过去了"), new("captured", "制服了对方"), new("none", "不说明")], "",
+                v => _ = v.Length == 0 ? Task.FromResult(true) : Ui.Attempt(() => _t.Session.Act("combat", new() { ["action"] = "end", ["outcome"] = v == "none" ? "" : v }))).Name("结束战斗"));
         if (_t.System == RuleSystem.Coc7) _flow.With(Ui.Btn("新的一天", () => _t.Session.Act("new_day", [])));
         _flowTitle.Visibility = _flow.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -861,6 +949,7 @@ internal static class PlayDialogs
             var factsBox = Ui.Input(string.Join('\n', curCamp?.Facts ?? []), _ => { }, "每行一条", 8000, true).Name("已知事实");
             var relsBox = Ui.Input(string.Join('\n', curCamp?.Relations ?? []), _ => { }, "每行一条", 4000, true).Name("人物关系");
             var cluesBox = Ui.Input(string.Join('\n', curCamp?.OpenClues ?? []), _ => { }, "每行一条", 4000, true).Name("遗留线索");
+            var endBox = Ui.Input("", _ => { }, "可以自己写，也可以让 AI 起草", 6000, true).Name("结局回访");
             static List<string> Lines(string raw) => [.. raw.ReplaceLineEndings("\n").Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0)];
             children.Add(Ui.Panel("战役延续（已知事实）", null,
                 Ui.Muted("把本局结果沉淀到战役里，供下一局开局带入。生成后请核对并删改再保存。", 12),
@@ -887,6 +976,10 @@ internal static class PlayDialogs
                 Ui.Field("已知事实", factsBox),
                 Ui.Field("人物关系", relsBox),
                 Ui.Field("遗留线索", cluesBox),
+                Ui.Field("结局回访", endBox, "回头看几次重要的选择带来了什么。请核对后再保存，下一局的主持人和同伴都会知道"),
+                Ui.Btn("AI 写结局回访", async () => endBox.Text = await host.WriteEnding(), icon: Icon.Sparkle24, busy: "正在回顾…"),
+                host.Session.State.Memories.Count > 0 ? Ui.Muted($"目标、传闻和共同回忆 {host.Session.State.Memories.Count} 条会一并保存，可以先在“记事”栏核对。上面几项所有同伴都知道；这些只有当时在场的人知道。", 12) : null,
+                Ui.Muted("还没兑现的后果和各方态度也会带到下一局，可以在“幕后”里查看。", 12),
                 Ui.Right(Ui.Btn("保存到战役", () =>
                 {
                     var now = Store.Now;
@@ -919,6 +1012,13 @@ internal static class PlayDialogs
                             CreatedAt = now,
                             UpdatedAt = now,
                         };
+                    }
+                    next = Ledger.Save(next, host.Session.State);
+                    if (endBox.Text.Trim() is { Length: > 0 } ending)
+                    {
+                        // 同一局再次保存时替换，不重复添加
+                        var story = host.Session.State.Story ?? "";
+                        next = next with { Endings = [.. (next.Endings ?? []).Where(x => x.Game != story), new(story, host.Title, ending)] };
                     }
                     store.Save(next, now);
                     host.UpdateGame(host.Game with { CampaignId = next.Id });
@@ -1019,6 +1119,8 @@ internal static class PlayDialogs
         var campaign = g.CampaignId ?? "";
         var house = g.House;
         var (lines, veils) = (g.Lines ?? "", g.Veils ?? "");
+        var pace = g.Pace ?? new();
+        var guestIdeas = g.GuestIdeas ?? Core.Data.Game.DefaultGuestIdeas;
         var selected = new HashSet<string>(g.BookIds);
         var models = new Dictionary<string, string>(g.Models);
         var books = Program.Services.Store.Books().Where(b => b.System is null || b.System == g.System).ToList();
@@ -1045,13 +1147,199 @@ internal static class PlayDialogs
             Choose("规则书", rules),
             Choose("故事书", stories),
             Ui.Field("给 AI 的额外要求", Ui.Input(house, v => house = v, max: 4000, multiline: true)),
+            Ui.Text("节奏", 14, true),
+            Pacing(pace, v => pace = v),
+            Ui.Field("每名加入者可用几次行动灵感", Ui.Number(guestIdeas, v => guestIdeas = v, 0, 999, "加入者的行动灵感次数"), "用你的模型接口，每次开桌重新计算；0 为不开放"),
             Limits(lines, v => lines = v, veils, v => veils = v)),
             "保存", () =>
             {
-                t.UpdateGame(g with { Title = title, ModuleId = module.Length > 0 ? module : null, CampaignId = campaign.Length > 0 ? campaign : null, BookIds = [.. selected], Models = models, House = house, Lines = lines, Veils = veils });
+                t.UpdateGame(g with { Title = title, ModuleId = module.Length > 0 ? module : null, CampaignId = campaign.Length > 0 ? campaign : null, BookIds = [.. selected], Models = models, House = house, Lines = lines, Veils = veils, Pace = pace, GuestIdeas = guestIdeas });
                 Shell.Current.Toast("本局设置已保存，下一轮起生效");
                 return Task.CompletedTask;
             }, 600, "取消");
+    }
+
+    /// <summary>开桌约定里的节奏，新开一局和本局设置共用。</summary>
+    public static Columns Pacing(Pace pace, Action<Pace> set)
+    {
+        var now = pace;
+        void Put(Pace p) => set(now = p);
+        return Ui.Fields(
+            Ui.Field("每次叙述", Ui.Select([new("Short", "短一些"), new("Normal", "适中"), new("Long", "细一些")], now.Length.ToString(), v => Put(now with { Length = Enum.Parse<PaceLength>(v) })).Name("每次叙述")),
+            Ui.Field("AI 队友", Ui.Select([new("Quiet", "被叫到才开口"), new("Normal", "偶尔插一句"), new("Lively", "话多一些")], now.Mates.ToString(), v => Put(now with { Mates = Enum.Parse<PaceMates>(v) })).Name("AI 队友说话")),
+            Ui.Field("主持人停顿", Ui.Select([new("Often", "多停下来问"), new("Normal", "适中"), new("Rare", "过场连着讲")], now.Stop.ToString(), v => Put(now with { Stop = Enum.Parse<PaceStop>(v) })).Name("主持人停顿")));
+    }
+
+    /// <summary>放置或修改一件能动手的东西。</summary>
+    /// <param name="token">地图上已有的；为空时新建</param>
+    public static async Task EditProp(HostTable t, MapToken? token, bool onMap, PropEvent? was = null)
+    {
+        var old = was?.Prop;
+        var (name, state, at) = (token?.Name ?? old?.Name ?? "", token?.Prop?.State ?? old?.State ?? "", token?.At.ToString() ?? "");
+        var block = token?.Prop?.Block switch { PropBlock.Move => "move", PropBlock.Sight => "sight", _ => "none" };
+        var (light, hidden) = (token?.Light ?? 0, token?.Hidden ?? was?.Vis.IsKp ?? false);
+        await Shell.Current.Dialog(token is null && old is null ? "放置物件" : name, Ui.Col(12,
+            token is null && old is null ? Ui.Field("是什么", Ui.Input("", v => name = v, "例如：推车、配电箱、油灯", 60).Name("物件名")) : null,
+            Ui.Field("现在的样子", Ui.Input(state, v => state = v, "例如：翻倒、拉下、点着，玩家可见", 40).Name("物件状态")),
+            !onMap ? null : Ui.Fields(Ui.Field("格子", Ui.Input(at, v => at = v, "例如 C5", 4).Name("物件格子")),
+                Ui.Field("挡不挡", Ui.Select([new("none", "不挡"), new("move", "挡路"), new("sight", "挡路也挡视线")], block, v => block = v).Name("挡不挡")), Ui.Field("照亮几格", Ui.Number(light, v => light = v, 0, 60, "照亮几格"))),
+            Ui.Check("玩家还没发现", hidden, v => hidden = v)), "保存", () =>
+        {
+            var args = new JsonObject { ["name"] = token?.Id ?? old?.Id ?? name, ["state"] = state, ["hidden"] = hidden };
+            if (onMap) (args["at"], args["blocks"], args["light"]) = (at, block, light);
+            return t.Session.Act("prop", args);
+        }, 460, "取消");
+    }
+
+    /// <summary>幕后：后果与口碑。玩家打开前先提示剧透。</summary>
+    public static async Task Backstage(HostTable t, bool warned = false)
+    {
+        if (!warned && !t.IsKp && !await Shell.Current.Confirm("可能包含剧透", "这里是主持人记下的后果和各方态度，可能剧透之后的发展。确定要查看吗？", "仍要查看")) return;
+        var body = new VStack { Spacing = 10 };
+        // 对话框一次只能开一个：先关上这个，改完再打开
+        Action close = () => { };
+        async Task Edit(Func<Task> edit)
+        {
+            close();
+            await edit();
+            await Backstage(t, true);
+        }
+        Task Act(string name, JsonObject args) => t.Session.Act(name, args);
+        void Show()
+        {
+            var s = t.Session.State;
+            body.Children.Clear();
+            body.With([Ui.Row(Ui.Text("后果", 14, true).Grow(100), Ui.Btn("添加", () => Edit(() => EditConsequence(t, null)), icon: Icon.Add24).Name("添加后果")),
+                .. s.Consequences.OrderBy(e => e.Item.Done).ThenByDescending(e => Ledger.Due(s, e.Item)).Select(e => (UIElement)Ui.Box(Ui.Col(4,
+                    Ledger.Due(s, e.Item) ? Ui.Text("可以兑现了", 13, true, "Mark") : e.Item.Done ? Ui.Muted("已兑现", 12) : null, Ui.Text(Ledger.Line(e.Item), 14).Story(),
+                    Ui.Row(e.Item.Done ? null : Ui.Btn("已兑现", async () =>
+                    {
+                        await Act("consequence", new() { ["action"] = "done", ["id"] = e.Item.Id });
+                        Show();
+                    }), Ui.Btn("修改", () => Edit(() => EditConsequence(t, e.Item))), Ui.IconBtn(Icon.Delete24, $"取消后果：{e.Item.Effect}", async () =>
+                    {
+                        await Act("consequence", new() { ["action"] = "cancel", ["id"] = e.Item.Id });
+                        Show();
+                    }))), "Panel2", null, 12, 6))]);
+            if (s.Consequences.Count == 0) body.With(Ui.Muted("还没有记下什么后果。"));
+            body.With([Ui.Row(Ui.Text("各方态度", 14, true).Grow(100), Ui.Btn("改变态度", () => Edit(() => EditStanding(t, null)), icon: Icon.Add24)),
+                .. s.Standings.Select(e => (UIElement)Ui.Row(Ui.Text($"{Ledger.Line(e.Item)}{(e.Item.Shown ? "" : "（玩家不知道）")}", 14).Grow(160), Ui.Btn("改变", () => Edit(() => EditStanding(t, e.Item))).Name($"改变{e.Item.Name}的态度"),
+                    Ui.IconBtn(Icon.Delete24, $"删掉{e.Item.Name}的口碑", async () =>
+                    {
+                        await Act("standing", new() { ["who"] = e.Item.Id, ["remove"] = true });
+                        Show();
+                    })))]);
+        }
+        Show();
+        await Shell.Current.Dialog("幕后", Ui.Col(12, Ui.Muted("只有 KP 知道。AI 主持会自己记，你可以改正。"), body), width: 620, opened: x => close = x);
+    }
+
+    private static async Task EditConsequence(HostTable t, Consequence? old)
+    {
+        var (cause, effect, knows, at) = (old?.Cause ?? "", old?.Effect ?? "", old?.Knows ?? "", old?.At ?? "");
+        var when = old?.When switch { ConsequenceWhen.Scene => "scene", ConsequenceWhen.NextGame => "next_game", ConsequenceWhen.Day => "day", _ => "later" };
+        var after = 0;
+        await Shell.Current.Dialog(old is null ? "添加后果" : "修改后果", Ui.Col(12,
+            Ui.Field("玩家做了什么", Ui.Input(cause, v => cause = v, "例如：烧掉账本", 200, true).Name("玩家做了什么")),
+            Ui.Field("之后会怎样", Ui.Input(effect, v => effect = v, "例如：沈医生拒绝再给你们看诊", 300, true).Name("之后会怎样")),
+            Ui.Field("谁知道这件事", Ui.Input(knows, v => knows = v, "不知道的人不会有反应", 200).Name("谁知道这件事")),
+            Ui.Fields(Ui.Field("什么时候", Ui.Select([new("later", "合适的时候"), new("scene", "到某个地点时"), new("next_game", "下一局"), new("day", "过几天")], when, v => when = v).Name("什么时候")), Ui.Field("地点", Ui.Input(at, v => at = v, "选“到某个地点时”才填", 60).Name("兑现地点")), Ui.Field("从现在起过几天", Ui.Number(after, v => after = v, 0, 3650, "过几天兑现"), "选“过几天”才填"))), "保存", () => t.Session.Act("consequence", new() { ["action"] = old is null ? "add" : "edit", ["id"] = old?.Id ?? "", ["cause"] = cause, ["effect"] = effect, ["knows"] = knows, ["when"] = when, ["at"] = at, ["after_days"] = after > 0 ? after : null }), 520, "取消");
+    }
+
+    private static async Task EditStanding(HostTable t, Standing? old)
+    {
+        var (who, place, reason, heard, change, shown) = (old?.Name ?? "", old?.Place ?? "", "", "", "1", old?.Shown ?? false);
+        await Shell.Current.Dialog(old is null ? "改变态度" : $"{old.Name}的态度", Ui.Col(12,
+            old is null ? Ui.Fields(Ui.Field("人物或势力", Ui.Input(who, v => who = v, max: 60).Name("人物或势力")), Ui.Field("地点", Ui.Input(place, v => place = v, "同名势力在各地分别计算", 60).Name("所在地点"))) : null,
+            Ui.Field("变化", Ui.Select([new("2", "好了很多"), new("1", "好一些"), new("-1", "差一些"), new("-2", "差了很多")], change, v => change = v).Name("态度变化")),
+            Ui.Field("因为什么", Ui.Input(reason, v => reason = v, max: 200).Name("因为什么")), Ui.Field("对方怎么知道的", Ui.Input(heard, v => heard = v, "例如：亲眼看见、听护工说起", 100).Name("对方怎么知道的")),
+            old?.Shown == true ? null : Ui.Check("玩家看得出来（原因也会显示）", shown, v => shown = v)), "保存", () => t.Session.Act("standing", new() { ["who"] = old?.Id ?? who, ["place"] = place, ["change"] = int.Parse(change), ["reason"] = reason, ["heard"] = heard, ["shown"] = shown }), 520, "取消");
+    }
+
+    /// <summary>找 AI 同伴聊天。</summary>
+    public static async Task Talk(Table t, Seat me, Seat mate)
+    {
+        var text = "";
+        await Shell.Current.Dialog($"和{mate.DisplayName}聊聊", Ui.Col(12,
+            Ui.Muted("趁现在没事说说话。对方会按自己的性格回答，不会推进剧情。身边的人都听得到；想私下说，请用“递纸条”。"),
+            Ui.Input("", v => text = v, $"{me.DisplayName}想说什么？", 2000, true).Name("想说的话")), "说出口", () =>
+        {
+            if (text.Trim().Length == 0) throw new CocException("先写下想说的话");
+            // 对话框先关上，回答在对话里慢慢出来
+            _ = Ui.Attempt(() => t.Talk(me.Id, mate.Id, text.Trim()));
+            return Task.CompletedTask;
+        }, 480, "取消");
+    }
+
+    /// <summary>选择纸条给谁。</summary>
+    public static async Task Whisper(IReadOnlyList<Seat> others, IReadOnlyList<string> now, Action<IReadOnlyList<string>> done)
+    {
+        var picked = new HashSet<string>(now);
+        await Shell.Current.Dialog("递纸条", Ui.Col(10, [Ui.Muted("之后发出的话只有选中的人和 KP 能看到，直到你取消选择。"),
+            .. others.Select(s => Ui.Check(s.DisplayName, picked.Contains(s.Id), on => _ = on ? picked.Add(s.Id) : picked.Remove(s.Id)))]), "确定", () =>
+        {
+            done([.. others.Select(s => s.Id).Where(picked.Contains)]);
+            return Task.CompletedTask;
+        }, 420, "取消");
+    }
+
+    /// <summary>分组：给每名角色选一组。</summary>
+    public static async Task Split(HostTable t)
+    {
+        var people = Core.Engine.Actions.Investigators(t.Session.State).ToList();
+        var old = t.Session.State.Split;
+        var titles = old?.Groups.Select(g => g.Title).ToList() ?? ["第一组", "第二组"];
+        while (titles.Count < 4) titles.Add("");
+        var of = people.Select((s, i) => (s.Id, At: old?.Groups.FindIndex(g => g.Seats.Contains(s.Id)) is >= 0 and var k ? k : i == 0 ? 0 : 1)).ToDictionary(x => x.Id, x => x.At);
+        await Shell.Current.Dialog("分头行动", Ui.Col(12,
+            Ui.Muted("之后各组只看得到自己这边的内容。组名所有人都能看到，不要剧透。分头时不能改动共用的地图。"),
+            Ui.Fields(Enumerable.Range(0, 4).Select(i => Ui.Field($"第 {i + 1} 组的名字", Ui.Input(titles[i], v => titles[i] = v, i > 1 ? "用不到就留空" : "", 30).Name($"第 {i + 1} 组的名字")))),
+            Ui.Fields(people.Select(p => Ui.Field(p.DisplayName, Ui.Select(Enumerable.Range(0, 4).Select(i => new Option(i.ToString(), $"第 {i + 1} 组")), of[p.Id].ToString(), v => of[p.Id] = int.Parse(v)).Name($"{p.DisplayName}在哪组"))))), "分组", () =>
+            t.Session.Act("split_party", new()
+            {
+                ["action"] = "split",
+                ["groups"] = new System.Text.Json.Nodes.JsonArray([.. Enumerable.Range(0, 4).Where(i => of.ContainsValue(i)).Select(i => (System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonObject
+                {
+                    ["title"] = titles[i], ["members"] = new System.Text.Json.Nodes.JsonArray([.. people.Where(p => of[p.Id] == i).Select(p => (System.Text.Json.Nodes.JsonNode)p.Id)]),
+                })]),
+            }), 560, "取消");
+    }
+
+    /// <summary>选一个人帮忙。</summary>
+    public static async Task Helper(IReadOnlyList<Seat> others, Func<string, Task> pick)
+    {
+        Action close = () => { };
+        await Shell.Current.Dialog("请谁帮忙？", Ui.Col(10, [Ui.Muted("主持人会按规则决定能不能帮上忙，再重新说明。"),
+            .. others.Select(s => Ui.Btn(s.DisplayName, async () =>
+            {
+                close();
+                await pick(s.Id);
+            }))]), width: 420, close: "取消", opened: x => close = x);
+    }
+
+    /// <summary>新增或修改一条桌规。</summary>
+    public static async Task HouseRule(HostTable t, HouseRuleEvent? old, string text = "")
+    {
+        var now = old?.Text ?? text;
+        await Shell.Current.Dialog(old is null ? "记成桌规" : "修改桌规", Ui.Col(12,
+            Ui.Muted("以后遇到同类情况都照这条处理，AI 主持也会遵守。所有人都能看到，不要写进秘密。"),
+            Ui.Input(now, v => now = v, "例如：推车里只能藏一个人", 300, true).Name("桌规内容")), "保存",
+            () => t.Session.Act("house_rule", new() { ["id"] = old?.RuleId ?? "", ["text"] = now }), 480, "取消");
+    }
+
+    /// <summary>请主持人问问某人。只告诉主持人，不显示是谁提的。</summary>
+    public static async Task Invite(Table t, string me)
+    {
+        Action close = () => { };
+        var others = t.View.State.Seats.Where(s => s.Id != me && t.ReadyTargets.Contains(s.Id)).ToList();
+        var content = Ui.Col(10, [Ui.Muted("主持人会在下一轮找机会让这个人参与进来，不会催促，也不显示是谁提的。"),
+            .. others.Select(s => Ui.Btn(s.DisplayName, async () =>
+            {
+                await t.Invite(s.Id);
+                close();
+                Shell.Current.Toast("已经告诉主持人");
+            }))]);
+        await Shell.Current.Dialog("请主持人问问谁？", content, width: 420, close: "取消", opened: x => close = x);
     }
 
     /// <summary>两栏安全边界，新开一局和本局设置共用。</summary>
@@ -1062,6 +1350,9 @@ internal static class PlayDialogs
     /// <summary>安全牌。按下立即生效，不问原因，也不显示是谁按的。</summary>
     public static async Task Safety(Table t)
     {
+        // 不等选好哪一种，先安静下来
+        Voice.Stop();
+        Ambient.Stop();
         Action close = () => { };
         UIElement Row(SafetyKind kind, string hint) => Ui.Col(4, Ui.Btn(Desk.Name(kind), async () =>
         {

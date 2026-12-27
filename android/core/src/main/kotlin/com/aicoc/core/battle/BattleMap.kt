@@ -60,6 +60,7 @@ data class MapLabel(val x: Int, val y: Int, val text: String, @EncodeDefault(Enc
  * @param cellSize 每格的距离
  * @param rows 每行一个字符串，每格一个字符
  * @param areas 有名字的房间或区域
+ * @param dark 一片漆黑：只有光源照到的地方和身边一格看得清
  */
 @Serializable
 data class BattleMap(
@@ -74,6 +75,7 @@ data class BattleMap(
     val labels: List<MapLabel> = emptyList(),
     val areas: List<PlanRoom> = emptyList(),
     @EncodeDefault(EncodeDefault.Mode.NEVER) val fog: FogMode = FogMode.Off,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val dark: Boolean = false,
 ) {
     companion object {
         const val MAX_SIDE = 60

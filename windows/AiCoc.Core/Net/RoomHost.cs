@@ -30,10 +30,10 @@ public sealed class RoomHostOptions
     public required Func<string, string, string, Task<bool>> Approve { get; init; }
     public required Func<string, string, Character?, Task> Assign { get; init; }
     public required Func<string, GuestMsg, Task> Act { get; init; }
-    public Func<IReadOnlyList<string>>? Ready { get; init; }
-    public Func<string, bool, Task>? OnReady { get; init; }
-    /// <summary>新入座的人需要补发的倒计时和投票人数</summary>
-    public Func<IEnumerable<HostMsg>>? Desk { get; init; }
+    public Func<IReadOnlyDictionary<string, Stance>>? Ready { get; init; }
+    public Func<string, Stance?, Task>? OnReady { get; init; }
+    /// <summary>新入座的人需要补发的倒计时、投票人数等，参数为座位编号</summary>
+    public Func<string, IEnumerable<HostMsg>>? Desk { get; init; }
     public Action? Changed { get; init; }
 }
 
@@ -127,9 +127,9 @@ public sealed class RoomHost(RoomHostOptions o)
                     break;
                 case ReadyMsg r when c.Stage == Stage.Seated:
                     if (c.SeatId == Seat.SpectatorId) Send(id, new ErrorMsg("旁观者只能观看，不能操作"));
-                    else if (o.OnReady is { } fn) await fn(c.SeatId, r.Ready);
+                    else if (o.OnReady is { } fn) await fn(c.SeatId, r.As);
                     break;
-                case SayMsg or CheckMsg or RollMsg or PushMsg or AdvanceMsg or ItemMsg or TokenMsg or PointMsg or WallMsg or BallotMsg when c.Stage == Stage.Seated:
+                case SayMsg or CheckMsg or RollMsg or PushMsg or AdvanceMsg or HoldMsg or InviteMsg or RulingMsg or PonderMsg or ShareMsg or MemoryMsg or TalkMsg or BaseMsg or ItemMsg or TokenMsg or PointMsg or WallMsg or BallotMsg when c.Stage == Stage.Seated:
                     if (c.SeatId == Seat.SpectatorId) Send(id, new ErrorMsg("旁观者只能观看，不能操作"));
                     else await o.Act(c.SeatId, m);
                     break;
@@ -217,10 +217,10 @@ public sealed class RoomHost(RoomHostOptions o)
         var from = lastSeq <= top ? lastSeq : 0;
         (c.Stage, c.SeatId, c.Sent) = (Stage.Seated, seatId, top);
         var ready = o.Ready?.Invoke();
-        Send(id, new WelcomeMsg(o.Title(), seatId, c.Token, [.. o.BaseSeats().Select(s => s.PublicFor(seatId))], from, GameLog.ForDevice(log, seatId, from), o.Busy(), o.System, o.Check?.Invoke(), ready is null ? null : [.. ready]));
+        Send(id, new WelcomeMsg(o.Title(), seatId, c.Token, [.. o.BaseSeats().Select(s => s.PublicFor(seatId))], from, GameLog.ForDevice(log, seatId, from), o.Busy(), o.System, o.Check?.Invoke(), ready is null ? null : new(ready)));
         if (seatId != Seat.SpectatorId)
             foreach (var g in _gates.Values.Where(g => g.Info.SeatId == seatId)) Send(id, new GateMsg(g.Info));
-        foreach (var m in o.Desk?.Invoke() ?? []) Send(id, m);
+        foreach (var m in o.Desk?.Invoke(seatId) ?? []) Send(id, m);
         o.Changed?.Invoke();
     }
 
@@ -245,14 +245,17 @@ public sealed class RoomHost(RoomHostOptions o)
     }
     public void DraftChanged(Draft? d)
     {
-        if (d is not { Private: true }) Broadcast(new DraftMsg(d));
+        if (d is { Private: true }) return;
+        if (d?.To is not { } to) Broadcast(new DraftMsg(d));
+        else
+            foreach (var seat in to) ToSeat(seat, new DraftMsg(d with { To = null }));
     }
     public void Point(string name, string at) => Broadcast(new PointedMsg(name, at));
     public void DeskChanged(HostMsg m) => Broadcast(m);
     public void BusyChanged(bool busy) => Broadcast(new BusyMsg(busy));
-    public void ReadyChanged(IReadOnlyList<string> ready) => Broadcast(new ReadyStateMsg([.. ready]));
+    public void ReadyChanged(IReadOnlyDictionary<string, Stance> ready) => Broadcast(new ReadyStateMsg(new(ready)));
 
-    private void ToSeat(string seatId, HostMsg m)
+    public void ToSeat(string seatId, HostMsg m)
     {
         foreach (var (id, c) in _clients)
             if (c.Stage == Stage.Seated && c.SeatId == seatId) Send(id, m);

@@ -120,6 +120,9 @@ public static partial class Actions
 
     public static IEnumerable<Seat> Investigators(GameState s) => s.Seats.Where(x => x.Id != Seat.KpId && x.Character is not null);
 
+    /// <summary>镜头所在处的角色。没有分头行动时是全部。</summary>
+    private static IEnumerable<Seat> Here(GameState s) => Investigators(s).Where(x => s.FocusGroup is not { } g || g.Seats.Contains(x.Id));
+
     public static Combatant? FindEnemy(GameState s, string name)
     {
         if (s.Combat is not { } c) return null;
@@ -263,14 +266,15 @@ public static partial class Actions
         if (human && ctx.Gates is { } g) await g.ConfirmRoll(seat, $"{v.Name}检定{(string.IsNullOrEmpty(o.Reason) ? "" : $"：{o.Reason}")}", ctx.Ct);
         // 等待期间数值可能已变化，掷骰前重新取
         v = Sheet.Resolve(seat.Character!, skill, StatusOf(ctx, seat));
-        var result = Rules.Check(v.Value, o.Difficulty, o.Bonus, ctx.Rng);
+        var boost = o.Pushed || o.Hidden ? null : BoostOf(ctx, seat);
+        var result = Rules.Check(v.Value, o.Difficulty, Math.Min(2, o.Bonus + (boost is null ? 0 : 1)), ctx.Rng);
         var vis = o.Hidden ? Visibility.Kp : Visibility.Public;
         CheckEvent Event(int? spent) => new(o.CheckId ?? "", seat.Id, seat.DisplayName, v.Name, result)
         {
             Reason = o.Reason, Pushed = o.Pushed, Final = o.Final, LuckSpent = spent, Vis = vis,
         };
         o = o with { CheckId = o.CheckId ?? NewId() };
-        await ctx.Emit([Event(null)]);
+        await ctx.Emit(boost is null ? [Event(null)] : [Event(null), boost]);
 
         // 幸运与理智检定、孤注一掷不能花费幸运
         var spent = 0;
@@ -313,6 +317,7 @@ public static partial class Actions
     public static Task<string> Run(ActionContext ctx, string name, JsonObject args, bool fromModel = false)
     {
         var a = new Args(args);
+        if (fromModel && name is "answer_ruling" or "house_rule") throw new CocException("只有真人可以决定裁定和桌规");
         // 模型漏登记时先退回请求，避免掷完伤害却没有地方扣血。真人 KP 仍可单独掷骰。
         if (fromModel && ctx.System == RuleSystem.Coc7)
         {
@@ -327,8 +332,20 @@ public static partial class Actions
                 if (enemy.Hp is null) throw new CocException($"{target}没有登记生命，尚未掷骰，请先核对敌人数值");
             }
         }
-        if (MapActions.Contains(name)) return RunMap(ctx, name, a);
+        if (MapActions.Contains(name))
+        {
+            // 地图和迷雾由全队共用，分头行动时改动会让另一组看到
+            if (ctx.State().Split is not null && name is not ("map_area" or "look_map")) throw new CocException("分头行动时不能改动共用的地图，请用文字描述位置，会合后再用");
+            return RunMap(ctx, name, a);
+        }
         if (DeskActions.Contains(name)) return RunDesk(ctx, name, a);
+        if (RulingActions.Contains(name)) return RunRuling(ctx, name, a);
+        if (JourneyActions.Contains(name)) return RunJourney(ctx, name, a);
+        if (SceneActions.Contains(name)) return RunScene(ctx, name, a);
+        if (name == "consequence") return DoConsequence(ctx, a);
+        if (name == "standing") return DoStanding(ctx, a, fromModel);
+        if (name == "remember") return Remember(ctx, a, fromModel);
+        if (name == "split_party") return SplitParty(ctx, a, fromModel);
         if (name is "attack" or "npc_attack") return WithHint(ctx, name, a);
         return RunRules(ctx, name, a);
     }
@@ -781,8 +798,13 @@ public static partial class Actions
     private static async Task<string> SetScene(ActionContext ctx, Args a)
     {
         var (title, time) = (a.Str("title"), a.Str("time", ""));
+        var first = ctx.State().SceneNow is null;
         await ctx.Emit([new SceneEvent(title, a.Str("description", ""), time.Length > 0 ? time : null)]);
-        return $"场景已切换为“{title}”";
+        // 开场不算换场景
+        var ticks = first ? [] : TickScene(ctx.State()).ToList();
+        if (ticks.Count > 0) await ctx.Emit(ticks);
+        var due = ctx.State().Consequences.Where(e => Ledger.Due(ctx.State(), e.Item)).Select(e => $"\n- {e.Item.Id[..Math.Min(8, e.Item.Id.Length)]} {Ledger.Line(e.Item)}").ToList();
+        return $"场景已切换为“{title}”{string.Concat(ticks.Select(t => $"。{t.Note}"))}{(due.Count > 0 ? $"\n可以兑现的后果：{string.Concat(due)}" : "")}";
     }
 
     private static async Task<string> Whisper(ActionContext ctx, Args a)
@@ -814,8 +836,13 @@ public static partial class Actions
         switch (a.Choice("action", "", "start", "next", "end", "add", "update"))
         {
             case "end":
-                if (s.Combat is not null) await ctx.Emit([new CombatEvent((Combat?)null)]);
-                return "战斗结束";
+                var how = a.Choice("outcome", "", "", "won", "fled", "talked", "evaded", "captured") switch
+                {
+                    "won" => "打赢了", "fled" => "成功撤离", "talked" => "谈成了", "evaded" => "躲过去了", "captured" => "制服了对方", _ => "",
+                };
+                var over = how.Length > 0 ? $"战斗结束：{how}" : null;
+                if (s.Combat is not null) await ctx.Emit([new CombatEvent((Combat?)null, over)]);
+                return over ?? "战斗结束";
             case "start":
                 if (ctx.System != RuleSystem.Coc7)
                 {
@@ -827,7 +854,7 @@ public static partial class Actions
                     return $"第 1 轮，先攻顺序：{string.Join(" → ", rolled.Select(x => $"{x.Name}({x.Dex})"))}。现在轮到 {rolled[0].Name}{spots?.Text}";
                 }
                 var npcs = a.Objects("npcs").Select((n, i) => MakeNpc(ctx.System, $"npc{i}", n, n.Int("dex", 0, 999)));
-                var order = Investigators(s).Where(x => s.Status[x.Id].Life == LifeState.Ok)
+                var order = Here(s).Where(x => s.Status[x.Id].Life == LifeState.Ok)
                     .Select(x => new Combatant(x.Id, x.DisplayName, x.Character!.Attrs.DEX, x.Id)).Concat(npcs).OrderByDescending(x => x.Dex).ToList();
                 if (order.Count == 0) throw new CocException("没有可以参战的角色");
                 var battle = new Combat(1, 0, order);
@@ -927,7 +954,7 @@ public static partial class Actions
         if (round > c.Round)
         {
             // 跨轮：倒数所有角色和敌人的限时状态
-            foreach (var seat in Investigators(s))
+            foreach (var seat in Here(s))
             {
                 var st = s.Status[seat.Id];
                 if (st.ConditionRounds is not { Count: > 0 }) continue;

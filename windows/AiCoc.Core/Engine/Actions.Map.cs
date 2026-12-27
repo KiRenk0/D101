@@ -49,13 +49,14 @@ public static partial class Actions
         return id;
     }
 
-    private static bool Fits(MapState s, MapGrid g, Cell at, int size, string? self = null) =>
-        MapGrid.Footprint(at, size).All(c => g.Inside(c) && g.At(c) is not (BattleMap.Solid or BattleMap.Obstacle) && !s.Tokens.Any(t => t.Id != self && t.Cells.Contains(c)));
+    /// <param name="flat">不挡路的东西，可以和别的棋子在同一格</param>
+    private static bool Fits(MapState s, MapGrid g, Cell at, int size, string? self = null, bool flat = false) =>
+        MapGrid.Footprint(at, size).All(c => g.Inside(c) && g.At(c) is not (BattleMap.Solid or BattleMap.Obstacle) && (flat || !s.Tokens.Any(t => t.Id != self && t.Prop is not { Block: PropBlock.None } && t.Cells.Contains(c))));
 
     /// <summary>离 near 大约 distance 格、能走到又没被占的格子。</summary>
     private static Cell? Free(MapState s, Cell near, int distance = 0)
     {
-        var g = new MapGrid(s.Map);
+        var g = s.Grid();
         var all = g.Reach(near, 100_000).Append(near).Where(c => Fits(s, g, c, 1)).ToList();
         if (all.Count == 0) return null;
         return all.OrderBy(c => Math.Abs(MapGrid.Distance(near, c) - distance)).ThenBy(c => c.Y).ThenBy(c => c.X).First();
@@ -81,7 +82,8 @@ public static partial class Actions
     /// <summary>开战时为还没有棋子的角色和敌人安排位置。没有展开地图时返回空。</summary>
     private static (MapEvent Event, string Text)? PlaceFighters(GameState game, Combat combat)
     {
-        if (game.Board is not { } old) return null;
+        // 分头行动时不动全队共用的地图
+        if (game.Split is not null || game.Board is not { } old) return null;
         var s = PlaceParty(old, game);
         var placed = new List<string>();
         foreach (var x in combat.Order.Where(x => x.SeatId is null))
@@ -98,7 +100,7 @@ public static partial class Actions
     private static string MapHint(GameState game, string who, string target)
     {
         if (game.Board is not { } s || FindToken(s, who) is not { } a || FindToken(s, target) is not { } b || a == b) return "";
-        return $"\n地图：{a.Name}与{b.Name}相距 {MapRules.Length(s.Map, MapGrid.Distance(a.At, b.At, a.Side, b.Side))}{(MapRules.Sees(new(s.Map), a, b) ? "" : "，视线被挡住，请判断是否合理")}";
+        return $"\n地图：{a.Name}与{b.Name}相距 {MapRules.Length(s.Map, MapGrid.Distance(a.At, b.At, a.Side, b.Side))}{(MapRules.Sees(s.Grid(), a, b) ? "" : "，视线被挡住，请判断是否合理")}";
     }
 
     private static async Task<string> DrawMap(ActionContext ctx, Args a)
@@ -144,9 +146,10 @@ public static partial class Actions
         // 玩家只能按自己知道的情况走，隐藏的敌人不会因此露馅
         var seen = player ? s.Public() : s;
         var foes = (game.Combat?.Order ?? []).Where(x => x.SeatId is null && x.Hp is not 0).Select(x => x.Name).ToHashSet();
-        var others = seen.Tokens.Where(x => x.Id != t.Id).ToList();
+        // 挡路的物件已经算进网格，不挡路的可以直接走过去
+        var others = seen.Tokens.Where(x => x.Id != t.Id && x.Prop is null).ToList();
         bool Foe(MapToken x) => t.SeatId is null ? x.SeatId is not null : foes.Contains(x.Name);
-        var path = new MapGrid(seen.Map).Path(t.At, to, t.Side, others.Where(Foe).SelectMany(x => x.Cells).ToHashSet(), others.Where(x => !Foe(x)).SelectMany(x => x.Cells).ToHashSet())
+        var path = seen.Grid(t.Id).Path(t.At, to, t.Side, others.Where(Foe).SelectMany(x => x.Cells).ToHashSet(), others.Where(x => !Foe(x)).SelectMany(x => x.Cells).ToHashSet())
             ?? throw new CocException($"{t.Name}走不到 {to}：中间有墙、关着的门、障碍或别的棋子");
         var turn = MapRules.TurnOf(game.Combat);
         return (t with { X = to.X, Y = to.Y, Moved = turn is null ? 0 : (t.Turn == turn ? t.Moved : 0) + path.Cost, Turn = turn }, path);
@@ -221,6 +224,9 @@ public static partial class Actions
             if (at.X >= old.Map.Width || at.Y >= old.Map.Height || !old.IsExplored(at)) throw new CocException("那里还没有探索过");
             var left = MapRules.Left(t, CardOf(game, t), old.Map, game.Combat);
             var (moved, path) = PlanMove(game, old, t, at, true);
+            // 黑暗里看不见的东西也挡得住人
+            var bumped = old.Tokens.Where(x => x.Prop is { Block: not PropBlock.None }).SelectMany(x => x.Cells).ToHashSet();
+            if (path.Cells.Any(c => MapGrid.Footprint(c, t.Side).Any(bumped.Contains))) throw new CocException("走不过去，中间有东西挡着");
             if (left < path.Cost) throw new CocException($"这一轮还能走 {left} 格，到 {at} 需要 {path.Cost} 格。想疾跑请告诉主持人");
             text = $"{seat.DisplayName}移动到 {at}";
             return [With(old, moved).Look(moved, path.Cells).Since(old, detail: $"{seat.DisplayName} {t.At} → {at}，走了 {MapRules.Length(old.Map, path.Cost)}")];
@@ -232,7 +238,7 @@ public static partial class Actions
     {
         var s = Board(ctx.State());
         var length = a.Number("length", null) ?? throw new CocException("参数不正确：length 不能为空");
-        var cells = new MapGrid(s.Map).Area(a.Str("shape", "circle"), Spot(s, a.Str("origin")), (int)Math.Floor(length / s.Map.CellSize + 1e-9), a.Has("toward") ? Spot(s, a.Str("toward")) : null).ToHashSet();
+        var cells = s.Grid().Area(a.Str("shape", "circle"), Spot(s, a.Str("origin")), (int)Math.Floor(length / s.Map.CellSize + 1e-9), a.Has("toward") ? Spot(s, a.Str("toward")) : null).ToHashSet();
         var hit = s.Tokens.Where(t => t.Cells.Any(cells.Contains)).Select(t => t.Name + (t.Hidden ? "（隐藏）" : "")).ToList();
         return $"范围共 {cells.Count} 格，其中有：{(hit.Count > 0 ? string.Join('、', hit) : "没有棋子")}";
     }

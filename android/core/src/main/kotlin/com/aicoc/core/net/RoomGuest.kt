@@ -71,7 +71,17 @@ class RoomGuest(
         private set
     var busy = false
         private set
-    var ready: List<String> = emptyList()
+    var ready: Map<String, Stance> = emptyMap()
+        private set
+
+    /** 谁喊了“等等” */
+    var holder: String? = null
+        private set
+    var ideas = IdeasMsg(emptyList(), false, 0)
+        private set
+
+    /** 收到灵感时的局面；之后有新内容就不再适用 */
+    var ideasSeq = 0
         private set
     var gates: List<GateInfo> = emptyList()
         private set
@@ -123,7 +133,9 @@ class RoomGuest(
             }
             draft = null
             busy = false
-            ready = emptyList()
+            ready = emptyMap()
+            holder = null
+            ideas = ideas.copy(pondering = false)
             gates = emptyList()
             if (status == GuestStatus.Denied) {
                 onChanged()
@@ -170,6 +182,11 @@ class RoomGuest(
             is DraftMsg -> draft = m.draft
             is BusyMsg -> busy = m.busy
             is ReadyStateMsg -> ready = m.ready
+            is IdeasMsg -> {
+                ideas = m
+                ideasSeq = log.lastOrNull()?.seq ?: 0
+            }
+            is HeldMsg -> holder = m.seatId
             is GateMsg -> gates = gates.filter { it.id != m.gate.id } + m.gate
             is GateDoneMsg -> gates = gates.filter { it.id != m.id }
             is ErrorMsg -> onFailed(m.text)
@@ -194,7 +211,12 @@ class RoomGuest(
 
     fun spectate() = send(SpectateMsg)
 
-    fun setReady(ready: Boolean) = act(ReadyMsg(ready))
+    fun setStance(stance: Stance?) = act(ReadyMsg(stance))
+
+    fun dropIdeas() {
+        ideas = ideas.copy(items = emptyList())
+        onChanged()
+    }
 
     fun answer(id: String, ok: Boolean) {
         act(AnswerMsg(id, ok))

@@ -34,7 +34,7 @@ internal sealed class WallPane
         View.Children.Add(body);
     }
 
-    private GameState State => _t.View.State;
+    private GameState State => _t.Shared ? _t.PublicView().State : _t.View.State;
     private string Me => _t.IsKp ? Seat.KpId : _t.Mine.FirstOrDefault() ?? "";
     /// <summary>几名玩家共用屏幕时，私人内容不直接显示</summary>
     private bool Shared => !_t.IsKp && _t.Mine.Count > 1;
@@ -77,7 +77,7 @@ internal sealed class WallPane
         };
         ImageSource? image = null;
         if (!hide && p.Kind == PinKind.Handout && s.Handouts.Find(h => h.HandoutId == p.Ref) is { } hand && !_images.TryGetValue(p.Ref!, out image)) _images[p.Ref!] = image = Ui.DecodeDataUrl(hand.Image);
-        return new(p.Id, p.Kind, p.Title, hide ? "私人内容，请在对话中由本人查看" : text, p.X, p.Y, image, mark);
+        return new(p.Id, p.Kind, hide ? "私人内容" : p.Title, hide ? "私人内容，请在对话中由本人查看" : text, p.X, p.Y, image, mark);
     }
 
     // ---------- 工具 ----------
@@ -99,8 +99,9 @@ internal sealed class WallPane
             List<Option> sources =
             [
                 new("", "钉上…"),
-                .. s.Clues.Where(c => !pinned.Contains(c.ClueId)).Select(c => new Option($"Clue:{c.ClueId}", $"线索 · {c.Title}")),
-                .. s.Handouts.Where(h => !pinned.Contains(h.HandoutId)).Select(h => new Option($"Handout:{h.HandoutId}", $"手书 · {h.Title}")),
+                // 共用屏幕时，私人的线索和手书不列出标题
+                .. s.Clues.Where(c => !pinned.Contains(c.ClueId) && (!_t.Shared || c.Vis.IsPublic)).Select(c => new Option($"Clue:{c.ClueId}", $"线索 · {c.Title}")),
+                .. s.Handouts.Where(h => !pinned.Contains(h.HandoutId) && (!_t.Shared || h.Vis.IsPublic)).Select(h => new Option($"Handout:{h.HandoutId}", $"手书 · {h.Title}")),
                 .. WorldDirectory.Build(s, _t.WorldNotes).Where(w => !w.Custom && s.Pins.All(p => p.Pin!.Title != w.Name)).Take(60)
                     .Select(w => new Option($"{(w.Kind == "npc" ? "Person" : "Place")}:{w.Name}", $"{(w.Kind == "npc" ? "人物" : "地点")} · {w.Name}")),
             ];

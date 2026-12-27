@@ -447,7 +447,9 @@ private struct MapPainter {
         walls(ctx)
         fog(ctx)
         marks(ctx)
-        for t in state.tokens { token(ctx, t) }
+        // 物件垫在下面，免得盖住同一格的人
+        for t in state.tokens where t.prop != nil { token(ctx, t) }
+        for t in state.tokens where t.prop == nil { token(ctx, t) }
         for t in state.tokens where stage.selected == t.id || k >= 30 {
             let r = rect(t.at, t.side)
             sign(ctx, t.name, CGPoint(x: r.midX, y: r.maxY + 7), .primary, size: 11)
@@ -543,13 +545,19 @@ private struct MapPainter {
         let pen = max(1.5, r.width * 0.09)
         func circle(_ n: CGFloat) -> Path { Path(ellipseIn: CGRect(x: mid.x - n, y: mid.y - n, width: n * 2, height: n * 2)) }
 
+        /// 物件画成方块，和人物一眼分得开
+        func shape(_ n: CGFloat) -> Path {
+            if t.prop == nil { return circle(n) }
+            return Path(roundedRect: CGRect(x: mid.x - n, y: mid.y - n, width: n * 2, height: n * 2), cornerRadius: n * 0.25)
+        }
+
         var ctx = outer
         ctx.opacity = t.hidden ? 0.5 : (how.down ? 0.55 : 1)
         if how.current {
             ctx.fill(circle(radius * 1.18), with: .color(Color.orange.opacity(0.35)))
             ctx.stroke(circle(radius * 1.18), with: .color(.orange), lineWidth: pen * 0.7)
         }
-        ctx.fill(circle(radius), with: .color(theme.cardBg))
+        ctx.fill(shape(radius), with: .color(theme.cardBg.opacity(t.prop?.block == .clear ? 0.7 : 1)))
         if let face = how.face {
             var round = ctx
             round.clip(to: circle(radius))
@@ -557,7 +565,11 @@ private struct MapPainter {
         } else {
             ctx.draw(Text(String(t.name.prefix(1))).font(.system(size: radius, weight: .semibold)).foregroundColor(how.color), at: mid)
         }
-        ctx.stroke(circle(radius), with: .color(how.color), style: StrokeStyle(lineWidth: pen, dash: t.hidden ? [pen * 2, pen * 2] : []))
+        ctx.stroke(shape(radius), with: .color(how.color), style: StrokeStyle(lineWidth: pen, dash: t.hidden ? [pen * 2, pen * 2] : []))
+        // 带着光源的加一圈虚线
+        if let n = t.light, n > 0 {
+            ctx.stroke(circle(radius * 1.12), with: .color(.orange), style: StrokeStyle(lineWidth: 2, dash: [2, 3]))
+        }
         if how.down {
             let d = radius * 0.6
             line(ctx, CGPoint(x: mid.x - d, y: mid.y - d), CGPoint(x: mid.x + d, y: mid.y + d), .red, pen)

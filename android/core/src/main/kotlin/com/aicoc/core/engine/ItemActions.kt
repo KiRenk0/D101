@@ -59,6 +59,8 @@ internal object ItemActions {
         ctx.update { s ->
             val st = s.status[who.id] ?: throw CocException("${me}已经离场")
             val mine = st.held
+            // 公共物品的清单人人看得到，分头时改动会让另一组知道这边的事
+            if (s.split != null && (action == "stash" || action == "take" || action == "discard")) throw CocException("分头行动时不能动公共物品，会合后再整理")
             fun mine(list: List<BagItem>, note: String, vis: Visibility = Visibility.Public) = StatusEvent(who.id, StatusPatch().carrying(st, list), note, vis)
             when (action) {
                 "use" -> {
@@ -79,6 +81,7 @@ internal object ItemActions {
                 }
                 "give" -> {
                     val other = s.status[to!!.id] ?: throw CocException("${to.displayName}已经离场")
+                    if (!s.together(who.id, to.id)) throw CocException("${to.displayName}不在这里，会合后才能转交")
                     val (rest, taken) = Backpack.take(mine, Backpack.find(mine, text).id, count)
                     val theirs = Backpack.put(other.held, taken)
                     val vis = if (secret) Visibility.Seats(listOf(who.id, to.id)) else Visibility.Public

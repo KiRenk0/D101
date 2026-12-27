@@ -57,6 +57,8 @@ public sealed record BattleMap
     /// <summary>有名字的房间或区域</summary>
     public List<PlanRoom> Areas { get; init; } = [];
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public FogMode Fog { get; init; }
+    /// <summary>一片漆黑：只有光源照到的地方和身边一格看得清</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool Dark { get; init; }
 
     public static (Cell A, Cell B) Box(PlanRoom r)
     {

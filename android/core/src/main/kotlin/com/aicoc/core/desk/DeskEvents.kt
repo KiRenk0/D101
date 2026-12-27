@@ -7,9 +7,10 @@ import kotlinx.serialization.Serializable
 /**
  * 进度钟：共 size 格，已填 filled 格。
  * @param eachRound 战斗每过一轮自动推进几格
+ * @param eachScene 每换一次场景自动推进几格，用于没人去管的事
  */
 @Serializable
-data class GameClock(val id: String, val title: String, val size: Int, val filled: Int, @EncodeDefault(EncodeDefault.Mode.NEVER) val eachRound: Int = 0) {
+data class GameClock(val id: String, val title: String, val size: Int, val filled: Int, @EncodeDefault(EncodeDefault.Mode.NEVER) val eachRound: Int = 0, @EncodeDefault(EncodeDefault.Mode.NEVER) val eachScene: Int = 0, @EncodeDefault(EncodeDefault.Mode.NEVER) val eachDay: Int = 0) {
     val full: Boolean get() = filled >= size
     fun add(by: Int): GameClock = copy(filled = (filled + by).coerceIn(0, size))
 }
@@ -114,7 +115,7 @@ object Desk {
     const val WALL_HEIGHT = 3000
 
     /** 不影响剧情的事件：撤回时保留，“换个说法”时跳过。 */
-    fun aside(e: GameEvent): Boolean = e is WallEvent || e is VoteEvent || e is SafetyEvent
+    fun aside(e: GameEvent): Boolean = e is WallEvent || e is VoteEvent || e is SafetyEvent || e is HouseRuleEvent || e is MemoryEvent
 
     /** 上次洗牌之后抽出的牌。 */
     fun drawn(live: List<GameEvent>, tableId: String): List<String> {
@@ -134,10 +135,11 @@ object Desk {
         else -> Visibility.Kp
     }
 
-    /** 撤回 from 及之后的事件时要保留的：线索墙、投票和安全牌。线索被撤回后，钉着它的卡不再保留。 */
+    /** 撤回 from 及之后的事件时要保留的：线索墙、投票、安全牌和桌规。线索被撤回后，钉着它的卡不再保留。 */
     fun kept(live: List<GameEvent>, from: Int): List<GameEvent> {
         val sources = live.filter { it.seq < from }.mapNotNullTo(HashSet()) { (it as? ClueEvent)?.clueId ?: (it as? HandoutEvent)?.handoutId }
-        return live.filter { e -> e.seq >= from && aside(e) && ((e as? WallEvent)?.pin?.ref?.let { it in sources } ?: true) }
+        // 回忆随剧情撤回，但真人删掉的不能因此又冒出来
+        return live.filter { e -> e.seq >= from && aside(e) && !(e is MemoryEvent && !e.removed) && ((e as? WallEvent)?.pin?.ref?.let { it in sources } ?: true) }
     }
 
     fun name(k: SafetyKind): String = when (k) {

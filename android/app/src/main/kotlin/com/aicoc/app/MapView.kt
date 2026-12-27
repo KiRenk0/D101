@@ -48,6 +48,7 @@ import com.aicoc.core.Cell
 import com.aicoc.core.EdgeKind
 import com.aicoc.core.MapState
 import com.aicoc.core.MapToken
+import com.aicoc.core.PropBlock
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
@@ -307,7 +308,12 @@ private fun DrawScope.token(t: MapToken, look: TokenLook, r: Rect, tint: (Tint) 
         drawCircle(tint(Tint.Mark).copy(alpha = 0.35f), radius * 1.18f, r.center)
         drawCircle(tint(Tint.Mark), radius * 1.18f, r.center, style = Stroke(pen * 0.7f))
     }
-    drawCircle(paper, radius, r.center, alpha)
+    // 物件画成方块，和人物一眼分得开
+    val prop = t.prop
+    val corner = r.center - Offset(radius, radius)
+    val box = Size(radius * 2, radius * 2)
+    val round = CornerRadius(radius * 0.25f)
+    if (prop == null) drawCircle(paper, radius, r.center, alpha) else drawRoundRect(paper, corner, box, round, alpha = if (prop.block == PropBlock.None) alpha * 0.7f else alpha)
     val face = look.face
     if (face != null) {
         val ring = Path().apply { addOval(Rect(r.center, radius)) }
@@ -322,7 +328,9 @@ private fun DrawScope.token(t: MapToken, look: TokenLook, r: Rect, tint: (Tint) 
         text.color = color.copy(alpha = alpha).toArgb()
         drawContext.canvas.nativeCanvas.drawText(t.name.take(1), r.center.x, r.center.y + radius * 0.36f, text)
     }
-    drawCircle(color, radius, r.center, alpha, Stroke(pen, pathEffect = if (t.hidden) PathEffect.dashPathEffect(floatArrayOf(pen * 2, pen * 2)) else null))
+    val edge = Stroke(pen, pathEffect = if (t.hidden) PathEffect.dashPathEffect(floatArrayOf(pen * 2, pen * 2)) else null)
+    if (prop == null) drawCircle(color, radius, r.center, alpha, edge) else drawRoundRect(color, corner, box, round, edge, alpha)
+    if ((t.light ?: 0) > 0) drawCircle(tint(Tint.Mark), radius * 1.12f, r.center, style = Stroke(pen * 0.6f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(pen, pen))))
     if (look.down) {
         val d = radius * 0.6f
         drawLine(tint(Tint.Danger), r.center - Offset(d, d), r.center + Offset(d, d), pen)

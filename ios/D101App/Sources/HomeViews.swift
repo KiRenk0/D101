@@ -126,7 +126,7 @@ struct HomeGamesView: View {
                                             .font(.caption2)
                                             .foregroundColor(.secondary)
                                     }
-                                    Text("事实 \(camp.facts.count) · 关系 \(camp.relations.count) · 线索 \(camp.openClues.count)")
+                                    Text("事实 \(camp.facts.count) · 关系 \(camp.relations.count) · 线索 \(camp.openClues.count)\(camp.memories.map { " · 共同回忆 \($0.count)" } ?? "")")
                                         .font(.caption)
                                         .foregroundColor(.secondary)
                                 }
@@ -246,6 +246,7 @@ struct NewGameView: View {
     @State private var house = ""
     @State private var lines = ""
     @State private var veils = ""
+    @State private var pace = Pace()
 
     private var matchingChars: [D101Core.Character] {
         app.store.characters().filter { $0.system == system }
@@ -357,6 +358,7 @@ struct NewGameView: View {
                         .frame(minHeight: 80)
                 }
 
+                PaceSection(pace: $pace, note: "大家先说好怎么玩。开局后可以在“本局设置”里修改。")
                 SafetyLimitsSection(lines: $lines, veils: $veils)
             }
             .navigationTitle("新开一局")
@@ -405,7 +407,8 @@ struct NewGameView: View {
             system: system,
             campaignId: campaignId,
             lines: limit(lines),
-            veils: limit(veils)
+            veils: limit(veils),
+            pace: pace == Pace() ? nil : pace
         )
         do {
             try app.store.save(game)
@@ -578,17 +581,13 @@ struct CampaignEditorView: View {
                             s.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
                         }
                         let now = Store.nowMs()
-                        let c = Campaign(
-                            id: initial?.id ?? CocChars.newId(),
-                            title: String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60)),
-                            facts: lines(factsText),
-                            relations: lines(relsText),
-                            openClues: lines(cluesText),
-                            characterIds: initial?.characterIds ?? [],
-                            createdAt: initial?.createdAt ?? now,
-                            updatedAt: now,
-                            system: initial?.system ?? system
-                        )
+                        // 以原来的为底，这一页没有列出的回忆、后果和结局不能丢
+                        var c = initial ?? Campaign(id: CocChars.newId(), createdAt: now, system: system)
+                        c.title = String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60))
+                        c.facts = lines(factsText)
+                        c.relations = lines(relsText)
+                        c.openClues = lines(cluesText)
+                        c.updatedAt = now
                         do {
                             try app.store.save(c)
                             app.refresh()

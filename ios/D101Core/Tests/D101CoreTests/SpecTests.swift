@@ -61,6 +61,47 @@ final class SpecTests: XCTestCase {
         }
     }
 
+    private func replayed(_ x: JsonValue) throws -> GameState { GameLog.replay(base: try at(x, "seats"), log: try at(x, "log")) }
+    private func campaign(_ x: JsonValue) throws -> Campaign { Campaign(id: "c", memories: try opt(x, "campaign", as: [Memory].self)) }
+
+    private func ledgerState(_ x: JsonValue) throws -> JsonValue {
+        var s = try replayed(x)
+        if let story = try opt(x, "story", as: String.self) { s.story = story }
+        var camp = try campaign(x)
+        camp.consequences = try opt(x, "consequences", as: [Consequence].self)
+        camp.standings = try opt(x, "standings", as: [Standing].self)
+        let saved = Ledger.save(camp, s)
+        let state = s
+        let due: [String] = state.consequences.map(\.value).filter { Ledger.due(state, $0) }.map(\.id)
+        let attitudes: [String] = state.standings.map { Ledger.line($0.value) }
+        let results: [String] = state.consequences.map { Ledger.line($0.value) }
+        let recalled: [JsonValue] = try Ledger.recall(state, camp).map { e -> JsonValue in
+            return .object(["id": Ledger.idOf(e).map { JsonValue.string($0) } ?? .null, "vis": try enc(e.vis)])
+        }
+        let keptConsequences: [String] = (saved.consequences ?? []).map { c -> String in c.done ? "\(c.id) done" : c.id }
+        let keptStandings: [String] = (saved.standings ?? []).map { c -> String in "\(c.id) \(c.level)" }
+        return .object([
+            "due": try enc(due), "lines": try enc(attitudes + results), "recall": .array(recalled),
+            "saved": try enc(keptConsequences + keptStandings),
+        ])
+    }
+
+    private func journeyState(_ x: JsonValue) throws -> JsonValue {
+        let s = try replayed(x)
+        let camp: Campaign = try at(x, "campaign")
+        let saved = Ledger.save(camp, s)
+        let projects: [String] = s.projects.map { p -> String in "\(p.name) \(p.done)/\(p.need)" }
+        let free: [Int] = s.investigators.map { Journey.freeDays(s, $0.id) }
+        let keptPlaces: [String] = (saved.places ?? []).map(\.id)
+        let keptProjects: [String] = (saved.projects ?? []).map { p -> String in "\(p.id) \(p.done)" }
+        let time: JsonValue = try saved.time.map { try enc($0) } ?? .null
+        return .object([
+            "hours": .number(Double(s.hours)), "here": s.hereId.map { JsonValue.string($0) } ?? .null,
+            "places": try enc(s.places.map(\.value.name)), "projects": try enc(projects), "free": try enc(free),
+            "recall": try enc(Ledger.recall(s, camp)), "time": time, "saved": try enc(keptPlaces + keptProjects),
+        ])
+    }
+
     private func runFn(_ fn: String, _ x: JsonValue, _ ox: OrderedJsonValue, _ rng: @escaping Rng) throws -> JsonValue {
         switch fn {
         case "thinkingPlan": return try enc(Thinking.plan(dec(x, as: LlmProfile.self)))
@@ -394,6 +435,73 @@ final class SpecTests: XCTestCase {
         case "deskLimits":
             return .string(Desk.limits(try at(x, "lines"), try at(x, "veils")))
 
+        case "banterAliases": return try enc(Banter.aliases(x.stringValue ?? ""))
+        case "banterCalled":
+            let mates: [[String]] = try at(x, "mates")
+            return try enc(Banter.called(mates.map { (id: $0[0], name: $0[1]) }, said: try at(x, "said")))
+        case "banterWaiting":
+            return try enc(Banter.waiting(try at(x, "mates"), speakers: try at(x, "speakers"), count: intVal(x, "count")))
+        case "banterSilent": return .bool(Banter.silent(x.stringValue ?? ""))
+        case "banterQuiet":
+            return try enc(Banter.quiet(try at(x, "speakers"), players: try at(x, "players")))
+        case "memoryRecall":
+            let made = Memories.recall(try replayed(x), try campaign(x))
+            return .array(try made.map { e -> JsonValue in
+                guard case .memory(let b) = e.kind else { throw CocError("不是回忆") }
+                return .object(["id": .string(b.memory.id), "vis": try enc(e.vis)])
+            })
+        case "memoryMerge":
+            let kept = Memories.merge(try campaign(x).memories, try replayed(x))
+            return .array(kept.map { JsonValue.string(Memories.line($0)) })
+        case "persona": return .string(try dec(x, as: Persona.self).describe())
+        case "ledgerState": return try ledgerState(x)
+        case "mapLook":
+            let map: BattleMap = try at(x, "map")
+            let tokens: [MapToken] = try at(x, "tokens")
+            let s = MapState(map: map, tokens: tokens, explored: CellSet.encode(map.width, map.height) { _ in false }).look()
+            let cells = (0..<(map.width * map.height)).map { Cell($0 % map.width, $0 / map.width) }
+            return .object([
+                "visible": named(cells.filter { s.isVisible($0) }), "text": .string(MapRules.describe(s, kp: true)),
+                "public": .string(MapRules.describe(s.publicView(), kp: false)),
+            ])
+        case "speechOf":
+            let line = Speech.of(try at(x, "event"), seats: try at(x, "seats"))
+            return try line.map { try enc($0) } ?? .null
+        case "speechSplit": return try enc(Speech.split(try at(x, "text"), max: intVal(x, "max", fallback: 120)))
+        case "speechPitch": return .number(Double(Speech.pitch(x.stringValue ?? "")))
+        case "journeyClock":
+            let hours = intVal(x, "hours")
+            return .string("\(Journey.clock(hours))，\(Journey.span(hours))")
+        case "journeyWay":
+            let routes: [RegionRoute] = try at(x, "routes")
+            guard let way = Journey.way(routes, from: try at(x, "from"), to: try at(x, "to")) else { return .null }
+            return .array(way.map { JsonValue.string("\($0.route.id)→\($0.to)") })
+        case "journeyHeal":
+            let healed = try Journey.heal(try at(x, "character"), try at(x, "status"), days: intVal(x, "days"), rng: rng)
+            return .object(["set": try enc(healed.set), "note": .string(healed.note)])
+        case "journeyState": return try journeyState(x)
+        case "boost":
+            let system = try at(x, "system", as: RuleSystem.self)
+            return .array(try replayed(x).boosts.map { p in JsonValue.string(p.value.text(system) { $0 }) })
+        case "splitScope":
+            let s = GameLog.replay(base: try at(x, "seats"), log: try at(x, "log"))
+            return try enc(Party.scoped(s, try at(x, "event"), by: try at(x, "by")).vis)
+        case "splitState":
+            let s = GameLog.replay(base: try at(x, "seats"), log: Privacy.logForDevice(try at(x, "log"), viewer: try at(x, "viewer")))
+            func text(_ t: String?) -> JsonValue { t.map { JsonValue.string($0) } ?? .null }
+            return .object([
+                "focus": text(s.focusGroup?.title), "scene": text(s.scene?.title), "now": text(s.sceneNow?.title),
+                "together": .bool(s.together("p1", "p2")), "stayed": .number(Double(Party.stayed(s.events))),
+                "seqs": try enc(s.events.map(\.seq)),
+            ])
+        case "rulingState":
+            let s = GameLog.replay(base: [], log: Privacy.logForDevice(try at(x, "log"), viewer: try at(x, "viewer")))
+            return .object([
+                "rulings": try enc(s.rulings.map(\.body.rulingId)), "notes": try enc(s.rulingNotes.keys.sorted()),
+                "rules": try enc(s.houseRules.map(\.text)), "text": try enc(s.events.map { Prompts.eventText($0, seats: []) }),
+            ])
+        case "paceForKp": return .string(try dec(x, as: Pace.self).forKp())
+
         case "replay":
             let seats: [Seat] = try at(x, "seats")
             let log: [GameEvent] = try at(x, "log")
@@ -537,4 +645,12 @@ final class SpecTests: XCTestCase {
     func testBag() throws { try matches("bag") }
     func testMap() throws { try matches("map") }
     func testDesk() throws { try matches("desk") }
+    func testBanter() throws { try matches("banter") }
+    func testRulings() throws { try matches("rulings") }
+    func testSplit() throws { try matches("split") }
+    func testMemories() throws { try matches("memories") }
+    func testWorld() throws { try matches("world") }
+    func testScene() throws { try matches("scene") }
+    func testJourney() throws { try matches("journey") }
+    func testSpeech() throws { try matches("speech") }
 }

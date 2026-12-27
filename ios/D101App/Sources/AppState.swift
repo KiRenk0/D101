@@ -62,6 +62,7 @@ final class AppState: ObservableObject {
                 self?.storeVersion += 1
             }
         }
+        Ambient.shared.attach(opened.store)
         // 后台执行每日自动备份（不阻塞启动）
         let storeRef = opened.store
         let bDir = self.backupDir
@@ -105,7 +106,14 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// 离开跑团页时，朗读和环境声都要停下。
+    private func hush() {
+        Voice.shared.stop()
+        Ambient.shared.stop()
+    }
+
     func openGame(_ gameId: String) {
+        hush()
         do {
             activeGuestTable?.close()
             activeGuestTable = nil
@@ -124,6 +132,7 @@ final class AppState: ObservableObject {
     }
 
     func joinRoom(_ info: JoinInfo) {
+        hush()
         activeHostTable?.close()
         activeHostTable = nil
         store.setSetting("lastRoom", info)
@@ -132,6 +141,7 @@ final class AppState: ObservableObject {
     }
 
     func closeTable() {
+        hush()
         activeHostTable?.close()
         activeHostTable = nil
         activeGuestTable?.close()

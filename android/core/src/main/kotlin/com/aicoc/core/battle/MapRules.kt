@@ -36,13 +36,17 @@ object MapRules {
     /** 当前地图的文字说明。传入玩家视角的地图时，自然只含玩家知道的内容。 */
     fun describe(s: MapState, kp: Boolean): String {
         val m = s.map
-        val grid = MapGrid(m)
+        val grid = s.grid()
+        val (props, people) = s.tokens.partition { it.prop != null }
         val lines = mutableListOf("地图《${m.title}》：${m.width}×${m.height} 格，每格 ${Backpack.number(m.cellSize)} ${m.unit.ifEmpty { "格" }}，左上角 A1，右下角 ${Cell(m.width - 1, m.height - 1)}")
         if (m.areas.isNotEmpty()) lines += "区域：${m.areas.joinToString("；") { "${it.name} ${it.from}–${it.to}" }}"
-        if (s.tokens.isNotEmpty())
-            lines += "棋子：${s.tokens.take(30).joinToString("；") { "${it.name} ${it.at}${if (it.side > 1) "（占 ${it.side}×${it.side}）" else ""}${if (kp && it.hidden) "（隐藏）" else ""}" }}"
+        if (m.dark) lines += "一片漆黑，只有光源照到的地方和身边一格看得清"
+        if (people.isNotEmpty())
+            lines += "棋子：${people.take(30).joinToString("；") { "${it.name} ${it.at}${if (it.side > 1) "（占 ${it.side}×${it.side}）" else ""}${if ((it.light ?: 0) > 0) "（光照 ${it.light} 格）" else ""}${if (kp && it.hidden) "（隐藏）" else ""}" }}"
+        if (props.isNotEmpty())
+            lines += "物件：${props.take(30).joinToString("；") { t -> "${t.name} ${t.at}${propText(t).let { if (it.isEmpty()) "" else "（$it）" }}${if (kp && t.hidden) "（玩家还没发现）" else ""}" }}"
         // 只列角色与其他棋子的距离，全部两两列出太长
-        val pairs = s.tokens.filter { it.seatId != null }.flatMap { a -> s.tokens.filter { it.seatId == null }.map { a to it } }
+        val pairs = people.filter { it.seatId != null }.flatMap { a -> people.filter { it.seatId == null }.map { a to it } }
             .sortedBy { (a, b) -> MapGrid.distance(a.at, b.at, a.side, b.side) }.take(12)
             .map { (a, b) -> "${a.name}–${b.name} ${length(m, MapGrid.distance(a.at, b.at, a.side, b.side))}${if (sees(grid, a, b)) "" else "，视线被挡"}" }
         if (pairs.isNotEmpty()) lines += "距离：${pairs.joinToString("；")}"
@@ -51,6 +55,17 @@ object MapRules {
         if (m.labels.isNotEmpty()) lines += "标注：${m.labels.take(30).joinToString("；") { "${Cell(it.x, it.y)} ${it.text}${if (kp && it.secret) "（仅KP）" else ""}" }}"
         return lines.joinToString("\n")
     }
+
+    /** 物件的状态、挡不挡路和光照 */
+    fun propText(t: MapToken): String = listOfNotNull(
+        t.prop?.state?.takeIf { it.isNotEmpty() },
+        when (t.prop?.block) {
+            PropBlock.Move -> "挡路"
+            PropBlock.Sight -> "挡住路和视线"
+            else -> null
+        },
+        if ((t.light ?: 0) > 0) "照亮 ${t.light} 格" else null,
+    ).joinToString("，")
 
     fun sees(grid: MapGrid, a: MapToken, b: MapToken): Boolean = a.cells.filter(grid::inside).any { x -> b.cells.filter(grid::inside).any { grid.sees(x, it) } }
 

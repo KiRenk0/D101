@@ -18,6 +18,14 @@ namespace AiCoc.Core.Net;
 [JsonDerivedType(typeof(AnswerMsg), "gate")]
 [JsonDerivedType(typeof(AdvanceMsg), "advance")]
 [JsonDerivedType(typeof(ReadyMsg), "ready")]
+[JsonDerivedType(typeof(HoldMsg), "hold")]
+[JsonDerivedType(typeof(InviteMsg), "invite")]
+[JsonDerivedType(typeof(RulingMsg), "ruling")]
+[JsonDerivedType(typeof(PonderMsg), "ponder")]
+[JsonDerivedType(typeof(ShareMsg), "share")]
+[JsonDerivedType(typeof(MemoryMsg), "memory")]
+[JsonDerivedType(typeof(TalkMsg), "talk")]
+[JsonDerivedType(typeof(BaseMsg), "base")]
 [JsonDerivedType(typeof(ItemMsg), "item")]
 [JsonDerivedType(typeof(TokenMsg), "token")]
 [JsonDerivedType(typeof(PointMsg), "point")]
@@ -26,7 +34,7 @@ namespace AiCoc.Core.Net;
 [JsonDerivedType(typeof(BallotMsg), "ballot")]
 public abstract record GuestMsg
 {
-    public const int Version = 7;
+    public const int Version = 14;
 
     /// <summary>检查来自网络的内容，不合要求时抛出 CocException。</summary>
     public virtual void Validate() { }
@@ -49,9 +57,10 @@ public sealed record SitMsg(string SeatId, Character? Character = null) : GuestM
         Character?.Validated();
     }
 }
-public sealed record SayMsg(Channel Channel, string Text, bool Secret = false) : GuestMsg
+/// <param name="To">只说给这些座位听</param>
+public sealed record SayMsg(Channel Channel, string Text, bool Secret = false, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<string>? To = null) : GuestMsg
 {
-    public override void Validate() => Need(Channel is Channel.Say or Channel.Action or Channel.Ooc && Filled(Text, 4000));
+    public override void Validate() => Need((To is null || (To.Count <= 8 && To.All(x => Filled(x, 80)))) && Channel is Channel.Say or Channel.Action or Channel.Ooc && Filled(Text, 4000));
 }
 /// <summary>玩家主动检定时的附加选择，COC 不用。</summary>
 /// <param name="Advantage">D&amp;D：1 优势，-1 劣势</param>
@@ -74,7 +83,69 @@ public sealed record PushMsg(string CheckId, string How) : GuestMsg
 public sealed record AnswerMsg(string Id, bool Ok) : GuestMsg;
 public sealed record AdvanceMsg : GuestMsg;
 public sealed record SpectateMsg : GuestMsg;
-public sealed record ReadyMsg(bool Ready) : GuestMsg;
+/// <summary>轮到大家说话时，各人的表态：说完了、这轮让过、还要补充。</summary>
+[JsonConverter(typeof(CamelEnum<Stance>))]
+public enum Stance { Done, Pass, More }
+/// <param name="As">空表示收回表态</param>
+public sealed record ReadyMsg(Stance? As = null) : GuestMsg;
+/// <summary>喊“等等”，或收回。</summary>
+public sealed record HoldMsg(bool On) : GuestMsg;
+/// <summary>请主持人问问某人。不显示是谁提的。</summary>
+public sealed record InviteMsg(string SeatId) : GuestMsg
+{
+    public override void Validate() => Need(Filled(SeatId, 80));
+}
+/// <summary>回答主持人的裁定。</summary>
+/// <param name="Helper">想请谁帮忙，座位编号</param>
+public sealed record RulingMsg(string RulingId, RulingChoice Choice, string? Helper = null) : GuestMsg
+{
+    public override void Validate() => Need(Filled(RulingId, 80) && Helper is null or { Length: <= 80 });
+}
+/// <summary>把只有自己这边知道的一条内容告诉大家。</summary>
+public sealed record ShareMsg(string EventId) : GuestMsg
+{
+    public override void Validate() => Need(Filled(EventId, 80));
+}
+/// <summary>休整时找一名 AI 同伴聊天。</summary>
+public sealed record TalkMsg(string SeatId, string Text) : GuestMsg
+{
+    public override void Validate() => Need(Filled(SeatId, 80) && Filled(Text, 2000));
+}
+/// <summary>在据点存取自己的物品。</summary>
+/// <param name="Action">store 或 take</param>
+/// <param name="Base">据点编号</param>
+/// <param name="Item">物品编号或名称</param>
+public sealed record BaseMsg(string Action, string Base, string Item, int? Count = null) : GuestMsg
+{
+    public override void Validate() => Need(Action is "store" or "take" && Filled(Base, 80) && Filled(Item, 210) && Count is null or (>= 1 and <= Backpack.MaxCount));
+
+    internal JsonObject ToArgs(string seatId)
+    {
+        var o = new JsonObject { ["character"] = seatId, ["action"] = Action, ["name"] = Base, ["item"] = Item };
+        if (Count is { } n) o["count"] = n;
+        return o;
+    }
+}
+/// <summary>核对共同回忆，含义同 remember 动作。只能动自己看得见的。</summary>
+/// <param name="Present">当时在场的座位</param>
+public sealed record MemoryMsg(string Action, string? Id = null, MemoryKind? Kind = null, string? Text = null, List<string>? Present = null, string? Due = null, int? DueDays = null) : GuestMsg
+{
+    public override void Validate() => Need(DueDays is null or (>= 1 and <= 3650) && Due is null or { Length: <= 40 } && Filled(Action, 20) && Id is null or { Length: <= 80 } && Text is null or { Length: <= Memories.MaxText } && (Present is null || (Present.Count <= 8 && Present.All(x => Filled(x, 80)))));
+
+    internal JsonObject ToArgs(string seatId)
+    {
+        var o = new JsonObject { ["seat"] = seatId, ["action"] = Action };
+        if (Id is not null) o["id"] = Id;
+        if (Kind is { } k) o["kind"] = k.ToString();
+        if (Text is not null) o["text"] = Text;
+        if (Due is not null) o["due"] = Due;
+        if (DueDays is { } days) o["due_days"] = days;
+        if (Present is not null) o["present"] = new JsonArray([.. Present.Select(x => (JsonNode)x)]);
+        return o;
+    }
+}
+/// <summary>请房主代为想几条行动灵感；Off 为不用想了。</summary>
+public sealed record PonderMsg(bool Off = false) : GuestMsg;
 /// <summary>移动自己的棋子，由房主检查路线和移动力。</summary>
 public sealed record TokenMsg(string To) : GuestMsg
 {
@@ -169,6 +240,8 @@ public sealed record OpenSeat(string Id, string Name, SeatCard? Character = null
 [JsonDerivedType(typeof(GateMsg), "gate")]
 [JsonDerivedType(typeof(GateDoneMsg), "gateDone")]
 [JsonDerivedType(typeof(ReadyStateMsg), "ready")]
+[JsonDerivedType(typeof(HeldMsg), "held")]
+[JsonDerivedType(typeof(IdeasMsg), "ideas")]
 [JsonDerivedType(typeof(PointedMsg), "point")]
 [JsonDerivedType(typeof(TimerMsg), "timer")]
 [JsonDerivedType(typeof(BallotsMsg), "ballots")]
@@ -177,13 +250,19 @@ public abstract record HostMsg;
 public sealed record WaitMsg : HostMsg;
 public sealed record DeniedMsg(string Reason) : HostMsg;
 public sealed record LobbyMsg(string Title, List<OpenSeat> Seats, RuleSystem System = default) : HostMsg;
-public sealed record WelcomeMsg(string Title, string SeatId, string Token, List<Seat> Seats, int From, List<GameEvent> Events, bool Busy, RuleSystem System = default, CheckExtra? Check = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<string>? Ready = null) : HostMsg;
+public sealed record WelcomeMsg(string Title, string SeatId, string Token, List<Seat> Seats, int From, List<GameEvent> Events, bool Busy, RuleSystem System = default, CheckExtra? Check = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Dictionary<string, Stance>? Ready = null) : HostMsg;
 public sealed record EventsMsg(List<GameEvent> Events) : HostMsg;
 public sealed record DraftMsg(Draft? Draft) : HostMsg;
 public sealed record BusyMsg(bool Busy) : HostMsg;
 public sealed record GateMsg(GateInfo Gate) : HostMsg;
 public sealed record GateDoneMsg(string Id) : HostMsg;
-public sealed record ReadyStateMsg(List<string> Ready) : HostMsg;
+/// <summary>各座位的表态；没有表态的不列出。</summary>
+public sealed record ReadyStateMsg(Dictionary<string, Stance> Ready) : HostMsg;
+/// <summary>只发给本人的行动灵感。</summary>
+/// <param name="Left">这次开桌还能请求几次，0 表示不能用</param>
+public sealed record IdeasMsg(List<string> Items, bool Pondering, int Left) : HostMsg;
+/// <summary>谁喊了“等等”；空表示没有。</summary>
+public sealed record HeldMsg(string? SeatId) : HostMsg;
 /// <summary>有人在地图上指了某个格子，只显示几秒。</summary>
 public sealed record PointedMsg(string Name, string At) : HostMsg;
 /// <summary>现实时间的倒计时。发剩余秒数而不是时刻，各设备的钟不必一致。0 表示停止。</summary>

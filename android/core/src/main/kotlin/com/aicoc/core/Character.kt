@@ -72,6 +72,8 @@ data class Character(
     val bag: List<BagItem>? = null,
     /** 用户填写的负重上限；为空时按规则计算 */
     val carryMax: Double? = null,
+    /** 立场与心事；没有填写时为空 */
+    val persona: Persona? = null,
 ) {
     val held: List<BagItem> get() = Backpack.of(items, bag)
 
@@ -105,6 +107,7 @@ data class Character(
         )
         need(items.size <= 100 && items.all { it.length <= 200 } && cash.length <= 200 && (bag == null || Backpack.valid(bag)) && (carryMax == null || carryMax in 0.0..99999.0), "物品")
         need(backstory.length <= 20000, "背景")
+        need(persona == null || listOf(persona.cares, persona.line, persona.voice, persona.want).all { it.length <= Persona.MAX }, "立场")
         need(if (system == RuleSystem.Coc7) rpg == null else rpg != null && (hpMax ?: 0) > 0 && rpg.valid(), "规则数据")
         need((avatar?.length ?: 0) <= 400_000, "头像")
         need(settled == null || (settled.size <= SettledGame.KEEP && settled.all { it.game.length in 1..100 && (it.lines?.size ?: 0) <= 500 }), "结算记录")

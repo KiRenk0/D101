@@ -48,6 +48,11 @@ private object KpForms {
     private val clue = KpForm("give_clue", "线索", "发放线索", text("title", "标题", need = true), F("text", "内容", Kind.Area, need = true), F("to", "给谁", Kind.To))
     private val scene = KpForm("set_scene", "场景", "切换场景", text("title", "地点", need = true), text("time", "时间"), F("description", "描述（玩家可见）", Kind.Area))
 
+    private val assist = KpForm(
+        "assist", "配合", "记下配合", F("helper", "谁出手", Kind.Seat), F("target", "帮谁", Kind.Seat),
+        select("kind", "方式", "help" to "帮忙", "distract" to "引开注意", "cover" to "掩护"), text("how", "怎么帮", need = true),
+    )
+
     // ---------- COC ----------
 
     private val who = F("investigator", "调查员", Kind.Seat)
@@ -77,7 +82,7 @@ private object KpForms {
             list("add_items", "获得物品"), list("remove_items", "失去物品"), F("add_conditions", "添加状态", Kind.List, hint = "可写 名称:轮数，如 中毒:3"), list("remove_conditions", "移除状态"),
             flag("heal_major_wound", "重伤痊愈"), flag("recover_sanity", "恢复神智"), why,
         ),
-        clue, scene,
+        clue, scene, assist,
         KpForm("combat", "开始战斗", "开始战斗", F("npcs", "敌人与敏捷 [生命] [护甲]", Kind.Npcs, hint = "每行一个，如：食尸鬼 65 13 1"), action = "start"),
     )
 
@@ -105,7 +110,7 @@ private object KpForms {
         KpForm("rest", "休息", "全队休息", select("kind", "类型", "short" to "短休", "long" to "长休"), num("hit_dice", "每人花费生命骰", "1", "只对短休有效")),
         KpForm("opposed_check", "对抗", "判定", pc, text("name", "角色的技能", "运动", true), npc, text("npc_name", "对手的技能", "运动", true), num("npc_modifier", "对手加值", "0"), edge),
         KpForm("npc_check", "NPC 检定", "掷骰", text("npc", "NPC", need = true), text("name", "技能", need = true), num("modifier", "加值", "0"), num("dc", "难度 DC", "15"), edge, secret),
-        roll, clue, scene, fight("每行一个，例如：地精 +2"),
+        roll, clue, scene, assist, fight("每行一个，例如：地精 +2"),
     )
     private val cp = listOf(
         KpForm("request_check", "检定", "要求检定", pc, text("name", "技能或属性", "察觉", true), num("dv", "难度 DV", "13", need = true), extra, luck, why, hidden),
@@ -125,7 +130,7 @@ private object KpForms {
             select("attacker", "主动方", "character" to "角色", "npc" to "对手"), luck,
         ),
         KpForm("npc_check", "NPC 检定", "掷骰", text("npc", "NPC", need = true), text("name", "技能", need = true), num("base", "基础值", "10"), num("dv", "难度 DV", "13"), secret),
-        roll, clue, scene, fight("每行一个，例如：安保 +6"),
+        roll, clue, scene, assist, fight("每行一个，例如：安保 +6"),
     )
     private val free = listOf(
         KpForm("request_check", "检定", "要求检定", pc, text("name", "技能或属性", need = true), dice, way, num("target", "目标值", "15"), extra, why, hidden),
@@ -133,7 +138,7 @@ private object KpForms {
         KpForm("update_status", "调整状态", "应用", listOf(pc, heal) + change("例如：法力 -3")),
         KpForm("rest", "休息", "全队充分休息"),
         KpForm("npc_check", "NPC 检定", "掷骰", text("npc", "NPC", need = true), text("name", "技能", need = true), num("value", "数值", "0"), dice, way, num("target", "目标值", "15"), secret),
-        roll, clue, scene, fight("每行一个，例如：守卫 +2"),
+        roll, clue, scene, assist, fight("每行一个，例如：守卫 +2"),
     )
 
     /** 有规则书时，检定骰、成功条件和目标值按书里的填好。 */
@@ -149,12 +154,25 @@ private object KpForms {
         }, f.action)
     }
 
-    fun of(s: RuleSystem, rules: RuleSheet? = null) = when (s) {
-        RuleSystem.Coc7 -> coc
-        RuleSystem.Dnd5e -> dnd
-        RuleSystem.Cpred -> cp
-        RuleSystem.Custom -> if (rules == null) free else free(rules)
+    /** 裁定表单沿用检定的参数：先把打算和代价说给玩家听，照做时才掷骰。 */
+    private fun withRuling(forms: List<KpForm>): List<KpForm> {
+        val check = forms[0].fields
+        val asked = check.drop(1).filter { it.key != why.key }.map { if (it.need && (it.key == "skill" || it.key == "name")) F(it.key, it.label, it.kind, "", "留空表示不用掷骰", it.options) else it }
+        val form = KpForm(
+            "offer_ruling", "裁定", "说给玩家听",
+            listOf(check[0], F("goal", "玩家想做什么", Kind.Area, need = true)) + asked + F("risk", "能预见的代价（玩家可见）", Kind.Area) + F("fail", "失败的后果（只有你看到）", Kind.Area),
+        )
+        return listOf(forms[0], form) + forms.drop(1)
     }
+
+    fun of(s: RuleSystem, rules: RuleSheet? = null) = withRuling(
+        when (s) {
+            RuleSystem.Coc7 -> coc
+            RuleSystem.Dnd5e -> dnd
+            RuleSystem.Cpred -> cp
+            RuleSystem.Custom -> if (rules == null) free else free(rules)
+        },
+    )
 
     /** 执行后保留的常用设置，其余一次性文字清空。 */
     val sticky = setOf(
@@ -175,7 +193,8 @@ class KpTools(private val page: PlayScreen, private val host: HostTable) {
     private val people get() = page.view.state.investigators
 
     private fun get(form: KpForm, f: F): String = values["${form.name}.${f.key}"] ?: when (f.kind) {
-        Kind.Seat -> people.firstOrNull()?.id.orEmpty()
+        // 配合要选两个人，第二个默认不同
+        Kind.Seat -> (if (f.key == "target") people.getOrNull(1) else people.firstOrNull())?.id.orEmpty()
         Kind.Weapon -> weapons(form)[0]
         else -> f.def
     }
@@ -205,7 +224,9 @@ class KpTools(private val page: PlayScreen, private val host: HostTable) {
                     Buttons {
                         if (fighting) {
                             Btn("下一位") { act("combat", "action" to JsonPrimitive("next")) }
-                            Btn("结束战斗") { act("combat", "action" to JsonPrimitive("end")) }
+                            ChipPick("结束战斗", listOf("won" to "打赢了", "fled" to "撤离", "talked" to "谈成了", "evaded" to "躲过去了", "captured" to "制服了对方", "" to "不说明"), "-") { how ->
+                                page.task { act("combat", "action" to JsonPrimitive("end"), "outcome" to JsonPrimitive(how)) }
+                            }
                         }
                         if (coc) Btn("新的一天") { act("new_day") }
                     }

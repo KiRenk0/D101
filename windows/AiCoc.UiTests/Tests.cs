@@ -660,6 +660,23 @@ internal static class Tests
         await Click("放置");
         await Until(() => Board().Tokens.Any(t => t.Name == "食尸鬼" && t.At == new Core.Cell(15, 4)), "敌人棋子");
 
+        // 物件与明暗，看完就收起来，不影响后面的步骤
+        await Click("放置物件");
+        await Fill("物件名", "推车");
+        await Fill("物件状态", "翻倒");
+        await Fill("物件格子", "N5");
+        await Choose("挡不挡", "挡路");
+        await Click("保存");
+        await Until(() => Board().Tokens.Any(t => t.Prop is { Block: PropBlock.Move, State: "翻倒" }), "物件已放置");
+        await Click("全图变暗");
+        await Until(() => Board().Map.Dark, "变暗");
+        await Shot("v19-dark");
+        await Click("恢复明亮");
+        await Until(() => !Board().Map.Dark, "恢复明亮");
+        await Choose("选择棋子", "推车 N5");
+        await Click("移除棋子");
+        await Until(() => Board().Tokens.All(t => t.Prop is null), "物件已移除");
+
         // 拖动角色
         canvas = await Find<MapCanvas>("地图");
         canvas.Fit();
@@ -878,10 +895,96 @@ internal static class Tests
         await Click("继续");
         await Until(() => !Now().Paused, "继续");
 
+        // 共同回忆
+        await Click("记事");
+        await Click("记一条");
+        await Choose("回忆类型", "玩笑");
+        await Fill("回忆内容", "推车会自己走");
+        await Click("保存");
+        await UntilText("在场：");
+        await Click("了结");
+        await UntilText("已了结");
+        await Shot("v17-memory");
+        Check("回忆只给在场的人", Now().Memories.Single().Vis.Seats.Count == 2);
+
+        // 环境声：只在本机，文件不见时说明原因
+        var wav = Path.Combine(Path.GetTempPath(), "d101-雨声.wav");
+        await File.WriteAllBytesAsync(wav, [.. "RIFF"u8, 36, 0, 0, 0, .. "WAVEfmt "u8, 16, 0, 0, 0, 1, 0, 1, 0, 64, 31, 0, 0, 64, 31, 0, 0, 1, 0, 8, 0, .. "data"u8, 0, 0, 0, 0]);
+        await Click("桌面");
+        Ambient.Save([new("雨声", wav)]);
+        await Until(() => Has("播放雨声"), "环境声列表");
+        File.Delete(wav);
+        await Click("播放雨声");
+        await UntilText("找不到“雨声”的文件");
+        await Click("移除雨声");
+        await Until(() => Ambient.Files.Count == 0, "移除环境声");
+        // 语音默认关着；打开设置不会出声
+        Check("默认不朗读", !s.Prefs.Read);
+
+        // 行程：时间、路线、据点和休整
+        await Click("行程");
+        await Click("添加地点");
+        await Fill("地点名", "旅店");
+        await Click("保存");
+        await UntilText("大家在这里");
+        await Click("添加地点");
+        await Fill("地点名", "诊所");
+        await Click("保存");
+        await Until(() => Now().Places.Count == 2, "两个地点");
+        await Click("从旅店加一条路");
+        await Fill("路程小时", "30");
+        await Click("保存");
+        await Until(() => Now().Routes.Count == 1, "修好路");
+        await Click("赶往诊所");
+        await UntilText("到了诊所");
+        await Shot("v20-travel");
+        await Click("关闭");
+        Check("赶路推进时间", Now().Hours == 30);
+        await Click("新建据点");
+        await Fill("据点名", "阁楼");
+        await Click("保存");
+        await UntilText("还没有存放东西");
+        await Click($"安排{shen.Name}休整");
+        await Click("确定");
+        await Until(() => Core.Engine.Actions.FreeDays(Now(), "p1") == 0, "空闲已用掉");
+        await Shot("v20-journey");
+
+        // 幕后：后果与口碑
+        await Click("幕后");
+        await Click("添加后果");
+        await Fill("玩家做了什么", "烧掉账本");
+        await Fill("之后会怎样", "沈医生拒绝再看诊");
+        await Click("保存");
+        await Until(() => Now().Consequences.Count == 1, "后果已保存");
+        await Shot("v18-backstage");
+        await Click("关闭");
+        Check("后果只给 KP", s.Store.Log(gid).OfType<ConsequenceEvent>().All(e => e.Vis.IsKp));
+
+        // 裁定与桌规
+        await Click("主持");
+        await Click("裁定");
+        await Fill("玩家想做什么", "躲进送药推车混进去");
+        await Fill("技能或属性", "潜行");
+        await Fill("能预见的代价（玩家可见）", "被护工撞见会挨盘问");
+        await Fill("失败的后果（只有你看到）", "推车被拉去锅炉房");
+        await Shot("v15-form");
+        await Click("说给玩家听");
+        await UntilText("可能的代价：被护工撞见会挨盘问");
+        Check("失败的后果只给 KP", s.Store.Log(gid).OfType<RulingNoteEvent>().Single().Vis.IsKp);
+        await Click("桌面");
+        await Click("添加桌规");
+        await Fill("桌规内容", "推车里只能藏一个人");
+        await Click("保存");
+        await Until(() => Now().HouseRules.Count == 1, "桌规已保存");
+        await Shot("v15-rule");
+
         await Click("本局设置");
         await Fill("不出现的内容", "虐待动物");
+        await Choose("AI 队友说话", "被叫到才开口");
+        await Shot("v14-settings");
         await Click("保存");
         await Until(() => s.Store.Game(gid)!.Lines == "虐待动物", "安全边界已保存");
+        Check("节奏已保存", s.Store.Game(gid)!.Pace is { Mates: PaceMates.Quiet, Length: PaceLength.Normal });
         Check("改设置不会丢掉桌上的随机表", s.Store.Game(gid)!.TableIds?.Count == 2);
         await Click("返回");
     }
@@ -912,8 +1015,58 @@ internal static class Tests
         await UntilText("已说完 ✓");
         await UntilText("已准备 1/2");
         await Shot("v09-ready");
+        await Click("还要补充");
+        await UntilText("已准备 0/2");
+        await UntilText("等我补充 ✓");
+        await Click("这轮让过");
+        await UntilText("已让过 ✓");
+        await UntilText("已准备 1/2");
+        await Click("请人发言");
+        await UntilText("请主持人问问谁");
+        await Shot("v14-invite");
+        await Click("取消");
         await Click("KP 继续（跳过等待）");
         await UntilText("已准备 0/2");
+
+        // 递纸条、共用屏幕与分头行动
+        GameState Now() => GameLog.Replay(s.Store.Game(gid)!.Seats, s.Store.Log(gid));
+        await Click("递纸条");
+        await Click(gu.Name);
+        await Click("确定");
+        await UntilText($"悄悄告诉 {gu.Name} ✓");
+        await Send("NOTE_账本在我这里");
+        await Until(() => Now().Events.OfType<MessageEvent>().Any(e => e.Text.StartsWith("NOTE_") && e.Vis.Seats.Count == 2), "纸条已记录");
+        await Click($"悄悄告诉 {gu.Name} ✓");
+        await Click(gu.Name);
+        await Click("确定");
+        await Click("桌面");
+        await Click("分组");
+        await Fill("第 1 组的名字", "诊所组");
+        await Fill("第 2 组的名字", "后门组");
+        await Shot("v16-split");
+        await Click("分组");
+        await UntilText("镜头在诊所组");
+        s.Store.Append(gid, [new MessageEvent(Channel.Narration, "KP", "SECRET_后巷里有人抽烟。") { Vis = Core.Visibility.For("p2") }], Seat.KpId);
+        await Click("返回");
+        await Click("联机准备测试");
+        await UntilText($"有一条只给 {gu.Name} 的内容");
+        Check("共用屏幕时遮住私密内容", !Texts().Contains("SECRET_"));
+        await Choose("现在谁在看屏幕", gu.Name);
+        await UntilText("SECRET_后巷里有人抽烟。");
+        await Shot("v16-reader");
+        await Choose("现在谁在看屏幕", "大家一起看");
+        await Until(() => !Texts().Contains("SECRET_"), "换回大家一起看");
+        await Click("桌面");
+        await Click("切到后门组");
+        await UntilText("镜头在后门组");
+        await Click("会合");
+        await Until(() => Now().Split is null, "会合");
+        var open = new PublicWindow(new HostTable(s, gid)) { ShowActivated = false, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual, Left = -9000, Top = -9000 };
+        open.Show();
+        await Task.Delay(200);
+        var shown = Driver.Texts(open);
+        Check("公共桌面只有公开内容", shown.Contains("煤油灯") && !shown.Contains("SECRET_") && !shown.Contains("NOTE_"));
+        open.Close();
 
         // 开房弹窗与二维码
         await Click("开房");

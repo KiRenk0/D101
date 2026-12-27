@@ -4,15 +4,19 @@ import com.aicoc.core.BagItem
 import com.aicoc.core.Channel
 import com.aicoc.core.Character
 import com.aicoc.core.GameEvent
+import com.aicoc.core.MemoryKind
 import com.aicoc.core.PinKind
 import com.aicoc.core.RuleSystem
+import com.aicoc.core.RulingChoice
 import com.aicoc.core.SafetyKind
 import com.aicoc.core.Seat
 import com.aicoc.core.engine.Draft
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonClassDiscriminator
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.net.URI
@@ -21,7 +25,7 @@ import java.net.URLDecoder
 
 // 与 Windows 端通用的联机消息。改动这里要同时改 C# 版，并提高 PROTOCOL_VERSION。
 
-const val PROTOCOL_VERSION = 7
+const val PROTOCOL_VERSION = 14
 
 @Serializable
 @JsonClassDiscriminator("t")
@@ -35,9 +39,10 @@ data class JoinMsg(val v: Int, val code: String, val name: String, val token: St
 @SerialName("seat")
 data class SitMsg(val seatId: String, val character: Character? = null) : GuestMsg
 
+/** @param to 只说给这些座位听 */
 @Serializable
 @SerialName("say")
-data class SayMsg(val channel: Channel, val text: String, val secret: Boolean = false) : GuestMsg
+data class SayMsg(val channel: Channel, val text: String, val secret: Boolean = false, val to: List<String>? = null) : GuestMsg
 
 /**
  * 玩家主动检定时的附加选择，COC 不用。
@@ -73,9 +78,84 @@ data object AdvanceMsg : GuestMsg
 @SerialName("spectate")
 data object SpectateMsg : GuestMsg
 
+/** 轮到大家说话时，各人的表态：说完了、这轮让过、还要补充。 */
+@Serializable
+enum class Stance {
+    @SerialName("done") Done,
+    @SerialName("pass") Pass,
+    @SerialName("more") More,
+}
+
+/** @param stance 空表示收回表态 */
 @Serializable
 @SerialName("ready")
-data class ReadyMsg(val ready: Boolean) : GuestMsg
+data class ReadyMsg(@SerialName("as") val stance: Stance? = null) : GuestMsg
+
+/** 喊“等等”，或收回。 */
+@Serializable
+@SerialName("hold")
+data class HoldMsg(val on: Boolean) : GuestMsg
+
+/** 请主持人问问某人。不显示是谁提的。 */
+@Serializable
+@SerialName("invite")
+data class InviteMsg(val seatId: String) : GuestMsg
+
+/**
+ * 回答主持人的裁定。
+ * @param helper 想请谁帮忙，座位编号
+ */
+@Serializable
+@SerialName("ruling")
+data class RulingMsg(val rulingId: String, val choice: RulingChoice, val helper: String? = null) : GuestMsg
+
+/** 把只有自己这边知道的一条内容告诉大家。 */
+@Serializable
+@SerialName("share")
+data class ShareMsg(val eventId: String) : GuestMsg
+
+/** 休整时找一名 AI 同伴聊天。 */
+@Serializable
+@SerialName("talk")
+data class TalkMsg(val seatId: String, val text: String) : GuestMsg
+
+/**
+ * 核对共同回忆，含义同 remember 动作。只能动自己看得见的。
+ * @param present 当时在场的座位
+ */
+@Serializable
+@SerialName("memory")
+data class MemoryMsg(val action: String, val id: String? = null, val kind: MemoryKind? = null, val text: String? = null, val present: List<String>? = null, val due: String? = null, val dueDays: Int? = null) : GuestMsg {
+    /** 换成 remember 动作的参数。 */
+    internal fun toArgs(seatId: String): JsonObject = buildJsonObject {
+        put("seat", seatId)
+        put("action", action)
+        id?.let { put("id", it) }
+        kind?.let { put("kind", it.name) }
+        text?.let { put("text", it) }
+        due?.let { put("due", it) }
+        dueDays?.let { put("due_days", it) }
+        present?.let { put("present", JsonArray(it.map(::JsonPrimitive))) }
+    }
+}
+
+/** 在据点存取物品，座位由房主按连接身份填写。 */
+@Serializable
+@SerialName("base")
+data class BaseMsg(val action: String, val base: String, val item: String, val count: Int? = null) : GuestMsg {
+    internal fun toArgs(seatId: String) = buildJsonObject {
+        put("character", seatId)
+        put("action", action)
+        put("name", base)
+        put("item", item)
+        count?.let { put("count", it) }
+    }
+}
+
+/** 请房主代为想几条行动灵感；off 为不用想了。 */
+@Serializable
+@SerialName("ponder")
+data class PonderMsg(val off: Boolean = false) : GuestMsg
 
 /** 移动自己的棋子，由房主检查路线和移动力。 */
 @Serializable
@@ -194,8 +274,8 @@ data class WelcomeMsg(
     val title: String, val seatId: String, val token: String, val seats: List<Seat>, val from: Int, val events: List<GameEvent>, val busy: Boolean, val system: RuleSystem = RuleSystem.Coc7,
     /** 规则书给出的检定骰；没有时为空 */
     val check: CheckExtra? = null,
-    /** 当前已点“我说完了”的座位编号 */
-    val ready: List<String>? = null,
+    /** 各座位的表态 */
+    val ready: Map<String, Stance>? = null,
 ) : HostMsg
 
 @Serializable
@@ -218,9 +298,23 @@ data class GateMsg(val gate: GateInfo) : HostMsg
 @SerialName("gateDone")
 data class GateDoneMsg(val id: String) : HostMsg
 
+/** 各座位的表态；没有表态的不列出。 */
 @Serializable
 @SerialName("ready")
-data class ReadyStateMsg(val ready: List<String>) : HostMsg
+data class ReadyStateMsg(val ready: Map<String, Stance>) : HostMsg
+
+/**
+ * 只发给本人的行动灵感。
+ * @param left 这次开桌还能请求几次，0 表示不能用
+ */
+@Serializable
+@SerialName("ideas")
+data class IdeasMsg(val items: List<String>, val pondering: Boolean, val left: Int) : HostMsg
+
+/** 谁喊了“等等”；空表示没有。 */
+@Serializable
+@SerialName("held")
+data class HeldMsg(val seatId: String? = null) : HostMsg
 
 /** 有人在地图上指了某个格子，只显示几秒。 */
 @Serializable

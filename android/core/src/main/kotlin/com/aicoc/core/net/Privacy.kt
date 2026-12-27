@@ -10,7 +10,7 @@ import com.aicoc.core.StatusEvent
 
 /** 队友只能看到公开信息；自己的卡完整保留。 */
 fun Seat.publicFor(viewer: String): Seat = if (id == viewer || character == null) this else copy(
-    character = character.copy(playerName = "", residence = "", birthplace = "", skills = emptyMap(), weapons = emptyList(), items = emptyList(), bag = null, carryMax = null, cash = "", backstory = "", settled = null,
+    character = character.copy(playerName = "", residence = "", birthplace = "", skills = emptyMap(), weapons = emptyList(), items = emptyList(), bag = null, carryMax = null, cash = "", backstory = "", persona = null, settled = null,
         rpg = character.rpg?.let { RpgSheet(it.origin, it.level, armor = it.armor, headArmor = it.headArmor) }),
 )
 

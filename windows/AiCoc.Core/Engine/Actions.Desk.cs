@@ -29,7 +29,7 @@ public static partial class Actions
             {
                 if (old is not null) throw new CocException($"已经有叫“{title}”的进度钟，用 advance 推进");
                 if (s.Clocks.Count >= 30) throw new CocException("进度钟太多了，先移除用不到的");
-                var made = new GameClock(NewId(), title, a.Int("size", 2, 24, 6), 0).Add(a.Int("by", 0, 24, 0)) with { EachRound = a.Int("each_round", 0, 24, 0) };
+                var made = new GameClock(NewId(), title, a.Int("size", 2, 24, 6), 0).Add(a.Int("by", 0, 24, 0)) with { EachRound = a.Int("each_round", 0, 24, 0), EachScene = a.Int("each_scene", 0, 24, 0), EachDay = a.Int("each_day", 0, 24, 0) };
                 text = $"进度钟“{title}”开始，{Fraction(made)}";
                 return [new ClockEvent(made) { Note = text, Vis = a.Bool("hidden") ? Visibility.Kp : Visibility.Public }];
             }
@@ -42,7 +42,7 @@ public static partial class Actions
             }
             var vis = a.Has("hidden") ? a.Bool("hidden") ? Visibility.Kp : Visibility.Public : old.Vis;
             var next = action == "advance" ? clock.Add(a.Int("by", -24, 24, 1)) : clock;
-            next = next with { Size = a.Int("size", 2, 24, next.Size), EachRound = a.Int("each_round", 0, 24, next.EachRound) };
+            next = next with { Size = a.Int("size", 2, 24, next.Size), EachRound = a.Int("each_round", 0, 24, next.EachRound), EachScene = a.Int("each_scene", 0, 24, next.EachScene), EachDay = a.Int("each_day", 0, 24, next.EachDay) };
             next = next.Add(0);
             text = $"“{clock.Title}”{(next.Filled == clock.Filled ? "现在" : next.Filled > clock.Filled ? "推进到" : "退回到")} {Fraction(next)}";
             if (next == clock && Desk.Same(vis, old.Vis)) return [];

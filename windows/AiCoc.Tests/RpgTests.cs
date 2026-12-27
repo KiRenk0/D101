@@ -379,7 +379,8 @@ public class RpgTests
             await t.S.KpTurn();
             await t.S.PlayerTurn("p2");
             Assert.Contains(mark, t.Seen[0].System);
-            Assert.Equal(Actions.ToolsFor(card.System).Length, t.Seen[0].Tools!.Count(x => x.Name != "lookup_module" && x.Name != "lookup_lore") + Actions.ToolsFor(card.System).Count(x => x.Name is "lookup_module" or "lookup_lore"));
+            // 没有地图、路线和空闲日子时，相关的工具不发
+            Assert.Equal(Actions.ToolsFor(card.System).Select(x => x.Name).Except(["set_light", "noise", "travel", "downtime", "base"]), t.Seen[0].Tools!.Select(x => x.Name));
             var all = string.Join('\n', t.Seen.Select(r => r.System + string.Concat(r.Messages.OfType<UserMessage>().Select(m => m.Content))));
             Assert.DoesNotContain("调查员", all);
             Assert.DoesNotContain("克苏鲁", all);

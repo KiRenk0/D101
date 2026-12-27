@@ -200,6 +200,12 @@ struct CharacterDetailView: View {
                 }
             }
 
+            if let persona = character.persona, !persona.isEmpty {
+                Section("立场") {
+                    Text(persona.describe()).font(.subheadline)
+                }
+            }
+
             Section("操作") {
                 if character.system == .dnd5e {
                     Button {
@@ -272,6 +278,7 @@ struct CharacterEditorView: View {
     @State private var attrs = Attrs()
     @State private var luck = 50
     @State private var backstory = ""
+    @State private var persona = Persona()
     @State private var skillsText = ""
     @State private var rpgJob = ""
     @State private var rpgOrigin = ""
@@ -349,6 +356,17 @@ struct CharacterEditorView: View {
                 Section("背景") {
                     TextEditor(text: $backstory).frame(minHeight: 90)
                 }
+
+                Section {
+                    TextField("在意的事，例如：失踪的妹妹", text: $persona.cares, axis: .vertical).lineLimit(1...4)
+                    TextField("底线，例如：不伤害病人", text: $persona.line, axis: .vertical).lineLimit(1...4)
+                    TextField("说话习惯，例如：紧张时会讲冷笑话", text: $persona.voice, axis: .vertical).lineLimit(1...4)
+                    TextField("心事，例如：想找回父亲的怀表", text: $persona.want, axis: .vertical).lineLimit(1...4)
+                } header: {
+                    Text("立场")
+                } footer: {
+                    Text("可以不填，主要给 AI 扮演的同伴用。只有本人和 KP 看得到。每项最多 \(Persona.max) 字。")
+                }
             }
             .navigationTitle(initial == nil ? "新建角色卡" : "编辑角色卡")
             .navigationBarTitleDisplayMode(.inline)
@@ -363,6 +381,7 @@ struct CharacterEditorView: View {
                 if let c = initial {
                     system = c.system; name = c.name; occupation = c.occupation; age = c.age
                     attrs = c.attrs; luck = c.luck; backstory = c.backstory
+                    persona = c.persona ?? Persona()
                     skillsText = RuleSheet.mapText(c.skills)
                 } else {
                     attrs = Chargen.rollAttrs()
@@ -374,6 +393,9 @@ struct CharacterEditorView: View {
 
     private func save() {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        func cut(_ s: String) -> String { String(s.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Persona.max)) }
+        let traits = Persona(cares: cut(persona.cares), line: cut(persona.line), voice: cut(persona.voice), want: cut(persona.want))
+        let stance = traits.isEmpty ? nil : traits
         if (system == .dnd5e || system == .cpred) && initial == nil {
             do {
                 var spec = try RpgChargen.suggest(system, job: rpgJob, origin: rpgOrigin, level: rpgLevel)
@@ -381,11 +403,12 @@ struct CharacterEditorView: View {
                 var ch = RpgChargen.build(spec)
                 ch.age = age
                 ch.backstory = backstory
+                ch.persona = stance
                 onSave(ch)
                 dismiss()
             } catch {
                 var ch = RpgChargen.blank(system, name: trimmed)
-                ch.occupation = rpgJob; ch.age = age; ch.backstory = backstory
+                ch.occupation = rpgJob; ch.age = age; ch.backstory = backstory; ch.persona = stance
                 onSave(ch)
                 dismiss()
             }
@@ -394,7 +417,7 @@ struct CharacterEditorView: View {
         if system == .custom && initial == nil {
             let sheet = ruleBookId.flatMap { app.store.book($0)?.sheet }
             var ch = sheet?.newCard(trimmed) ?? RpgChargen.blank(.custom, name: trimmed)
-            ch.occupation = occupation; ch.age = age; ch.backstory = backstory
+            ch.occupation = occupation; ch.age = age; ch.backstory = backstory; ch.persona = stance
             onSave(ch)
             dismiss()
             return
@@ -404,6 +427,7 @@ struct CharacterEditorView: View {
         ch.occupation = occupation
         ch.age = age
         ch.backstory = backstory
+        ch.persona = stance
         if system == .coc7 {
             ch.attrs = attrs
             ch.luck = luck

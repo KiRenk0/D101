@@ -400,8 +400,7 @@ public class PlayTests : IDisposable
         var g = new RoomGuest(Info(host.RoomSave.Code), fast);
         var errors = new List<string>();
         g.Failed += errors.Add;
-        await Pump.Until(() => host.Joins.Count > 0, "加入请求");
-        Assert.Equal(GuestStatus.Waiting, g.Status);
+        await Pump.Until(() => host.Joins.Count > 0 && g.Status == GuestStatus.Waiting, "加入请求");
         host.Joins[0].Reply(true);
         await Pump.Until(() => g.Status == GuestStatus.Lobby, "选座");
         g.Sit("p2", null);
@@ -1058,7 +1057,7 @@ public class PlayTests : IDisposable
         Assert.Contains("公开消息", specWire);
         Assert.DoesNotMatch("KP内幕|私密给p1|SUMMARY_SECRET|ASSISTANT_SECRET|私密手书|兄长留下的怀表", specWire);
         spec.Act(new SayMsg(Channel.Say, "我想说话"));
-        spec.SetReady(true);
+        spec.SetStance(Stance.Done);
         await Pump.Until(() => specErrors.Count >= 2 && specErrors.All(e => e.Contains("旁观者")), "旁观者操作被拒");
 
         // 远程玩家入座并测试“我说完了”全员准备自动推进
@@ -1073,9 +1072,9 @@ public class PlayTests : IDisposable
         await host.Say("p1", Channel.Action, "我查看门锁", false);
         Assert.Equal(0, kpCalls); // 双真人不自动推进
         await host.SetReady("p1", true);
-        await Pump.Until(() => guest.Ready.Contains("p1"), "同步p1准备状态");
+        await Pump.Until(() => guest.Ready.ContainsKey("p1"), "同步p1准备状态");
         Assert.Equal(0, kpCalls);
-        guest.SetReady(true);
+        guest.SetStance(Stance.Done);
         await Pump.Until(() => kpCalls == 1 && !host.Busy && host.ReadySeats.Count == 0, "全员准备自动推进并清空");
 
         // 房主强制推进也清空准备
@@ -1086,7 +1085,7 @@ public class PlayTests : IDisposable
         Assert.Empty(host.ReadySeats);
 
         // 远程掉线仅移除准备状态，不自动触发推进
-        guest.SetReady(true);
+        guest.SetStance(Stance.Done);
         await Pump.Until(() => host.ReadySeats.Contains("p2"), "p2已准备");
         guest.Dispose();
         await Pump.Until(() => !host.Room.Online("p2"), "p2掉线");

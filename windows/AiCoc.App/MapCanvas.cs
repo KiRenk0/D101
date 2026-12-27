@@ -197,7 +197,10 @@ internal sealed class MapCanvas : ZoomCanvas
         if (look.Current) dc.DrawEllipse(Fade("Mark", 0.35), new Pen(Res("Mark"), 3), mid, radius + 5, radius + 5);
         var edge = new Pen(Res(look.Color), 4) { DashStyle = t.Hidden ? DashStyles.Dash : DashStyles.Solid };
         Brush fill = look.Face is null ? Res("Panel") : new ImageBrush(look.Face) { Stretch = Stretch.UniformToFill };
-        dc.DrawEllipse(fill, edge, mid, radius, radius);
+        // 物件画成方块，和人物一眼分得开
+        if (t.Prop is { } prop) dc.DrawRoundedRectangle(prop.Block == PropBlock.None ? Fade("Panel", 0.7) : fill, edge, new(mid.X - radius, mid.Y - radius, radius * 2, radius * 2), 6, 6);
+        else dc.DrawEllipse(fill, edge, mid, radius, radius);
+        if (t.Light is > 0) dc.DrawEllipse(null, new Pen(Res("Mark"), 2) { DashStyle = DashStyles.Dot }, mid, radius + 3, radius + 3);
         if (look.Face is null)
         {
             var f = MapImages.Text(t.Name[..1], radius * 0.95, Res(look.Color), true);

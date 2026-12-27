@@ -53,6 +53,8 @@ class SpecTest {
     private fun JsonElement.spots(key: String) = opt<List<String>>(key).orEmpty().map(Cell::parse).toSet()
     private fun named(cells: List<Cell>) = out(cells.map { it.toString() })
 
+    private fun camp(x: JsonElement) = com.aicoc.core.data.Campaign("c", memories = x.opt("campaign"))
+
     private fun cell(e: JsonElement): Any? = when {
         e is JsonObject -> SheetData.Merged
         e is JsonNull -> null
@@ -145,6 +147,65 @@ class SpecTest {
         "deskKept" -> out(Desk.kept(x.at("log"), x.int("from")).map { it.seq })
         "deskDrawn" -> out(Desk.drawn(x.at("log"), x.at("table")))
         "deskLimits" -> out(Desk.limits(x.at("lines"), x.at("veils")))
+
+        "journeyClock" -> x.int("hours").let { out("${Journey.clock(it)}，${Journey.span(it)}") }
+        "journeyWay" -> out(Journey.way(x.at("routes"), x.at("from"), x.at("to"))?.map { (r, to) -> "${r.id}→$to" })
+        "journeyHeal" -> Journey.heal(x.at("character"), x.at("status"), x.int("days"), r).let { (set, note) -> obj("set" to out(set), "note" to out(note)) }
+        "journeyState" -> {
+            val s = GameLog.replay(x.at("seats"), x.at("log"))
+            val c = x.at<com.aicoc.core.data.Campaign>("campaign")
+            val saved = Ledger.save(c, s)
+            obj(
+                "hours" to out(s.hours), "here" to out(s.here), "places" to out(s.places.map { it.item.name }),
+                "projects" to out(s.projects.map { "${it.name} ${it.done}/${it.need}" }), "free" to out(listOf(com.aicoc.core.engine.Actions.freeDays(s, "p1"))),
+                "recall" to out(Ledger.recall(s, c)), "time" to out(saved.time),
+                "saved" to out(saved.places.orEmpty().map { it.id } + saved.projects.orEmpty().map { "${it.id} ${it.done}" }),
+            )
+        }
+        "speechOf" -> out(Speech.of(x.at("event"), x.at("seats")))
+        "speechClean" -> out(Speech.clean(x.s))
+        "speechSplit" -> out(Speech.split(x.at("text"), x.int("max", 120)))
+        "speechPitch" -> out(Speech.pitch(x.s))
+
+        "banterAliases" -> out(Banter.aliases(x.s))
+        "banterCalled" -> out(Banter.called(x.at<List<List<String>>>("mates").map { it[0] to it[1] }, x.at("said")))
+        "banterWaiting" -> out(Banter.waiting(x.at("mates"), x.at("speakers"), x.int("count")))
+        "banterSilent" -> out(Banter.silent(x.s))
+        "banterQuiet" -> out(Banter.quiet(x.at("speakers"), x.at("players")))
+        "paceForKp" -> out(x.to<Pace>().forKp())
+
+        "memoryRecall" -> out(Memories.recall(GameLog.replay(x.at("seats"), x.at("log")), camp(x)).map { obj("id" to out(it.memory.id), "vis" to out(it.vis)) })
+        "memoryMerge" -> out(Memories.merge(camp(x).memories, GameLog.replay(x.at("seats"), x.at("log"))).map(Memories::line))
+        "mapLook" -> {
+            val map = x.at<BattleMap>("map")
+            val s = MapState(map, x.at("tokens"), CellSet.encode(map.width, map.height) { false }).look()
+            val all = (0 until map.width * map.height).map { Cell(it % map.width, it / map.width) }
+            obj("visible" to named(all.filter(s::isVisible)), "text" to out(MapRules.describe(s, true)), "public" to out(MapRules.describe(s.public(), false)))
+        }
+        "boost" -> out(GameLog.replay(x.at("seats"), x.at("log")).boosts.values.map { b -> b.text(x.at("system")) { it } })
+        "ledgerState" -> GameLog.replay(x.at("seats"), x.at("log")).copy(branchOf = x.opt("story")).let { s ->
+            val camp = camp(x).copy(consequences = x.opt("consequences"), standings = x.opt("standings"))
+            val saved = Ledger.save(camp, s)
+            obj(
+                "due" to out(s.consequences.filter { Ledger.due(s, it.item) }.map { it.item.id }), "lines" to out(s.standings.map { Ledger.line(it.item) } + s.consequences.map { Ledger.line(it.item) }),
+                "recall" to out(Ledger.recall(s, camp).map { obj("id" to out(Ledger.idOf(it)), "vis" to out(it.vis)) }),
+                "saved" to out(saved.consequences.orEmpty().map { "${it.id}${if (it.done) " done" else ""}" } + saved.standings.orEmpty().map { "${it.id} ${it.level}" }),
+            )
+        }
+        "persona" -> out(x.to<Persona>().describe())
+        "splitScope" -> out(Party.scoped(GameLog.replay(x.at("seats"), x.at("log")), x.at("event"), x.at("by")).vis)
+        "splitState" -> GameLog.replay(x.at("seats"), logForDevice(x.at("log"), x.at("viewer"))).let { s ->
+            obj(
+                "focus" to out(s.focusGroup?.title), "scene" to out(s.scene?.title), "now" to out(s.sceneNow?.title), "together" to out(s.together("p1", "p2")),
+                "stayed" to out(Party.stayed(s.events)), "seqs" to out(s.events.map { it.seq }),
+            )
+        }
+        "rulingState" -> GameLog.replay(emptyList(), logForDevice(x.at("log"), x.at("viewer"))).let { s ->
+            obj(
+                "rulings" to out(s.rulings.map { it.rulingId }), "notes" to out(s.rulingNotes.keys.toList()), "rules" to out(s.houseRules.map { it.text }),
+                "text" to out(s.events.map { Prompts.eventText(it, emptyList()) }),
+            )
+        }
 
         "rollAttrs" -> out(Chargen.rollAttrs(r))
         "rollLuck" -> JsonPrimitive(Chargen.rollLuck(x.jsonPrimitive.int, r))
@@ -287,6 +348,14 @@ class SpecTest {
     @Test fun bag() = matches("bag")
     @Test fun map() = matches("map")
     @Test fun desk() = matches("desk")
+    @Test fun banter() = matches("banter")
+    @Test fun rulings() = matches("rulings")
+    @Test fun split() = matches("split")
+    @Test fun memories() = matches("memories")
+    @Test fun world() = matches("world")
+    @Test fun scene() = matches("scene")
     @Test fun update() = matches("update")
     @Test fun ideas() = matches("ideas")
+    @Test fun journey() = matches("journey")
+    @Test fun speech() = matches("speech")
 }

@@ -18,6 +18,14 @@ public sealed class DeskPanel : SidePanel
     {
         (_t, _host) = (t, t as HostTable);
         View = Pad(_body);
+        _body.Loaded += (_, _) => Ambient.Changed += Redraw;
+        _body.Unloaded += (_, _) => Ambient.Changed -= Redraw;
+    }
+
+    private void Redraw()
+    {
+        _sig = "";
+        if (View.IsVisible) Update(_t.View);
     }
 
     /// <summary>剩余时间，显示期间自己刷新。</summary>
@@ -46,7 +54,22 @@ public sealed class DeskPanel : SidePanel
         if (sig == _sig) return;
         _sig = sig;
         _body.Children.Clear();
-        _body.With(new[] { Vote(s), Timer(), Clocks(s), Tables(s) }.OfType<UIElement>());
+        _body.With(new[] { Split(s), Vote(s), Timer(), Clocks(s), Props(s), HouseRules(s), Tables(s), Sounds() }.OfType<UIElement>());
+    }
+
+    // ---------- 分头行动 ----------
+
+    private Border? Split(GameState s)
+    {
+        if (_host is null || s.Seats.Count(x => x.Character is not null) < 2) return null;
+        if (s.Split is not { } split)
+            return Ui.Panel("分头行动", Ui.Btn("分组", () => PlayDialogs.Split(_host), icon: Icon.PeopleSwap24), Ui.Muted("队伍分开后，各组只看得到自己这边的事。AI 主持也会自己分组和切换。"));
+        return Ui.Panel("分头行动", Ui.Btn("会合", () => Act("split_party", new() { ["action"] = "join" })),
+        [
+            .. split.Groups.Select(g => Ui.Row(Ui.Col(1, Ui.Text(g.Title, 14, true), Ui.Muted(string.Join('、', g.Seats.Select(id => s.Seats.Find(x => x.Id == id)?.DisplayName ?? id)), 12)).Grow(100),
+                g.Id == split.Focus ? Ui.Muted("镜头在这里") : Ui.Btn("切到这组", () => Act("split_party", new() { ["action"] = "focus", ["to"] = g.Id })).Name($"切到{g.Title}"))),
+            Ui.Row(Ui.Btn("重新分组", () => PlayDialogs.Split(_host))),
+        ]);
     }
 
     // ---------- 倒计时 ----------
@@ -74,7 +97,7 @@ public sealed class DeskPanel : SidePanel
                 var c = e.Clock;
                 Task Move(int by) => Act("clock", new() { ["action"] = "advance", ["title"] = c.Id, ["by"] = by });
                 return Ui.Row(new ClockFace(c) { Width = 46, Height = 46 }.Name($"{c.Title} {c.Filled}/{c.Size}"),
-                    Ui.Col(1, Ui.Text(c.Title, 14, true), Ui.Muted($"{c.Filled}/{c.Size}{(c.Full ? "，已满" : "")}{(c.EachRound > 0 ? $"　每轮 +{c.EachRound}" : "")}{(e.Vis.IsKp ? "　仅 KP" : "")}", 12)).Grow(90),
+                    Ui.Col(1, Ui.Text(c.Title, 14, true), Ui.Muted($"{c.Filled}/{c.Size}{(c.Full ? "，已满" : "")}{(c.EachRound > 0 ? $"　每轮 +{c.EachRound}" : "")}{(c.EachScene > 0 ? $"　每换场景 +{c.EachScene}" : "")}{(c.EachDay > 0 ? $"　每天 +{c.EachDay}" : "")}{(e.Vis.IsKp ? "　仅 KP" : "")}", 12)).Grow(90),
                     _host is null ? null : Ui.IconBtn(Icon.Subtract24, $"{c.Title}退一格", () => Move(-1)),
                     _host is null ? null : Ui.IconBtn(Icon.Add24, $"{c.Title}进一格", () => Move(1)),
                     _host is null ? null : Ui.IconBtn(Icon.MoreHorizontal24, $"修改{c.Title}", () => EditClock(e)));
@@ -84,28 +107,86 @@ public sealed class DeskPanel : SidePanel
 
     private async Task NewClock()
     {
-        var (title, size, each, hidden) = ("", 6, 0, _t.IsKp);
+        var (title, size, each, scene, day, hidden) = ("", 6, 0, 0, 0, _t.IsKp);
         await Shell.Current.Dialog("新建进度钟", Ui.Col(12,
             Ui.Field("名称", Ui.Input("", x => title = x, "公开的钟，名称玩家也能看到", 60).Name("进度钟名称")),
-            Ui.Fields(Ui.Field("格数", Ui.Number(size, x => size = x, 2, 24, "格数")), Ui.Field("战斗每轮自动推进", Ui.Number(each, x => each = x, 0, 24, "每轮推进"))),
+            Ui.Fields(Ui.Field("格数", Ui.Number(size, x => size = x, 2, 24, "格数")), Ui.Field("战斗每轮自动推进", Ui.Number(each, x => each = x, 0, 24, "每轮推进")), Ui.Field("每换一次场景自动推进", Ui.Number(scene, x => scene = x, 0, 24, "每换场景推进")), Ui.Field("故事里每天自动推进", Ui.Number(day, x => day = x, 0, 24, "每天推进"))),
             _t.IsKp ? Ui.Check("只有 KP 能看到", hidden, x => hidden = x) : null), "新建",
-            () => Act("clock", new() { ["action"] = "start", ["title"] = title, ["size"] = size, ["each_round"] = each, ["hidden"] = _t.IsKp && hidden }), 440, "取消");
+            () => Act("clock", new() { ["action"] = "start", ["title"] = title, ["size"] = size, ["each_round"] = each, ["each_scene"] = scene, ["each_day"] = day, ["hidden"] = _t.IsKp && hidden }), 440, "取消");
     }
 
     private async Task EditClock(ClockEvent e)
     {
         var c = e.Clock;
-        var (size, each, hidden) = (c.Size, c.EachRound, e.Vis.IsKp);
+        var (size, each, scene, day, hidden) = (c.Size, c.EachRound, c.EachScene, c.EachDay, e.Vis.IsKp);
         Action close = () => { };
         await Shell.Current.Dialog(c.Title, Ui.Col(12,
-            Ui.Fields(Ui.Field("格数", Ui.Number(size, x => size = x, 2, 24, "格数")), Ui.Field("战斗每轮自动推进", Ui.Number(each, x => each = x, 0, 24, "每轮推进"))),
+            Ui.Fields(Ui.Field("格数", Ui.Number(size, x => size = x, 2, 24, "格数")), Ui.Field("战斗每轮自动推进", Ui.Number(each, x => each = x, 0, 24, "每轮推进")), Ui.Field("每换一次场景自动推进", Ui.Number(scene, x => scene = x, 0, 24, "每换场景推进")), Ui.Field("故事里每天自动推进", Ui.Number(day, x => day = x, 0, 24, "每天推进"))),
             _t.IsKp ? Ui.Check("只有 KP 能看到", hidden, x => hidden = x) : null,
             Ui.Row(Ui.Btn("移除这个钟", async () =>
             {
                 await Act("clock", new() { ["action"] = "remove", ["title"] = c.Id });
                 close();
             }, Look.Danger))), "保存",
-            () => Act("clock", new() { ["action"] = "edit", ["title"] = c.Id, ["size"] = size, ["each_round"] = each, ["hidden"] = hidden }), 440, "取消", x => close = x);
+            () => Act("clock", new() { ["action"] = "edit", ["title"] = c.Id, ["size"] = size, ["each_round"] = each, ["each_scene"] = scene, ["each_day"] = day, ["hidden"] = hidden }), 440, "取消", x => close = x);
+    }
+
+    // ---------- 眼前的物件 ----------
+
+    private Border? Props(GameState s)
+    {
+        // 共用屏幕时只列大家都看得到的
+        var here = s.Props.Where(p => p.Prop.Place == (s.SceneNow?.Title ?? "") && (!_t.Shared || p.Vis.IsPublic)).ToList();
+        if (here.Count == 0 && (_host is null || !_t.IsKp)) return null;
+        return Ui.Panel("眼前的物件", _host is null || !_t.IsKp ? null : Ui.Btn("添加", () => PlayDialogs.EditProp(_host, null, onMap: false), icon: Icon.Add24).Name("添加物件"),
+        [
+            here.Count > 0 ? null : Ui.Muted("不用地图时，把能动手的东西记在这里，例如拉下的电闸、翻倒的推车。"),
+            .. here.Select(p => Ui.Row(Ui.Text($"{p.Prop.Name}{(p.Prop.State.Length > 0 ? $"：{p.Prop.State}" : "")}{(p.Vis.IsKp ? "（玩家还没发现）" : "")}", 14).Grow(120),
+                _host is null || !_t.IsKp ? null : Ui.IconBtn(Icon.Edit24, $"修改{p.Prop.Name}", () => PlayDialogs.EditProp(_host, null, onMap: false, p)),
+                _host is null || !_t.IsKp ? null : Ui.IconBtn(Icon.Delete24, $"移除{p.Prop.Name}", () => Act("prop", new() { ["name"] = p.Prop.Id, ["remove"] = true })))),
+        ]);
+    }
+
+    // ---------- 环境声 ----------
+
+    private static Border Sounds()
+    {
+        var files = Ambient.Files;
+        void Remove(SoundFile f)
+        {
+            if (Ambient.Playing == f.Path) Ambient.Stop();
+            Ambient.Save([.. Ambient.Files.Where(x => x.Path != f.Path)]);
+        }
+        return Ui.Panel("环境声", Ui.Btn("添加", () =>
+        {
+            var picked = Ui.PickFiles("选择声音文件", [".mp3", ".wav", ".wma", ".m4a"], multiple: true);
+            if (picked.Length > 0) Ambient.Save([.. Ambient.Files, .. picked.Where(p => Ambient.Files.All(x => x.Path != p)).Select(p => new SoundFile(Path.GetFileNameWithoutExtension(p), p))]);
+            return Task.CompletedTask;
+        }, icon: Icon.Add24).Name("添加环境声"),
+        [
+            files.Count > 0 ? null : Ui.Muted("可以放自己的雨声、酒馆声，循环播放。只在这台电脑上响，不会发给别人。"),
+            .. files.Select(f => Ui.Row(Ui.Text(f.Name, 14, Ambient.Playing == f.Path).Grow(120),
+                Ambient.Playing == f.Path ? Ui.Btn("停下", Ambient.Stop).Name($"停下{f.Name}") : Ui.Btn("播放", () => Ambient.Play(f)).Name($"播放{f.Name}"),
+                Ui.IconBtn(Icon.Delete24, $"移除{f.Name}", () =>
+                {
+                    Remove(f);
+                    return Task.CompletedTask;
+                }))),
+        ]);
+    }
+
+    // ---------- 桌规 ----------
+
+    private Border? HouseRules(GameState s)
+    {
+        if (s.HouseRules.Count == 0 && _host is null) return null;
+        return Ui.Panel("桌规", _host is null ? null : Ui.Btn("添加", () => PlayDialogs.HouseRule(_host, null), icon: Icon.Add24).Name("添加桌规"),
+        [
+            s.HouseRules.Count > 0 ? null : Ui.Muted("临时裁定过的事可以记在这里，以后照同样的办法处理。"),
+            .. s.HouseRules.Select(r => Ui.Row(Ui.Text(r.Text, 14).Grow(120),
+                _host is null ? null : Ui.IconBtn(Icon.Edit24, $"修改桌规：{r.Text}", () => PlayDialogs.HouseRule(_host, r)),
+                _host is null ? null : Ui.IconBtn(Icon.Delete24, $"删掉桌规：{r.Text}", () => Act("house_rule", new() { ["id"] = r.RuleId, ["remove"] = true })))),
+        ]);
     }
 
     // ---------- 随机表与牌堆 ----------

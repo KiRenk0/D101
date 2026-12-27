@@ -11,6 +11,8 @@ import kotlinx.serialization.Serializable
  * @param sight 视野格数；为空表示不限
  * @param speed 每轮移动距离，为空时按规则计算
  * @param moved turn 那一回合里已经走了几格
+ * @param prop 不为空时是一件东西，不是人物
+ * @param light 带着光源，照亮几格远
  */
 @Serializable
 data class MapToken(
@@ -25,6 +27,8 @@ data class MapToken(
     val speed: Double? = null,
     @EncodeDefault(EncodeDefault.Mode.NEVER) val moved: Int = 0,
     val turn: String? = null,
+    val prop: MapProp? = null,
+    val light: Int? = null,
 ) {
     val at: Cell get() = Cell(x, y)
     val side: Int get() = size ?: 1
@@ -92,14 +96,37 @@ data class MapState(
     fun isVisible(c: Cell): Boolean = CellSet.has(visible, map.width, c.x, c.y)
     fun token(id: String): MapToken? = tokens.find { it.id == id }
 
+    /**
+     * 算上物件的网格：挡路的当作障碍，挡视线的当作实心。
+     * @param except 正在移动的那件东西自己不算
+     */
+    fun grid(except: String? = null): MapGrid {
+        val block = tokens.filter { it.id != except && it.prop != null && it.prop.block != PropBlock.None }
+        if (block.isEmpty()) return MapGrid(map)
+        val rows = map.rows.map { it.toCharArray() }
+        for (t in block) for (c in t.cells) {
+            if (c.x !in 0 until map.width || c.y !in 0 until map.height || rows[c.y][c.x] == BattleMap.SOLID || rows[c.y][c.x] == BattleMap.UNKNOWN) continue
+            rows[c.y][c.x] = if (t.prop!!.block == PropBlock.Sight) BattleMap.SOLID else BattleMap.OBSTACLE
+        }
+        return MapGrid(map.copy(rows = rows.map { String(it) }))
+    }
+
     /** 按迷雾方式重新计算已探索和看得见的格子。via 为刚走过的格子，沿途看到的也算探索过。 */
     fun look(walker: MapToken? = null, via: List<Cell> = emptyList()): MapState {
         if (map.fog == FogMode.Off) return copy(explored = "", visible = "")
         if (map.fog == FogMode.Manual) return copy(visible = explored)
-        val grid = MapGrid(map)
-        val now = tokens.filter { it.seatId != null }.flatMapTo(HashSet()) { grid.view(it.at, it.side, it.sight) }
+        val grid = grid()
+        val lit = if (map.dark) tokens.filter { (it.light ?: 0) > 0 }.flatMapTo(HashSet()) { grid.view(it.at, it.side, it.light) } else null
+        // 走动的人带着光源时，沿途照亮的也算
+        fun eyes(t: MapToken, at: Cell): List<Cell> {
+            val all = grid.view(at, t.side, t.sight)
+            if (lit == null) return all
+            val own = if ((t.light ?: 0) > 0 && at != t.at) grid.view(at, t.side, t.light).toSet() else emptySet()
+            return all.filter { it in lit || it in own || MapGrid.distance(at, it, t.side) <= 1 }
+        }
+        val now = tokens.filter { it.seatId != null }.flatMapTo(HashSet()) { eyes(it, it.at) }
         val seen = HashSet(now)
-        if (walker != null) for (c in via) seen += grid.view(c, walker.side, walker.sight)
+        if (walker != null) for (c in via) seen += eyes(walker, c)
         return copy(
             visible = CellSet.encode(map.width, map.height) { it in now },
             explored = CellSet.encode(map.width, map.height) { it in seen || isExplored(it) },

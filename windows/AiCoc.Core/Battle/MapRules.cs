@@ -36,16 +36,20 @@ public static class MapRules
     public static string Describe(MapState s, bool kp)
     {
         var m = s.Map;
-        var grid = new MapGrid(m);
+        var grid = s.Grid();
+        var (props, people) = (s.Tokens.Where(t => t.Prop is not null).ToList(), s.Tokens.Where(t => t.Prop is null).ToList());
         var lines = new List<string>
         {
             $"地图《{m.Title}》：{m.Width}×{m.Height} 格，每格 {Backpack.Number(m.CellSize)} {(m.Unit.Length > 0 ? m.Unit : "格")}，左上角 A1，右下角 {new Cell(m.Width - 1, m.Height - 1)}",
         };
         if (m.Areas.Count > 0) lines.Add($"区域：{string.Join('；', m.Areas.Select(a => $"{a.Name} {a.From}–{a.To}"))}");
-        if (s.Tokens.Count > 0)
-            lines.Add($"棋子：{string.Join('；', s.Tokens.Take(30).Select(t => $"{t.Name} {t.At}{(t.Side > 1 ? $"（占 {t.Side}×{t.Side}）" : "")}{(kp && t.Hidden ? "（隐藏）" : "")}"))}");
+        if (m.Dark) lines.Add("一片漆黑，只有光源照到的地方和身边一格看得清");
+        if (people.Count > 0)
+            lines.Add($"棋子：{string.Join('；', people.Take(30).Select(t => $"{t.Name} {t.At}{(t.Side > 1 ? $"（占 {t.Side}×{t.Side}）" : "")}{(t.Light is > 0 ? $"（光照 {t.Light} 格）" : "")}{(kp && t.Hidden ? "（隐藏）" : "")}"))}");
+        if (props.Count > 0)
+            lines.Add($"物件：{string.Join('；', props.Take(30).Select(t => $"{t.Name} {t.At}{(PropText(t) is { Length: > 0 } x ? $"（{x}）" : "")}{(kp && t.Hidden ? "（玩家还没发现）" : "")}"))}");
         // 只列角色与其他棋子的距离，全部两两列出太长
-        var pairs = s.Tokens.Where(t => t.SeatId is not null).SelectMany(a => s.Tokens.Where(b => b.SeatId is null).Select(b => (a, b)))
+        var pairs = people.Where(t => t.SeatId is not null).SelectMany(a => people.Where(b => b.SeatId is null).Select(b => (a, b)))
             .OrderBy(p => MapGrid.Distance(p.a.At, p.b.At, p.a.Side, p.b.Side)).Take(12)
             .Select(p => $"{p.a.Name}–{p.b.Name} {Length(m, MapGrid.Distance(p.a.At, p.b.At, p.a.Side, p.b.Side))}{(Sees(grid, p.a, p.b) ? "" : "，视线被挡")}").ToList();
         if (pairs.Count > 0) lines.Add($"距离：{string.Join('；', pairs)}");
@@ -54,6 +58,9 @@ public static class MapRules
         if (m.Labels.Count > 0) lines.Add($"标注：{string.Join('；', m.Labels.Take(30).Select(l => $"{new Cell(l.X, l.Y)} {l.Text}{(kp && l.Secret ? "（仅KP）" : "")}"))}");
         return string.Join('\n', lines);
     }
+
+    /// <summary>物件的状态、挡不挡路和光照</summary>
+    public static string PropText(MapToken t) => string.Join('，', new[] { t.Prop?.State ?? "", t.Prop?.Block switch { PropBlock.Move => "挡路", PropBlock.Sight => "挡住路和视线", _ => "" }, t.Light is > 0 ? $"照亮 {t.Light} 格" : "" }.Where(x => x.Length > 0));
 
     public static bool Sees(MapGrid grid, MapToken a, MapToken b) => a.Cells.Where(grid.Inside).Any(x => b.Cells.Where(grid.Inside).Any(y => grid.Sees(x, y)));
 

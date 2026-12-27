@@ -39,19 +39,34 @@ public struct Prefs: Codable, Equatable, Sendable {
     public var uiFont: String
     public var textFont: String
     public var autoUpdate: Bool
+    /// 朗读主持人和 AI 角色的话
+    public var read: Bool
+    /// 语速，-5 到 5
+    public var readRate: Int
+    /// 朗读和环境声的音量，0 到 100
+    public var readVolume: Int
+    public var soundVolume: Int
+    /// 系统语音的编号；空表示自动选中文语音。各平台写法不同，找不到时自动选
+    public var readVoice: String
+    /// 减弱动效：掷骰直接显示结果
+    public var calm: Bool
 
     public init(
         theme: ThemeName = .archive, mode: ThemeMode = .auto, scale: Double = 1.0,
         manualRoll: Bool = true, autoMates: Bool = true, models: [String: String] = [:],
-        uiFont: String = "", textFont: String = "", autoUpdate: Bool = true
+        uiFont: String = "", textFont: String = "", autoUpdate: Bool = true,
+        read: Bool = false, readRate: Int = 0, readVolume: Int = 80, soundVolume: Int = 40, readVoice: String = "", calm: Bool = false
     ) {
         self.theme = theme; self.mode = mode; self.scale = scale; self.manualRoll = manualRoll
         self.autoMates = autoMates; self.models = models; self.uiFont = uiFont
         self.textFont = textFont; self.autoUpdate = autoUpdate
+        self.read = read; self.readRate = readRate; self.readVolume = readVolume
+        self.soundVolume = soundVolume; self.readVoice = readVoice; self.calm = calm
     }
 
     enum CodingKeys: String, CodingKey {
         case theme, mode, scale, manualRoll, autoMates, models, uiFont, textFont, autoUpdate
+        case read, readRate, readVolume, soundVolume, readVoice, calm
     }
 
     public init(from decoder: Decoder) throws {
@@ -65,6 +80,12 @@ public struct Prefs: Codable, Equatable, Sendable {
         uiFont = try c.decodeIfPresent(String.self, forKey: .uiFont) ?? ""
         textFont = try c.decodeIfPresent(String.self, forKey: .textFont) ?? ""
         autoUpdate = try c.decodeIfPresent(Bool.self, forKey: .autoUpdate) ?? true
+        read = try c.decodeIfPresent(Bool.self, forKey: .read) ?? false
+        readRate = try c.decodeIfPresent(Int.self, forKey: .readRate) ?? 0
+        readVolume = try c.decodeIfPresent(Int.self, forKey: .readVolume) ?? 80
+        soundVolume = try c.decodeIfPresent(Int.self, forKey: .soundVolume) ?? 40
+        readVoice = try c.decodeIfPresent(String.self, forKey: .readVoice) ?? ""
+        calm = try c.decodeIfPresent(Bool.self, forKey: .calm) ?? false
     }
 }
 
@@ -76,10 +97,14 @@ public struct Unsent: Codable, Equatable, Sendable {
     public var npc: String
     public var secret: Bool
     public var room: String?
+    /// 只说给这些座位听
+    public var whisper: [String]?
+    /// 纸条选择时各座位的角色，防止座位换卡之后误发。
+    public var whisperCards: [String: String]?
 
-    public init(text: String, seat: String = "", mode: Channel? = nil, to: String = "public", npc: String = "", secret: Bool = false, room: String? = nil) {
+    public init(text: String, seat: String = "", mode: Channel? = nil, to: String = "public", npc: String = "", secret: Bool = false, room: String? = nil, whisper: [String]? = nil) {
         self.text = text; self.seat = seat; self.mode = mode; self.to = to
-        self.npc = npc; self.secret = secret; self.room = room
+        self.npc = npc; self.secret = secret; self.room = room; self.whisper = whisper
     }
 }
 
@@ -222,7 +247,10 @@ public protocol GameTable: AnyObject {
     var defaultCheck: CheckExtra? { get }
     var mine: [String] { get }
     var isSpectator: Bool { get }
-    var readySeats: [String] { get }
+    /// 各座位的表态：说完了、让过、还要补充
+    var stances: [String: Stance] { get }
+    /// 谁喊了“等等”；没有时为空
+    var holder: String? { get }
     var readyTargets: [String] { get }
     var busy: Bool { get }
     var offline: Bool { get }
@@ -236,10 +264,38 @@ public protocol GameTable: AnyObject {
 
     func pinnedSkills(characterId: String) -> [String]
     func togglePin(characterId: String, skill: String)
-    func setReady(seatId: String, ready: Bool) async throws
-    func say(seatId: String, channel: Channel, text: String, secret: Bool) async throws
+    /// 表态；stance 为空表示收回
+    func setStance(seatId: String, stance: Stance?) async throws
+    /// 喊“等等”，或者收回后继续
+    func hold(seatId: String, on: Bool) async throws
+    /// 请主持人问问某人。不显示是谁提的
+    func invite(seatId: String) async throws
+    /// 回答主持人的裁定；helper 是想请谁帮忙，座位编号
+    func answerRuling(seatId: String, rulingId: String, choice: RulingChoice, helper: String?) async throws
+    /// 本机可以请求行动灵感
+    var canPonder: Bool { get }
+    /// 正在为本机的座位想，不占用整桌
+    var pondering: Bool { get }
+    /// 该座位当前可用的行动灵感。局面有新变化后自动作废
+    func ideasFor(_ seatId: String) -> [String]
+    func ponder(seatId: String) async throws
+    func stopPondering()
+    func clearIdeas()
+    /// to 不为空时只说给这些座位听
+    func say(seatId: String, channel: Channel, text: String, secret: Bool, to: [String]?) async throws
+    /// 把只有自己这边知道的一条内容告诉大家
+    func share(seatId: String, eventId: String) async throws
+    /// 核对共同回忆，含义同 remember 动作
+    func memory(seatId: String, _ m: MemoryMsg) async throws
+    /// 在据点存取自己的物品
+    func baseItem(seatId: String, _ m: BaseMsg) async throws
+    /// 休整时找一名 AI 同伴聊天，不推进剧情
+    func talk(seatId: String, mateId: String, text: String) async throws
+    /// 谁都可以看的内容，给摊在桌上的公共屏幕用
+    func publicView() -> TableView
     func check(seatId: String, skill: String, extra: CheckExtra?) async throws
-    func roll(expr: String) async throws
+    /// seatId 为谁掷的；空表示由本机第一个座位掷
+    func roll(expr: String, seatId: String?) async throws
     func push(checkId: String, how: String) async throws
     func advance() async throws
     /// 整理物品，含义同 move_item 动作。add、discard 和改名改数量只有房主能用。
@@ -269,6 +325,20 @@ public protocol GameTable: AnyObject {
 extension GameTable {
     public var isKp: Bool { mine.contains(Seat.kp) }
     public var settleKey: String { view.log.first?.id ?? "" }
+    /// 几个人共用这台设备，私密内容要由本人点开
+    public var shared: Bool { !isKp && mine.count > 1 }
+    public func say(seatId: String, channel: Channel, text: String, secret: Bool) async throws {
+        try await say(seatId: seatId, channel: channel, text: text, secret: secret, to: nil)
+    }
+    public func roll(expr: String) async throws { try await roll(expr: expr, seatId: nil) }
+    /// “上次讲到”按谁的视角。共用屏幕时只回顾大家都知道的。
+    public var recapViewer: String {
+        if isKp { return Seat.kp }
+        return mine.count == 1 ? mine[0] : Seat.spectator
+    }
+    /// 不用再等的座位：说完了或让过
+    public var readySeats: [String] { stances.filter { $0.value != .more }.map(\.key).sorted() }
+    public func setReady(seatId: String, ready: Bool) async throws { try await setStance(seatId: seatId, stance: ready ? .done : nil) }
 }
 
 /// 本机主持的一局（AI 或真人 KP）。
@@ -296,10 +366,26 @@ public final class HostTable: ObservableObject, GameTable, Gates {
     private var working = false
     private var retryAction: (() async throws -> Void)?
     private var lastModel: String?
-    private var ponderTask: Task<String, Error>?
-    private var ideasNow: (seatId: String, lastSeq: Int, items: [String])?
+    /// 每个座位各想各的，互不影响
+    private var ponders: [String: Task<String, Error>] = [:]
+    private var ideas: [String: (lastSeq: Int, items: [String])] = [:]
+    /// 每名加入者这次开桌已经请求了几次
+    private var asked: [String: Int] = [:]
     private var pendingUsage: [(String, LlmProfile, TokenUsage)] = []
-    private var readySet: [String] = []
+    public private(set) var stances: [String: Stance] = [:]
+    public private(set) var holder: String?
+    private var invited = Set<String>()
+    /// 正在推进剧情，可以被“等等”打断。助理答话等不算
+    private var advancing = false
+    /// 这一轮因“等等”而停下，还没接着讲
+    private var cut = false
+    /// 停稳后要做什么：回应刚插进来的话，或接着讲
+    private var said: Channel?
+    private var goOn = false
+    /// 已经结算、还没来得及告诉主持人的事
+    private var carry = ""
+    /// 正在先结算的事，如照做后的掷骰
+    private var settling: Task<String, Error>?
     /// 选票只在内存里，结束前谁也看不到
     private var votes: [String: Int] = [:]
     private var votesOf = ""
@@ -346,9 +432,10 @@ public final class HostTable: ObservableObject, GameTable, Gates {
             rng: rng,
             onChanged: { [weak self] in self?.bump(logChanged: true) },
             onDraft: { [weak self] d in
-                self?.draft = d
-                self?.roomHost?.draftChanged(d)
-                self?.bump(logChanged: false)
+                guard let self else { return }
+                self.draft = self.canShow(d) ? d : nil
+                self.roomHost?.draftChanged(d)
+                self.bump(logChanged: false)
             },
             onProgress: { [weak self] p in
                 guard let self else { return }
@@ -360,7 +447,10 @@ public final class HostTable: ObservableObject, GameTable, Gates {
             system: game.system,
             campaignContext: campaign?.toContext() ?? "",
             picture: { [weak self] s in await self?.services.drawPicture?(s) },
-            safety: game.limits
+            safety: game.limits,
+            pace: game.pace,
+            campaign: campaign,
+            story: game.story
         ))
     }
 
@@ -369,7 +459,20 @@ public final class HostTable: ObservableObject, GameTable, Gates {
         let mod = game.moduleId.flatMap { services.store.book($0) }
         let books = game.bookIds.compactMap { services.store.book($0) }
         let camp = game.campaignId.flatMap { services.store.campaign($0) }
-        return HostTable(services: services, game: game, library: Library(module: mod, books: books, tables: (game.tableIds ?? []).compactMap { services.store.table($0) }), log: services.store.log(gameId), campaign: camp)
+        var log = services.store.log(gameId)
+        // 真人主持没有 AI 开场回合，需要在第一次操作前就接上战役。
+        let humanKp = game.seats.first { $0.id == Seat.kp }?.control == .local
+        if let camp, !log.isEmpty || humanKp {
+            var state = GameLog.replay(base: game.seats, log: log)
+            if let story = game.story { state.story = story }
+            let missing = Memories.recall(state, camp) + Ledger.recall(state, camp)
+            if !missing.isEmpty {
+                // 这里不经过 Session，可见范围要自己收窄
+                let scoped = missing.map { Party.scoped(state, $0, by: Seat.kp) }
+                log += try services.store.append(gameId, items: scoped, by: Seat.kp)
+            }
+        }
+        return HostTable(services: services, game: game, library: Library(module: mod, books: books, tables: (game.tableIds ?? []).compactMap { services.store.table($0) }), log: log, campaign: camp)
     }
 
     private func syncBeacon() {
@@ -447,9 +550,19 @@ public final class HostTable: ObservableObject, GameTable, Gates {
     public var gates: [GateInfo] { waiting.map(\.0) }
     public var mine: [String] { session.state.seats.filter { $0.control == .local }.map(\.id) }
     public var isSpectator: Bool { false }
-    public var readySeats: [String] { readySet }
-    public var readyTargets: [String] {
-        session.state.investigators.filter { $0.control != .ai }.map(\.id)
+    /// 分头行动或私下说话时，本机看不到的草稿不显示；共用屏幕时只要有一人不该看就不显示。
+    private func canShow(_ d: Draft?) -> Bool {
+        guard let to = d?.to, !isKp else { return true }
+        let here = mine
+        return !here.isEmpty && here.allSatisfy { to.contains($0) }
+    }
+
+    private func inFocus(_ seatId: String) -> Bool { session.state.focusGroup?.seats.contains(seatId) ?? true }
+    /// 这一轮要等的人；分头行动时只等镜头所在的那组
+    public var readyTargets: [String] { present.filter { inFocus($0) } }
+    /// 在座的真人玩家。掉线的不算，免得卡住整桌。
+    private var present: [String] {
+        session.state.investigators.filter { $0.control != .ai && ($0.control != .remote || roomOnline($0.id)) }.map(\.id)
     }
     public var busy: Bool { working || session.busy }
     public var offline: Bool { false }
@@ -517,21 +630,70 @@ public final class HostTable: ObservableObject, GameTable, Gates {
         bump(logChanged: false)
     }
 
-    public func setReady(seatId: String, ready: Bool) async throws {
-        if seatId == Seat.spectator || seatId == Seat.kp { throw CocError("不能为该座位切换准备状态") }
-        if ready {
-            if !readySet.contains(seatId) { readySet.append(seatId) }
-        } else {
-            readySet.removeAll { $0 == seatId }
+    private func clearStances() {
+        if stances.isEmpty { return }
+        stances.removeAll()
+        roomHost?.readyChanged(stances)
+    }
+
+    /// 有人离开或掉线后，去掉他的表态和“等等”。
+    private func pruneStances() {
+        let valid = Set(readyTargets)
+        let kept = stances.filter { valid.contains($0.key) }
+        if kept.count != stances.count {
+            stances = kept
+            roomHost?.readyChanged(kept)
         }
-        roomHost?.readyChanged(readySet)
-        bump(logChanged: false)
+        if let h = holder, !valid.contains(h) { setHolder(nil) }
+    }
+
+    public func setStance(seatId: String, stance: Stance?) async throws {
+        if seatId == Seat.spectator || seatId == Seat.kp { throw CocError("不能为该座位切换准备状态") }
+        if stances[seatId] != stance {
+            stances[seatId] = stance
+            roomHost?.readyChanged(stances)
+            bump(logChanged: false)
+        }
         if aiKp && !busy && !session.state.paused {
             let targets = readyTargets
-            if targets.count >= 2 && targets.allSatisfy({ readySet.contains($0) }) {
-                try await runTurnLoop()
-            }
+            let ready = Set(readySeats)
+            if targets.count >= 2 && targets.allSatisfy({ ready.contains($0) }) { try await run() }
         }
+    }
+
+    // MARK: - 插话
+
+    private func setHolder(_ seatId: String?) {
+        if holder == seatId { return }
+        holder = seatId
+        roomHost?.deskChanged(.held(seatId: seatId))
+        bump(logChanged: false)
+    }
+
+    private func nameOf(_ seatId: String) -> String { session.state.seat(seatId)?.displayName ?? "" }
+
+    /// AI 主持时在下一个还没结算的动作前停下；真人主持时只是举手示意。
+    public func hold(seatId: String, on: Bool) async throws {
+        if on {
+            if !readyTargets.contains(seatId) { throw CocError("只有在座的真人玩家可以插话") }
+            if let other = holder, other != seatId { throw CocError("\(nameOf(other))已经喊了“等等”，先听完再说") }
+            setHolder(seatId)
+            if aiKp && advancing { session.hold() }
+            return
+        }
+        // KP 可以替人收回，免得有人离开后卡住
+        guard let current = holder, current == seatId || seatId == Seat.kp else { return }
+        setHolder(nil)
+        if advancing {
+            goOn = true
+        } else if cut && aiKp && !busy && !session.state.paused {
+            try await run(note: Self.goOnNote)
+        }
+    }
+
+    public func invite(seatId: String) async throws {
+        if !readyTargets.contains(seatId) { throw CocError("只能请主持人问在座的真人玩家") }
+        invited.insert(seatId)
     }
 
     // MARK: - Gates
@@ -572,15 +734,22 @@ public final class HostTable: ObservableObject, GameTable, Gates {
     // MARK: - 回合控制
     private var aiKp: Bool { session.state.seat(Seat.kp)?.control == .ai }
     private var autoRun: Bool {
-        aiKp && !busy && !session.state.paused && session.state.investigators.filter { $0.control != .ai }.count == 1
+        aiKp && !busy && !session.state.paused && session.state.investigators.filter { $0.control != .ai && inFocus($0.id) }.count == 1
     }
 
-    public var mates: [Seat] {
+    /// 目前能行动的 AI 调查员；分头行动时只算镜头所在的那组
+    public var mates: [Seat] { allMates.filter { inFocus($0.id) } }
+    private var allMates: [Seat] {
         let st = session.state
         return st.investigators.filter { seat in
             guard seat.control == .ai, let s = st.status[seat.id] else { return false }
             return s.life == .ok && s.sanity != .permanent
         }
+    }
+
+    /// 只请这一位行动，主持人等玩家说话再继续。
+    public func mateTurn(seatId: String) async throws {
+        try await work { [self] in try await self.session.playerTurn(seatId: seatId) }
     }
 
     public func currentCombatAiMate(_ s: GameState) -> Seat? {
@@ -590,12 +759,14 @@ public final class HostTable: ObservableObject, GameTable, Gates {
         return mates.first(where: { $0.id == sid })
     }
 
-    /// - Parameter aside: 不推进剧情的事，暂停时也可以用
-    private func work(aside: Bool = false, _ body: @escaping () async throws -> Void) async throws {
+    /// - Parameters:
+    ///   - aside: 不推进剧情的事，暂停时也可以用
+    ///   - keepReady: 不算新的一轮，保留各人的表态
+    ///   - retry: 出错后点“重试”时做什么；空表示原样再做一遍
+    private func work(aside: Bool = false, keepReady: Bool = false, retry: (() async throws -> Void)? = nil, _ body: @escaping () async throws -> Void) async throws {
         if busy { throw CocError("上一轮还在进行中") }
         if session.state.paused && !aside { throw CocError("现在是暂停状态，点“继续”后再往下玩") }
-        readySet.removeAll()
-        roomHost?.readyChanged([])
+        if !keepReady { clearStances() }
         working = true
         lastError = nil
         retryAction = nil
@@ -610,6 +781,12 @@ public final class HostTable: ObservableObject, GameTable, Gates {
             bump(logChanged: false)
             onTurnFinished?(game.title)
         }
+        let again: () async throws -> Void
+        if let retry {
+            again = retry
+        } else {
+            again = { [weak self] in try await self?.work(aside: aside, keepReady: keepReady, body) }
+        }
         do {
             for r in [TurnRole.kp, .player, .summary, .vision] {
                 let p = try services.profileFor(r, game: game)
@@ -619,66 +796,228 @@ public final class HostTable: ObservableObject, GameTable, Gates {
         } catch let e as LlmError {
             if e.kind != .aborted {
                 lastError = TurnError(message: e.message, model: lastModel)
-                retryAction = { [weak self] in try await self?.work(aside: aside, body) }
+                retryAction = again
             }
             throw e
         } catch let e as CocError {
             lastError = TurnError(message: e.message, model: lastModel)
-            retryAction = { [weak self] in try await self?.work(aside: aside, body) }
+            retryAction = again
             throw e
         }
     }
 
-    private func runTurnLoop(ooc: Bool = false) async throws {
-        try await work { [self] in
-            var acted = Set<String>()
-            if !ooc && self.services.prefs.autoMates {
-                let msgs = self.session.state.events.compactMap { e -> (Int, String)? in
-                    if case .message = e.kind { return (e.seq, e.by) }
-                    return nil
-                }
-                let lastKp = msgs.last(where: { $0.1 == Seat.kp })?.0 ?? 0
-                let spoke = Set(msgs.filter { $0.0 > lastKp }.map(\.1))
-                if self.session.state.combat == nil {
-                    if lastKp > 0 && !spoke.isEmpty {
-                        for m in self.mates where !spoke.contains(m.id) {
-                            try await self.session.playerTurn(seatId: m.id)
-                        }
-                    }
-                } else if let first = self.currentCombatAiMate(self.session.state), !spoke.contains(first.id) {
-                    acted.insert(first.id)
-                    try await self.session.playerTurn(seatId: first.id)
-                }
-            }
-            let hint = ooc ? "请简短回答玩家刚才的场外问题，不要推进剧情，不要剧透。" : nil
-            if try await self.session.kpTurn(hint: hint) {
-                self.noticeText = "这段叙述因为长度上限被截断，可以在设置里调大“最大输出”"
-            }
-            // KP 可能刚刚开战。开战前说过话的队友，轮到时仍要行动。
-            if ooc || self.session.state.combat == nil { return }
-            let limit = self.mates.count
-            for _ in 0..<limit {
-                guard self.services.prefs.autoMates, let next = self.currentCombatAiMate(self.session.state) else { break }
-                if !acted.insert(next.id).inserted { break }
-                try await self.session.playerTurn(seatId: next.id)
-                if try await self.session.kpTurn() {
-                    self.noticeText = "这段叙述因为长度上限被截断，可以在设置里调大“最大输出”"
-                }
-            }
-            if self.session.hitCombatStepLimit { self.noticeText = "本次战斗结算已到工具调用步数上限。已完成的操作已保存，可点“KP 继续”接着结算。" }
+    private static let goOnNote = "刚才停了一下，现在从停下的地方接着讲。不要重复已经写过的内容，已经掷出的骰子照旧算数。"
+    private var stopped: Bool { holder != nil || session.held }
+
+    /// 全部发言者，按先后排列
+    private func speakers(_ events: [GameEvent]) -> [String] {
+        events.compactMap { e -> String? in
+            if case .message = e.kind { return e.by }
+            return nil
         }
     }
 
-    public func say(seatId: String, channel: Channel, text: String, secret: Bool) async throws {
+    /// 这一轮要提醒主持人的事：谁让过、该给谁机会。
+    private func reminders() -> String {
+        let players = readyTargets
+        let passed = players.filter { stances[$0] == .pass }
+        let quiet = players.count > 1 ? Banter.quiet(speakers(session.state.events), players: players) : []
+        let ask = players.filter { !passed.contains($0) && (invited.contains($0) || quiet.contains($0)) }
+        func names(_ ids: [String]) -> String { ids.map { nameOf($0) }.joined(separator: "、") }
+        var out: [String] = []
+        if let here = session.state.focusGroup, Party.stayed(session.state.events) >= 3, present.contains(where: { !here.seats.contains($0) }) {
+            out.append("镜头在这一组停得有点久了，把眼前这一小段收住，然后用 split_party focus 切到另一组。")
+        }
+        if !passed.isEmpty { out.append("\(names(passed))这轮选择让过，不必追问，也不要替角色做决定。") }
+        if !ask.isEmpty { out.append("找机会自然地让\(names(ask))参与进来，例如让某个人物看向或问到对应的角色。不要催促，也不要提到有人这样要求。") }
+        return out.joined(separator: "\n")
+    }
+
+    /// AI KP 推进。有人喊“等等”时中途停下，插话的人说完后接着讲。
+    /// - Parameter before: 先结算的事，结果附在给主持人的提醒里。出错重试时不会再做一遍
+    private func run(ooc: Bool = false, note: String = "", onlyCalled: Bool = false, before: (() async throws -> String)? = nil) async throws {
+        let told = ooc ? "" : [carry, note, reminders()].filter { !$0.isEmpty }.joined(separator: "\n")
+        if !busy && !session.state.paused {
+            invited.removeAll()
+            cut = false
+            said = nil
+            goOn = false
+            setHolder(nil)
+        }
+        try await go(Plan(ooc: ooc, note: told, onlyCalled: onlyCalled, before: before))
+    }
+
+    /// 一轮要做的事。重试时沿用同一份，已经结算过的不会再做。
+    @MainActor
+    private final class Plan {
+        let ooc: Bool
+        var note: String
+        let onlyCalled: Bool
+        var before: (() async throws -> String)?
+
+        init(ooc: Bool, note: String, onlyCalled: Bool, before: (() async throws -> String)?) {
+            self.ooc = ooc; self.note = note; self.onlyCalled = onlyCalled; self.before = before
+        }
+    }
+
+    /// 重试也走这里，期间喊“等等”一样能接续。
+    private func go(_ plan: Plan) async throws {
+        try await work(retry: { [weak self] in try await self?.go(plan) }) { [self] in try await self.once(plan) }
+        if let channel = said {
+            try await interjected(channel)
+        } else if goOn && cut {
+            try await run(note: Self.goOnNote)
+        }
+    }
+
+    private func once(_ plan: Plan) async throws {
+        advancing = true
+        // 上一轮停下的标记要清掉，否则接着讲时会直接返回
+        session.held = false
+        defer {
+            advancing = false
+            cut = stopped
+        }
+        do {
+            try await settle(plan)
+            if !stopped { try await round(ooc: plan.ooc, note: plan.note, onlyCalled: plan.onlyCalled) }
+        } catch {
+            // 出错或停止时也补上回忆，但不盖过原来的错误
+            if !session.log.isEmpty { try? await session.recall() }
+            throw error
+        }
+        // 新开的局这时才有了第一条记录
+        if !session.log.isEmpty { try await session.recall() }
+    }
+
+    /// 先结算的事，如照做后的掷骰。
+    private func settle(_ plan: Plan) async throws {
+        if let before = plan.before {
+            // 单独一个任务，等掷骰时按停止或安全牌也停得下来
+            let job = Task<String, Error> { try await before() }
+            settling = job
+            defer { settling = nil }
+            let result: String
+            do {
+                result = try await job.value
+            } catch is CancellationError {
+                throw LlmError.aborted()
+            }
+            plan.note = [result, plan.note].filter { !$0.isEmpty }.joined(separator: "\n")
+            // 做完就清掉，重试时不会再掷一次骰子
+            plan.before = nil
+        }
+        // 这时被“等等”打断，结果要留到接着讲的时候说
+        if !plan.ooc { carry = stopped ? plan.note : "" }
+    }
+
+    /// 插话的人说完了，主持人从插话处接着处理。
+    private func interjected(_ channel: Channel) async throws {
+        let name = holder.map { nameOf($0) } ?? "有人"
+        try await run(ooc: channel == .ooc, note: "刚才讲到一半时，\(name)插话了。已经写下的叙述和掷出的骰子都算数；还没写出来的打算作废，先从插话的内容接着处理。", onlyCalled: true)
+    }
+
+    /// 不在战斗中时，该开口的 AI 队友。被点名的一定回应；否则按约定最多请几位，可以沉默。
+    private func mingle(_ events: [GameEvent], lastKp: Int, spoke: Set<String>, onlyCalled: Bool) async throws {
+        let free = mates.filter { !spoke.contains($0.id) }
+        // 私下告诉主持人或别人的话，队友听不到
+        let heard = events.compactMap { e -> String? in
+            guard case .message(let m) = e.kind, e.seq > lastKp, e.by != Seat.kp, free.allSatisfy({ e.vis.canSee($0.id) }) else { return nil }
+            return m.text
+        }
+        let called = Banter.called(free.map { (id: $0.id, name: $0.displayName) }, said: heard)
+        for id in called {
+            try await session.playerTurn(seatId: id)
+            if stopped { return }
+        }
+        if !called.isEmpty || onlyCalled { return }
+        let count: Int
+        switch game.pace?.mates ?? .normal {
+        case .quiet: count = 0
+        case .normal: count = 1
+        case .lively: count = 2
+        }
+        for id in Banter.waiting(free.map(\.id), speakers: speakers(events), count: count) {
+            try await session.playerTurn(seatId: id, mayPass: true)
+            if stopped { return }
+        }
+    }
+
+    /// 一轮：非战斗时先请该开口的队友说话，再由 KP 回应；战斗中严格按行动顺序。
+    private func round(ooc: Bool, note: String, onlyCalled: Bool) async throws {
+        var acted = Set<String>()
+        if !ooc && services.prefs.autoMates {
+            let events = session.state.events
+            let msgs = events.compactMap { e -> (Int, String)? in
+                if case .message = e.kind { return (e.seq, e.by) }
+                return nil
+            }
+            let lastKp = msgs.last(where: { $0.1 == Seat.kp })?.0 ?? 0
+            let spoke = Set(msgs.filter { $0.0 > lastKp }.map(\.1))
+            if session.state.combat == nil {
+                if lastKp > 0 && !spoke.isEmpty {
+                    try await mingle(events, lastKp: lastKp, spoke: spoke, onlyCalled: onlyCalled)
+                }
+            } else if let first = currentCombatAiMate(session.state), !spoke.contains(first.id) {
+                acted.insert(first.id)
+                try await session.playerTurn(seatId: first.id)
+            }
+        }
+        if stopped { return }
+        let hint = ooc ? "请简短回答玩家刚才的场外问题，不要推进剧情，不要剧透。" : nil
+        if try await session.kpTurn(hint: hint, note: note) {
+            noticeText = "这段叙述因为长度上限被截断，可以在设置里调大“最大输出”"
+        }
+        // KP 可能刚刚开战。开战前说过话的队友，轮到时仍要行动。
+        if stopped || ooc || session.state.combat == nil { return }
+        let limit = mates.count
+        for _ in 0..<limit {
+            guard services.prefs.autoMates, let next = currentCombatAiMate(session.state) else { break }
+            if !acted.insert(next.id).inserted { break }
+            try await session.playerTurn(seatId: next.id)
+            if stopped { return }
+            if try await session.kpTurn() {
+                noticeText = "这段叙述因为长度上限被截断，可以在设置里调大“最大输出”"
+            }
+            if stopped { return }
+        }
+        if session.hitCombatStepLimit { noticeText = "本次战斗结算已到工具调用步数上限。已完成的操作已保存，可点“KP 继续”接着结算。" }
+    }
+
+    public func say(seatId: String, channel: Channel, text: String, secret: Bool, to: [String]?) async throws {
         lastError = nil
         retryAction = nil
-        try await session.say(seatId: seatId, channel: channel, text: text, secret: secret)
-        if autoRun { try await runTurnLoop(ooc: channel == .ooc) }
+        try await session.say(seatId: seatId, channel: channel, text: text, secret: secret, to: to)
+        if let to, !to.isEmpty {
+            // 纸条不推进剧情；收到的 AI 队友私下回一句
+            let answering = allMates.filter { to.contains($0.id) }.prefix(2).map(\.id)
+            if answering.isEmpty || busy || session.state.paused { return }
+            try await work(keepReady: true) { [self] in
+                for id in answering {
+                    try await self.session.playerTurn(seatId: id, replyTo: [seatId] + to.filter { $0 != id && $0 != seatId })
+                }
+            }
+            return
+        }
+        if holder == seatId {
+            // 还在停下的过程中：等掷骰等收尾后再接着讲
+            if advancing {
+                said = channel
+                return
+            }
+            if cut && aiKp && !busy && !session.state.paused {
+                try await interjected(channel)
+                return
+            }
+            setHolder(nil)
+        }
+        // 镜头不在自己这边时，说的话先记下，等切过来再回应
+        if autoRun && inFocus(seatId) { try await run(ooc: channel == .ooc) }
     }
 
     public func advance() async throws {
         if aiKp {
-            try await runTurnLoop()
+            try await run()
             return
         }
         try await work { [self] in
@@ -702,8 +1041,9 @@ public final class HostTable: ObservableObject, GameTable, Gates {
 
     /// - Parameter discard: 不保留写到一半的文字
     public func stop(discard: Bool = false) {
-        guard session.busy else { return }
+        guard session.busy || settling != nil else { return }
         session.stop(discard: discard)
+        settling?.cancel()
         // 正在等掷骰确认时也要停得下来
         let pending = waiting
         waiting.removeAll()
@@ -776,6 +1116,8 @@ public final class HostTable: ObservableObject, GameTable, Gates {
         }
         next.lines = limit(updated.lines)
         next.veils = limit(updated.veils)
+        next.pace = updated.pace == Pace() ? nil : updated.pace
+        next.guestIdeas = updated.guestIdeas == Game.defaultGuestIdeas ? nil : updated.guestIdeas.map { max(0, min(999, $0)) }
         try services.store.save(next)
         let mod = next.moduleId.flatMap { services.store.book($0) }
         let books = next.bookIds.compactMap { services.store.book($0) }
@@ -783,7 +1125,8 @@ public final class HostTable: ObservableObject, GameTable, Gates {
         game = next
         library = Library(module: mod, books: books, tables: (next.tableIds ?? []).compactMap { services.store.table($0) })
         campaign = camp
-        session.updateConfig(library: library, house: next.house, campaignContext: camp?.toContext() ?? "", safety: next.limits)
+        session.updateConfig(library: library, house: next.house, campaignContext: camp?.toContext() ?? "", safety: next.limits, pace: next.pace, campaign: camp)
+        for seat in session.state.seats where seat.control == .remote { sendIdeas(seat.id) }
         lastError = nil
         bump(logChanged: true)
     }
@@ -803,6 +1146,13 @@ public final class HostTable: ObservableObject, GameTable, Gates {
         var kp = session.state.seat(Seat.kp) ?? Seat(id: Seat.kp, name: "KP")
         kp.control = control
         try await session.setSeat(kp)
+        if control == .local { try await session.recall() }
+    }
+
+    /// 入座或换卡后，补上这名角色该记得的事。
+    private func seatDown(_ seat: Seat) async throws {
+        try await session.setSeat(seat)
+        try await session.recall()
     }
 
     public func addSeat(control: Control, name: String, character: Character?) async throws {
@@ -814,7 +1164,7 @@ public final class HostTable: ObservableObject, GameTable, Gates {
         let id = nextSeatId()
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let label = trimmed.isEmpty ? (control == .ai ? "AI" : (control == .remote ? "空位 \(id.dropFirst())" : "玩家")) : trimmed
-        try await session.setSeat(Seat(id: id, name: label, control: control, character: character))
+        try await seatDown(Seat(id: id, name: label, control: control, character: character))
     }
 
     public func updateSeat(seatId: String, control: Control, name: String, character: Character?) async throws {
@@ -827,7 +1177,7 @@ public final class HostTable: ObservableObject, GameTable, Gates {
         if old.control == .remote && control != .remote { roomHost?.release(seatId: seatId) }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let label = trimmed.isEmpty ? (control == .ai ? "AI" : old.name) : trimmed
-        try await session.setSeat(Seat(id: old.id, name: label, control: control, character: character))
+        try await seatDown(Seat(id: old.id, name: label, control: control, character: character))
     }
 
     public func addRemoteSeat() async throws {
@@ -884,10 +1234,10 @@ public final class HostTable: ObservableObject, GameTable, Gates {
         bump(logChanged: false)
     }
 
-    /// 能投票的人就是 readyTargets：真人玩家。AI 队友和旁观者不投。
+    /// 能投票的人是全体在座的真人玩家，分头行动时也一样。AI 队友和旁观者不投。
     public var ballots: Ballots? {
         guard let v = session.state.vote else { return nil }
-        return Ballots(voteId: v.voteId, count: votesOf == v.voteId ? votes.count : 0, total: readyTargets.count)
+        return Ballots(voteId: v.voteId, count: votesOf == v.voteId ? votes.count : 0, total: present.count)
     }
 
     public func castBy(voteId: String, seatId: String) -> Int? { own["\(voteId)|\(seatId)"] }
@@ -899,14 +1249,14 @@ public final class HostTable: ObservableObject, GameTable, Gates {
         guard (1...80).contains(t.count) else { throw CocError("请写明要投票决定什么（1–80 字）") }
         guard (2...8).contains(list.count), list.allSatisfy({ $0.count <= 40 }) else { throw CocError("需要 2–8 个不同的选项，每个最多 40 字") }
         if session.state.vote != nil { throw CocError("上一次投票还没有结束") }
-        if readyTargets.isEmpty { throw CocError("没有可以投票的真人玩家") }
+        if present.isEmpty { throw CocError("没有可以投票的真人玩家") }
         try await session.vote(VoteBody(voteId: CocChars.newId(), title: t, options: list))
         ballotsChanged()
     }
 
     public func cast(seatId: String, voteId: String, option: Int) async throws {
         guard let v = session.state.vote, v.voteId == voteId else { throw CocError("这次投票已经结束") }
-        let voters = readyTargets
+        let voters = present
         guard voters.contains(seatId) else { throw CocError("只有真人玩家可以投票") }
         guard v.options.indices.contains(option) else { throw CocError("没有这个选项") }
         // 重开软件后内存里没有选票，需要大家重新投
@@ -923,7 +1273,7 @@ public final class HostTable: ObservableObject, GameTable, Gates {
     public func endVote(cancel: Bool = false) async throws {
         guard var v = session.state.vote else { return }
         let all = votesOf == v.voteId ? votes : [:]
-        let voters = readyTargets
+        let voters = present
         if cancel { v.cancelled = true } else {
             // 中途离场的人不计票
             v.counts = v.options.indices.map { i in all.filter { $0.value == i && voters.contains($0.key) }.count }
@@ -986,8 +1336,8 @@ public final class HostTable: ObservableObject, GameTable, Gates {
             seats: { [weak self] in self?.session.state.seats ?? [] },
             log: { [weak self] in self?.session.log ?? [] },
             busy: { [weak self] in self?.busy ?? false },
-            ready: { [weak self] in self?.readySeats ?? [] },
-            onReady: { [weak self] seatId, ready in try await self?.setReady(seatId: seatId, ready: ready) },
+            ready: { [weak self] in self?.stances ?? [:] },
+            onReady: { [weak self] seatId, stance in try await self?.setStance(seatId: seatId, stance: stance) },
             approve: { [weak self] id, name, address in
                 guard let self else { return false }
                 return await withCheckedContinuation { cont in
@@ -1020,7 +1370,7 @@ public final class HostTable: ObservableObject, GameTable, Gates {
                 var updated = seat
                 updated.name = name
                 if let character { updated.character = character }
-                try await self.session.setSeat(updated)
+                try await self.seatDown(updated)
             },
             act: { [weak self] seatId, msg in
                 try await self?.guestAct(seatId: seatId, msg: msg)
@@ -1029,20 +1379,16 @@ public final class HostTable: ObservableObject, GameTable, Gates {
                 guard let self else { return }
                 let stale = self.joins.filter { self.roomHost?.isConnected($0.id) != true }
                 for r in stale { r.reply(false) }
-                let validIds = Set(self.readyTargets)
-                let pruned = self.readySet.filter { validIds.contains($0) }
-                if pruned.count != self.readySet.count {
-                    self.readySet = pruned
-                    self.roomHost?.readyChanged(pruned)
-                }
+                self.pruneStances()
                 self.roomRevision += 1
                 self.bump(logChanged: false)
             },
-            desk: { [weak self] in
+            desk: { [weak self] seatId in
                 guard let self else { return [] }
-                var out: [HostMsg] = []
+                var out: [HostMsg] = [.ideas(self.ideasOf(seatId))]
                 if let t = self.timer, t.left > 0 { out.append(.timer(title: t.title, seconds: t.left)) }
                 if let b = self.ballots { out.append(.ballots(b)) }
+                if let h = self.holder { out.append(.held(seatId: h)) }
                 return out
             }
         ))
@@ -1072,6 +1418,7 @@ public final class HostTable: ObservableObject, GameTable, Gates {
     }
 
     private func show(_ name: String, _ at: String) throws {
+        if session.state.split != nil { throw CocError("分头行动时不能在共用的地图上指位置") }
         pointed = MapPoint(id: (pointed?.id ?? 0) + 1, name: name, cell: try Cell.parse(at))
         roomHost?.point(name: name, at: at)
     }
@@ -1115,14 +1462,30 @@ public final class HostTable: ObservableObject, GameTable, Gates {
             try await safety(kind)
         case .ballot(let voteId, let option):
             try await cast(seatId: seatId, voteId: voteId, option: option)
+        case .hold(let on):
+            try await hold(seatId: seatId, on: on)
+        case .invite(let target):
+            try await invite(seatId: target)
+        case .ruling(let rulingId, let choice, let helper):
+            try await answerRuling(seatId: seatId, rulingId: rulingId, choice: choice, helper: helper)
+        case .ponder(let off):
+            if off { ponders[seatId]?.cancel() } else { try await ponderFor(seatId) }
         case .point(let at):
             try show(session.state.seat(seatId)?.displayName ?? "", at)
-        case .say(let ch, let text, let secret):
-            try await say(seatId: seatId, channel: ch, text: text, secret: secret)
+        case .say(let ch, let text, let secret, let to):
+            try await say(seatId: seatId, channel: ch, text: text, secret: secret, to: to)
+        case .share(let eventId):
+            try await share(seatId: seatId, eventId: eventId)
+        case .memory(let m):
+            try await memory(seatId: seatId, m)
+        case .base(let m):
+            try await baseItem(seatId: seatId, m)
+        case .talk(let mateId, let text):
+            try await talk(seatId: seatId, mateId: mateId, text: text)
         case .check(let skill, let extra):
             try await check(seatId: seatId, skill: skill, extra: extra)
         case .roll(let expr):
-            try await roll(expr: expr)
+            try await roll(expr: expr, seatId: seatId)
         case .advance:
             if aiKp { try await advance() }
             else { throw CocError("由 KP 决定何时推进") }
@@ -1148,6 +1511,7 @@ public final class HostTable: ObservableObject, GameTable, Gates {
         roomServer = nil
         roomHost = nil
         roomSave = nil
+        pruneStances()
         let pendingJoins = joins
         joins.removeAll()
         for j in pendingJoins { j.reply(false) }
@@ -1172,7 +1536,7 @@ public final class HostTable: ObservableObject, GameTable, Gates {
     }
 
     public func generateRecap(forceRefresh: Bool = false) async throws -> String {
-        let viewer = isKp ? Seat.kp : (mine.first ?? "viewer")
+        let viewer = recapViewer
         let key = "recap:\(game.id):\(viewer)"
         let lastSeq = view.state.lastSeq
         if !forceRefresh, let cached = services.store.setting(key, as: RecapCache.self),
@@ -1191,31 +1555,51 @@ public final class HostTable: ObservableObject, GameTable, Gates {
         return text
     }
 
-    /// 正在想“行动灵感”，不占用整桌，期间可以照常发言。
-    public var pondering: Bool { ponderTask != nil }
+    // MARK: - 行动灵感
+    public var canPonder: Bool { true }
+    public var pondering: Bool { mine.contains { ponders[$0] != nil } }
 
-    /// 该座位当前可用的行动灵感。局面有新变化后自动作废。
     public func ideasFor(_ seatId: String) -> [String] {
-        guard let x = ideasNow, x.seatId == seatId, x.lastSeq == session.state.lastSeq else { return [] }
+        guard let x = ideas[seatId], x.lastSeq == session.state.lastSeq else { return [] }
         return x.items
     }
 
     public func clearIdeas() {
-        ideasNow = nil
+        for id in mine { ideas[id] = nil }
         bump(logChanged: false)
+    }
+
+    private func ideasLeft(_ seatId: String) -> Int { max(0, (game.guestIdeas ?? Game.defaultGuestIdeas) - (asked[seatId] ?? 0)) }
+    private func ideasOf(_ seatId: String) -> IdeasInfo {
+        IdeasInfo(items: ideasFor(seatId), pondering: ponders[seatId] != nil, left: ideasLeft(seatId))
+    }
+    private func sendIdeas(_ seatId: String) { roomHost?.toSeat(seatId, .ideas(ideasOf(seatId))) }
+
+    /// 替加入者想，用房主的接口，次数由房主限制。
+    private func ponderFor(_ seatId: String) async throws {
+        if ideasLeft(seatId) == 0 { throw CocError(game.guestIdeas == 0 ? "房主没有开放行动灵感" : "这次开桌的行动灵感次数用完了") }
+        asked[seatId, default: 0] += 1
+        defer { sendIdeas(seatId) }
+        do {
+            try await ponder(seatId: seatId)
+        } catch {
+            // 没有得到结果，不算次数
+            asked[seatId, default: 0] -= 1
+            throw error
+        }
     }
 
     /// 给真人玩家想几条可选的行动。只存在内存里，不写进记录，也不发给别人。
     public func ponder(seatId: String) async throws {
-        if busy || pondering { throw CocError("请等这一轮结束再试") }
+        if busy || ponders[seatId] != nil { throw CocError("请等这一轮结束再试") }
         let state = session.state
-        guard seatId != Seat.kp, mine.contains(seatId), state.seat(seatId)?.character != nil else {
-            throw CocError("只能为本机操作的角色想点子")
+        guard seatId != Seat.kp, let seat = state.seat(seatId), seat.character != nil, seat.control != .ai else {
+            throw CocError("只能为真人玩家的角色想点子")
         }
         let p = try services.profileFor(.player, game: game)
         let seq = state.lastSeq
         let limits = Limits(context: p.contextTokens, output: min(p.maxTokens, p.contextTokens / 3))
-        let req = Prompts.ideas(seats: state.seats, log: session.log, seatId: seatId, limits: limits, system: game.system, shared: mine.count > 1, avoid: ideasFor(seatId), safety: game.limits)
+        let req = Prompts.ideas(seats: state.seats, log: session.log, seatId: seatId, limits: limits, system: game.system, shared: seat.control == .local && mine.count > 1, avoid: ideasFor(seatId), safety: game.limits)
         let task = Task { @MainActor () throws -> String in
             var used: [(LlmProfile, TokenUsage)] = []
             let res = try await self.services.chatTracked(
@@ -1228,10 +1612,12 @@ public final class HostTable: ObservableObject, GameTable, Gates {
             for (profile, tokens) in used { self.pendingUsage.append((TurnRole.player.rawValue, profile, tokens)) }
             return res.text
         }
-        ponderTask = task
+        ponders[seatId] = task
         bump(logChanged: false)
+        // 加入者那边先显示“正在想”
+        if seat.control == .remote { sendIdeas(seatId) }
         defer {
-            ponderTask = nil
+            ponders[seatId] = nil
             flushUsage()
             bump(logChanged: false)
         }
@@ -1247,13 +1633,39 @@ public final class HostTable: ObservableObject, GameTable, Gates {
         if task.isCancelled || session.state.lastSeq != seq { return }
         let items = Prompts.parseIdeas(text)
         if items.isEmpty { throw CocError("模型没有给出可用的建议，可以再试一次") }
-        ideasNow = (seatId, seq, items)
+        ideas[seatId] = (lastSeq: seq, items: items)
     }
 
-    public func stopPondering() { ponderTask?.cancel() }
+    public func stopPondering() {
+        for id in mine { ponders[id]?.cancel() }
+    }
+
+    public func answerRuling(seatId: String, rulingId: String, choice: RulingChoice, helper: String?) async throws {
+        if busy { throw CocError("请等这一轮结束再决定") }
+        var args: [String: JsonValue] = ["seat": .string(seatId), "ruling": .string(rulingId), "choice": .string(choice.rawValue)]
+        if let helper { args["helper"] = .string(helper) }
+        // 放弃后由玩家重新说要做什么；真人 KP 自己接着讲
+        if !aiKp || choice == .drop {
+            try await session.act(name: "answer_ruling", args: args, by: seatId)
+            return
+        }
+        let given = args
+        try await run(onlyCalled: true, before: { [self] in
+            try await self.session.act(name: "answer_ruling", args: given, by: seatId)
+        })
+    }
+
+    /// 写一份结局回访草稿，由玩家核对后再存进战役。
+    public func writeEnding() async throws -> String {
+        let p = try services.profileFor(.summary, game: game)
+        // 结局会带给所有同伴，所以只用大家都看得到的，已经兑现的后果也不单独交给模型
+        let limits = Limits(context: p.contextTokens, output: min(p.maxTokens, p.contextTokens / 3))
+        let res = try await services.chat(.summary, request: Prompts.ending(publicView().state, limits: limits, system: game.system), game: game)
+        return res.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
     public func extractCampaignFacts(existing: Campaign?) async throws -> CampaignDraft {
-        let vis = view.state
+        let vis = publicView().state
         if services.store.profiles().isEmpty {
             let clues = vis.clueList.map { "\($0.title)：\($0.text)" }
             let places = WorldDirectory.build(visibleState: vis).filter { $0.kind == "place" }.map(\.name)
@@ -1282,13 +1694,27 @@ public final class HostTable: ObservableObject, GameTable, Gates {
     }
 
     public func branch(upToSeq: Int, title: String? = nil) throws -> Game {
-        let sourceLog = services.store.log(game.id).filter { $0.seq <= upToSeq }
+        let all = services.store.log(game.id)
+        var ids: [String: String] = [:]
+        for e in all where e.seq <= upToSeq { ids[e.id] = CocChars.newId() }
+        let sourceLog = all.filter { $0.seq <= upToSeq }.map { e -> GameEvent in
+            var next = e
+            next.meta.id = ids[e.id] ?? CocChars.newId()
+            // 回忆要指向新存档里的那一条
+            if case .memory(var b) = e.kind, let from = b.memory.eventId, let to = ids[from] {
+                b.memory.eventId = to
+                next.kind = .memory(b)
+            }
+            return next
+        }
         let newTitle = (title?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? "\(game.title)（分支）"
         var copy = game
         copy.id = CocChars.newId()
         copy.title = String(newTitle.prefix(60))
         copy.createdAt = Store.nowMs()
         copy.updatedAt = copy.createdAt
+        // 各条分支算同一个故事，写进战役的内容不会互相混进来
+        copy.story = game.story ?? all.first?.id
         try services.store.save(copy)
         try services.store.addRaw(copy.id, sourceLog)
         return copy
@@ -1313,18 +1739,49 @@ public final class HostTable: ObservableObject, GameTable, Gates {
         try await session.act(name: "request_check", args: args)
     }
 
-    public func roll(expr: String) async throws {
-        try await session.act(name: "roll_dice", args: ["expr": .string(expr), "label": .string("自由掷骰")])
+    public func roll(expr: String, seatId: String?) async throws {
+        let who = seatId ?? (isKp ? Seat.kp : mine.first ?? Seat.kp)
+        try await session.act(name: "roll_dice", args: ["expr": .string(expr), "label": .string("自由掷骰")], by: who)
+    }
+
+    public func share(seatId: String, eventId: String) async throws { try await session.share(seatId: seatId, eventId: eventId) }
+
+    public func memory(seatId: String, _ m: MemoryMsg) async throws {
+        try await session.act(name: MemoryActions.name, args: m.toArgs(seatId: seatId), by: seatId)
+    }
+
+    public func baseItem(seatId: String, _ m: BaseMsg) async throws {
+        try await session.act(name: "base", args: m.toArgs(seatId: seatId), by: seatId)
+    }
+
+    public func talk(seatId: String, mateId: String, text: String) async throws {
+        let s = session.state
+        if s.combat != nil { throw CocError("战斗中没空聊天") }
+        if busy { throw CocError("请等这一轮结束再聊") }
+        guard let mate = allMates.first(where: { $0.id == mateId }) else { throw CocError("只能找目前能说话的 AI 同伴聊天") }
+        if !s.together(seatId, mateId) { throw CocError("\(mate.displayName)不在这里") }
+        try await session.say(seatId: seatId, channel: .say, text: text)
+        let name = nameOf(seatId)
+        try await work(keepReady: true) { [self] in try await self.session.playerTurn(seatId: mateId, talk: name) }
+    }
+
+    public func publicView() -> TableView {
+        let log = Privacy.logForDevice(session.log, viewer: Seat.spectator)
+        return TableView(log: log, state: GameLog.replay(base: game.seats.map { $0.publicFor(Seat.spectator) }, log: log))
     }
 
     public func push(checkId: String, how: String) async throws {
         try await session.push(checkId: checkId, how: how)
-        if autoRun { try await runTurnLoop() }
+        let seat = session.state.events.reversed().compactMap { e -> String? in
+            if case .check(let b) = e.kind, b.checkId == checkId { return b.seatId }
+            return nil
+        }.first
+        if autoRun && seat.map({ inFocus($0) }) ?? true { try await run() }
     }
 
     public func close() {
         stop()
-        stopPondering()
+        for task in ponders.values { task.cancel() }
         closeRoom()
     }
 }
@@ -1382,8 +1839,9 @@ public final class GuestTable: ObservableObject, GameTable {
     public var defaultCheck: CheckExtra? { guest.check }
     public var isSpectator: Bool { guest.seatId == Seat.spectator }
     public var mine: [String] { isSpectator ? [] : [guest.seatId] }
-    public var readySeats: [String] { guest.ready }
-    public var readyTargets: [String] { view.state.investigators.filter { $0.control != .ai }.map(\.id) }
+    public var stances: [String: Stance] { guest.ready }
+    public var holder: String? { guest.holder }
+    public var readyTargets: [String] { view.state.here.filter { $0.control != .ai }.map(\.id) }
     public var busy: Bool { guest.busy }
     public var offline: Bool { guest.status == .offline }
 
@@ -1431,10 +1889,33 @@ public final class GuestTable: ObservableObject, GameTable {
         version += 1
     }
 
-    public func setReady(seatId: String, ready: Bool) async throws { try guest.setReady(ready) }
-    public func say(seatId: String, channel: Channel, text: String, secret: Bool) async throws { try guest.act(.say(channel: channel, text: text, secret: secret)) }
+    public func setStance(seatId: String, stance: Stance?) async throws { try guest.setStance(stance) }
+    public func hold(seatId: String, on: Bool) async throws { try guest.act(.hold(on: on)) }
+    public func invite(seatId: String) async throws { try guest.act(.invite(seatId: seatId)) }
+    public func answerRuling(seatId: String, rulingId: String, choice: RulingChoice, helper: String?) async throws {
+        try guest.act(.ruling(rulingId: rulingId, choice: choice, helper: helper))
+    }
+    public var canPonder: Bool { !isSpectator && (guest.ideas.left > 0 || guest.ideas.pondering || !guest.ideas.items.isEmpty) }
+    public var pondering: Bool { guest.ideas.pondering }
+    public func ideasFor(_ seatId: String) -> [String] {
+        seatId == guest.seatId && guest.ideasSeq == view.state.lastSeq ? guest.ideas.items : []
+    }
+    public func ponder(seatId: String) async throws { try guest.act(.ponder(off: false)) }
+    public func stopPondering() { try? guest.act(.ponder(off: true)) }
+    public func clearIdeas() { guest.dropIdeas() }
+    public func say(seatId: String, channel: Channel, text: String, secret: Bool, to: [String]?) async throws {
+        try guest.act(.say(channel: channel, text: text, secret: secret, to: to?.isEmpty == false ? to : nil))
+    }
+    public func share(seatId: String, eventId: String) async throws { try guest.act(.share(eventId: eventId)) }
+    public func memory(seatId: String, _ m: MemoryMsg) async throws { try guest.act(.memory(m)) }
+    public func baseItem(seatId: String, _ m: BaseMsg) async throws { try guest.act(.base(m)) }
+    public func talk(seatId: String, mateId: String, text: String) async throws { try guest.act(.talk(seatId: mateId, text: text)) }
+    public func publicView() -> TableView {
+        let log = guest.log.filter { $0.vis == .public || $0.isRetract }
+        return TableView(log: log, state: GameLog.replay(base: guest.seats.map { $0.publicFor(Seat.spectator) }, log: log))
+    }
     public func check(seatId: String, skill: String, extra: CheckExtra?) async throws { try guest.act(.check(skill: skill, extra: extra)) }
-    public func roll(expr: String) async throws { try guest.act(.roll(expr: expr)) }
+    public func roll(expr: String, seatId: String?) async throws { try guest.act(.roll(expr: expr)) }
     public func push(checkId: String, how: String) async throws { try guest.act(.push(checkId: checkId, how: how)) }
     public func advance() async throws { try guest.act(.advance) }
     public func item(seatId: String, _ m: ItemMsg) async throws { try guest.act(.item(m)) }

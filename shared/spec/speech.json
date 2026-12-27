@@ -1,0 +1,23 @@
+[
+ {"fn": "speechOf", "in": {"event": {"type": "message", "channel": "narration", "speaker": "KP", "text": "**雨**声更大了。\r\n\r\n[门](x)开着。", "id": "e1", "seq": 1, "ts": 0, "by": "kp", "vis": "public"}, "seats": [{"id": "kp", "name": "KP", "control": "ai"}, {"id": "p1", "name": "甲", "control": "local"}, {"id": "p2", "name": "乙", "control": "ai"}]}, "out": {"role": "kp", "text": "雨声更大了。\n门开着。"}},
+ {"fn": "speechOf", "in": {"event": {"type": "message", "channel": "npc", "speaker": "沈医生", "text": "请进。", "id": "e1", "seq": 1, "ts": 0, "by": "kp", "vis": "public"}, "seats": [{"id": "kp", "name": "KP", "control": "ai"}, {"id": "p1", "name": "甲", "control": "local"}, {"id": "p2", "name": "乙", "control": "ai"}]}, "out": {"role": "npc:沈医生", "text": "请进。"}},
+ {"fn": "speechOf", "in": {"event": {"type": "message", "channel": "say", "speaker": "KP", "text": "我跟着你。", "id": "e1", "seq": 1, "ts": 0, "by": "p2", "vis": "public"}, "seats": [{"id": "kp", "name": "KP", "control": "ai"}, {"id": "p1", "name": "甲", "control": "local"}, {"id": "p2", "name": "乙", "control": "ai"}]}, "out": {"role": "p2", "text": "我跟着你。"}},
+ {"fn": "speechOf", "in": {"event": {"type": "message", "channel": "say", "speaker": "KP", "text": "我去看看。", "id": "e1", "seq": 1, "ts": 0, "by": "p1", "vis": "public"}, "seats": [{"id": "kp", "name": "KP", "control": "ai"}, {"id": "p1", "name": "甲", "control": "local"}, {"id": "p2", "name": "乙", "control": "ai"}]}, "out": null},
+ {"fn": "speechOf", "in": {"event": {"type": "message", "channel": "ooc", "speaker": "KP", "text": "等我倒杯水", "id": "e1", "seq": 1, "ts": 0, "by": "p2", "vis": "public"}, "seats": [{"id": "kp", "name": "KP", "control": "ai"}, {"id": "p1", "name": "甲", "control": "local"}, {"id": "p2", "name": "乙", "control": "ai"}]}, "out": null},
+ {"fn": "speechOf", "in": {"event": {"type": "message", "channel": "narration", "speaker": "KP", "text": "只有你知道", "id": "e1", "seq": 1, "ts": 0, "by": "kp", "vis": {"seats": ["p1"]}}, "seats": [{"id": "kp", "name": "KP", "control": "ai"}, {"id": "p1", "name": "甲", "control": "local"}, {"id": "p2", "name": "乙", "control": "ai"}]}, "out": null},
+ {"fn": "speechOf", "in": {"event": {"type": "message", "channel": "narration", "speaker": "KP", "text": "备注", "id": "e1", "seq": 1, "ts": 0, "by": "kp", "vis": "kp"}, "seats": [{"id": "kp", "name": "KP", "control": "ai"}, {"id": "p1", "name": "甲", "control": "local"}, {"id": "p2", "name": "乙", "control": "ai"}]}, "out": null},
+ {"fn": "speechOf", "in": {"event": {"type": "scene", "title": "药房", "description": "灯还亮着", "id": "e1", "seq": 1, "ts": 0, "by": "kp", "vis": "public"}, "seats": [{"id": "kp", "name": "KP", "control": "ai"}, {"id": "p1", "name": "甲", "control": "local"}, {"id": "p2", "name": "乙", "control": "ai"}]}, "out": {"role": "kp", "text": "药房。灯还亮着"}},
+ {"fn": "speechOf", "in": {"event": {"type": "roll", "label": "暗骰", "result": {"expr": "1D6", "total": 3, "groups": [], "modifier": 0}, "id": "e1", "seq": 1, "ts": 0, "by": "kp", "vis": "public"}, "seats": [{"id": "kp", "name": "KP", "control": "ai"}, {"id": "p1", "name": "甲", "control": "local"}, {"id": "p2", "name": "乙", "control": "ai"}]}, "out": null},
+ {"fn": "speechOf", "in": {"event": {"type": "message", "channel": "narration", "speaker": "KP", "text": "***", "id": "e1", "seq": 1, "ts": 0, "by": "kp", "vis": "public"}, "seats": [{"id": "kp", "name": "KP", "control": "ai"}, {"id": "p1", "name": "甲", "control": "local"}, {"id": "p2", "name": "乙", "control": "ai"}]}, "out": null},
+ {"fn": "speechSplit", "in": {"text": "雨停了。门开着！“谁？”他问。"}, "out": ["雨停了。门开着！“谁？”他问。"]},
+ {"fn": "speechSplit", "in": {"text": "雨停了。门开着！“谁？”他问。", "max": 4}, "out": ["雨停了。", "门开着！", "“谁？”", "他问。"]},
+ {"fn": "speechSplit", "in": {"text": "一二三四五六七八九十", "max": 4}, "out": ["一二三四", "五六七八", "九十"]},
+ {"fn": "speechSplit", "in": {"text": ""}, "out": []},
+ {"fn": "speechSplit", "in": {"text": "……"}, "out": ["……"]},
+ {"fn": "speechPitch", "in": "kp", "out": 0},
+ {"fn": "speechPitch", "in": "p1", "out": 4},
+ {"fn": "speechPitch", "in": "p2", "out": 6},
+ {"fn": "speechPitch", "in": "p3", "out": -6},
+ {"fn": "speechPitch", "in": "npc:沈医生", "out": -2},
+ {"fn": "speechPitch", "in": "npc:护工", "out": 2}
+]

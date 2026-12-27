@@ -26,6 +26,10 @@ public sealed record MapToken
     /// <summary>Turn 那一回合里已经走了几格</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public int Moved { get; init; }
     public string? Turn { get; init; }
+    /// <summary>不为空时是一件东西，不是人物</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public MapProp? Prop { get; init; }
+    /// <summary>带着光源，照亮几格远</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? Light { get; init; }
 
     [JsonIgnore] public Cell At => new(X, Y);
     [JsonIgnore] public int Side => Size ?? 1;
@@ -94,6 +98,18 @@ public sealed record MapState
     public bool IsVisible(Cell c) => CellSet.Has(Visible, Map.Width, c);
     public MapToken? Token(string id) => Tokens.Find(t => t.Id == id);
 
+    /// <summary>算上物件的网格：挡路的当作障碍，挡视线的当作实心。</summary>
+    /// <param name="except">正在移动的那件东西自己不算</param>
+    public MapGrid Grid(string? except = null)
+    {
+        var block = Tokens.Where(t => t.Id != except && t.Prop is { Block: not PropBlock.None }).SelectMany(t => t.Cells.Select(c => (Cell: c, t.Prop!.Block))).ToList();
+        if (block.Count == 0) return new(Map);
+        var rows = Map.Rows.Select(r => r.ToCharArray()).ToList();
+        foreach (var (c, b) in block)
+            if (c.X >= 0 && c.Y >= 0 && c.X < Map.Width && c.Y < Map.Height && rows[c.Y][c.X] is not (BattleMap.Solid or BattleMap.Unknown)) rows[c.Y][c.X] = b == PropBlock.Sight ? BattleMap.Solid : BattleMap.Obstacle;
+        return new(Map with { Rows = [.. rows.Select(r => new string(r))] });
+    }
+
     public static MapState Apply(MapState? old, MapEvent e)
     {
         var s = old ?? new();
@@ -110,9 +126,18 @@ public sealed record MapState
     {
         if (Map.Fog == FogMode.Off) return this with { Explored = "", Visible = "" };
         if (Map.Fog == FogMode.Manual) return this with { Visible = Explored };
-        var grid = new MapGrid(Map);
-        var now = Tokens.Where(t => t.SeatId is not null).SelectMany(t => grid.View(t.At, t.Side, t.Sight)).ToHashSet();
-        var seen = walker is null ? now : (via ?? []).SelectMany(c => grid.View(c, walker.Side, walker.Sight)).Concat(now).ToHashSet();
+        var grid = Grid();
+        var lit = Map.Dark ? Tokens.Where(t => t.Light is > 0).SelectMany(t => grid.View(t.At, t.Side, t.Light)).ToHashSet() : null;
+        // 走动的人带着光源时，沿途照亮的也算
+        IEnumerable<Cell> Eyes(MapToken t, Cell at)
+        {
+            var all = grid.View(at, t.Side, t.Sight);
+            if (lit is null) return all;
+            var own = t.Light is > 0 && at != t.At ? grid.View(at, t.Side, t.Light).ToHashSet() : null;
+            return all.Where(c => lit.Contains(c) || own?.Contains(c) == true || MapGrid.Distance(at, c, t.Side) <= 1);
+        }
+        var now = Tokens.Where(t => t.SeatId is not null).SelectMany(t => Eyes(t, t.At)).ToHashSet();
+        var seen = walker is null ? now : (via ?? []).SelectMany(c => Eyes(walker, c)).Concat(now).ToHashSet();
         return this with
         {
             Visible = CellSet.Encode(Map.Width, Map.Height, now.Contains),

@@ -246,7 +246,11 @@ class RpgTest {
             t.s.kpTurn()
             t.s.playerTurn("p2")
             has(mark, t.seen[0].system)
-            assertEquals(Actions.toolsFor(card.system), t.seen[0].tools)
+            // 没有地图、路线和空闲日子时，相关的工具不发
+            assertEquals(
+                Actions.toolsFor(card.system).map { it.name }.filterNot { it in setOf("set_light", "noise", "travel", "downtime", "base") },
+                t.seen[0].tools.map { it.name },
+            )
             val all = t.seen.joinToString("\n") { r -> r.system + r.messages.filterIsInstance<UserMessage>().joinToString("") { it.content } }
             for (word in listOf("调查员", "克苏鲁", "理智")) lacks(word, all)
         }

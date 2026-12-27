@@ -35,8 +35,8 @@ sequenceDiagram
         H-->>G: welcome（只补发缺少的部分）
     end
     loop 游戏进行中
-        G->>H: say / check / roll / push / item / token / point / wall / safety / ballot / ready / advance
-        H-->>G: events / draft / busy / ready / gate / timer / ballots
+        G->>H: say / check / roll / push / item / token / point / wall / safety / ballot / ready / advance<br/>hold / invite / ruling / ponder / share / memory / talk / base
+        H-->>G: events / draft / busy / ready / held / gate / timer / ballots / ideas
     end
 ```
 
@@ -58,8 +58,8 @@ sequenceDiagram
 
 ## “我说完了”（准备机制）
 
-- 当 AI KP 主持且桌上有至少 2 名真人调查员（联机时只计入当前在线的远程座位，避免掉线卡住整桌）时，每人可通过 `ready` 标记“我说完了”。
-- 房主通过 `ReadyStateMsg`（`"t":"ready"`）广播当前已准备的座位列表，并在 `WelcomeMsg.ready` 中下发给新加入或重连的设备。
+- 当 AI KP 主持且桌上有至少 2 名真人调查员（联机时只计入当前在线的远程座位，避免掉线卡住整桌）时，每人可通过 `ready` 表态：说完了（`done`）、这轮让过（`pass`）、还要补充（`more`）。前两种都算准备好了。
+- 房主通过 `ReadyStateMsg`（`"t":"ready"`）广播各座位的表态，并在 `WelcomeMsg.ready` 中下发给新加入或重连的设备。
 - 所有应准备的人均已标记时，AI KP 自动推进并清空准备状态；房主也可随时点“KP 继续（跳过等待）”强制推进并清空。
 - 某位远程玩家掉线时仅将其从准备列表中移除，不会自动触发推进。
 
@@ -106,7 +106,7 @@ sequenceDiagram
 
 ## 修改协议
 
-所有客户端必须用相同的协议版本，目前是 **7**（0.8 起支持 `handout` 图片手书；0.9 起支持 `spectate` 旁观、`ready` 准备与 `WelcomeMsg.ready`；0.11 起支持 `item` 整理物品和 `stash` 公共物品；0.12 起支持 `map` 地图、`token` 移动棋子和 `point` 指一下；0.13 起支持桌面工具的五种事件，以及 `wall`、`safety`、`ballot`、`timer`、`ballots`）。改动消息格式时：
+所有客户端必须用相同的协议版本，目前是 **14**（0.8 起支持 `handout` 图片手书；0.9 起支持 `spectate` 旁观、`ready` 准备与 `WelcomeMsg.ready`；0.11 起支持 `item` 整理物品和 `stash` 公共物品；0.12 起支持 `map` 地图、`token` 移动棋子和 `point` 指一下；0.13 起支持桌面工具的五种事件，以及 `wall`、`safety`、`ballot`、`timer`、`ballots`；0.14–0.20 起依次支持插话与表态、裁定与代为请求灵感、纸条与分头行动、共同回忆、后果与口碑、物件与配合、行程与据点）。改动消息格式时：
 
 1. 同步修改各端的消息定义。
 2. 提高版本号：`GuestMsg.Version`、`PROTOCOL_VERSION`、`roomProtocolVersion`。

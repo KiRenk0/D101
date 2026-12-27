@@ -70,11 +70,20 @@ struct SettingsView: View {
                         get: { app.prefs.manualRoll },
                         set: { var p = app.prefs; p.manualRoll = $0; app.services.setPrefs(p); app.refresh() }
                     ))
-                    Toggle("AI 队友自动行动", isOn: Binding(
+                    Toggle(isOn: Binding(
                         get: { app.prefs.autoMates },
                         set: { var p = app.prefs; p.autoMates = $0; app.services.setPrefs(p); app.refresh() }
-                    ))
+                    )) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("AI 队友自动跟着行动")
+                            Text("AI 主持时，你发言后，被叫到名字的队友会先回应；没叫到谁时，最多一两名队友开口，也可能谁都不说。话多话少可以在每局的“节奏”里选。")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                    }
                 }
+
+                SoundSettings()
 
                 Section("备份与恢复") {
                     Button {

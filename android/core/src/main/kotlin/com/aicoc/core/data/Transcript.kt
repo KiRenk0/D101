@@ -34,6 +34,21 @@ object Transcript {
         is DrawEvent -> Desk.text(ev)
         is SafetyEvent -> "安全牌：${Desk.name(ev.kind)}"
         is VoteEvent -> Desk.text(ev)
+        is RulingEvent -> "${who(seats, ev.seatId)}的打算：${ev.goal}${if (ev.check.isEmpty()) "" else "\n检定：${ev.check}"}${if (ev.risk.isEmpty()) "" else "\n可能的代价：${ev.risk}"}"
+        is RulingNoteEvent -> if (ev.fail.isEmpty()) "" else "失败的后果：${ev.fail}"
+        is RulingAnswerEvent -> "${who(seats, ev.seatId)}${Rulings.text(ev) { who(seats, it) }}"
+        is SplitEvent -> ev.note
+        is ConsequenceEvent -> if (ev.removed) "" else "${if (ev.item.done) "已兑现" else "后果"}：${Ledger.line(ev.item)}"
+        is PlaceEvent, is RouteEvent -> ""
+        is TimeEvent -> ev.note
+        is TravelEvent -> ev.note
+        is DowntimeEvent -> ev.note
+        is BaseEvent -> ev.note
+        is StandingEvent -> ev.note
+        is PropEvent -> "${ev.prop.name}${if (ev.removed) "没有了" else if (ev.prop.state.isEmpty()) "" else "：${ev.prop.state}"}"
+        is BoostEvent -> ev.text(seats.firstNotNullOfOrNull { it.character }?.system ?: RuleSystem.Coc7) { who(seats, it) }
+        is MemoryEvent -> if (ev.removed) "" else "记住了：${ev.memory.text}"
+        is HouseRuleEvent -> if (ev.removed) "不再使用的桌规：${ev.text}" else "桌规：${ev.text}"
         is ClueEvent -> "线索 · ${ev.title}\n${ev.text}"
         is HandoutEvent -> if (ev.caption.isNotEmpty()) "手书 · ${ev.title}\n${ev.caption}" else "手书 · ${ev.title}"
         is SceneEvent -> "${ev.title}${if (ev.time.isNullOrEmpty()) "" else "（${ev.time}）"}${if (ev.description.isEmpty()) "" else "\n${ev.description}"}"
@@ -52,7 +67,8 @@ object Transcript {
         val checks = live.filterIsInstance<CheckEvent>().groupBy { it.checkId }
         return live.filter { e ->
             when {
-                e is SummaryEvent || e is AssistantEvent || e is SeatEvent || e is WallEvent || (e is ClockEvent && e.note.isEmpty()) -> false
+                e is SummaryEvent || e is AssistantEvent || e is SeatEvent || e is WallEvent || (e is ClockEvent && e.note.isEmpty()) || (e is RulingNoteEvent && e.fail.isEmpty()) || e is MemoryEvent || e is ConsequenceEvent || (e is StandingEvent && e.note.isEmpty()) -> false
+                e is PlaceEvent || e is RouteEvent || (e is TimeEvent && e.note.isEmpty()) || (e is TravelEvent && e.note.isEmpty()) || (e is DowntimeEvent && e.note.isEmpty()) || (e is BaseEvent && e.note.isEmpty()) -> false
                 // 地图事件只给 KP，但“展开地图”这样的说明是公开的
                 e is MapEvent -> e.note != null
                 !includePrivate && e.vis != Visibility.Public -> false

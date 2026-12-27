@@ -9,12 +9,22 @@ struct PlayPanelsView: View {
     let hostTable: HostTable?
     /// 局面每次变化都会递增，靠它刷新已经打开的页面
     let version: Int
+    /// 收起这一页并跳到记录里的某一条
+    var onJump: (Int) -> Void = { _ in }
 
     @State private var tab = 0
+    @State private var memoryEdit: MemoryEdit?
+    @State private var talkTo: TalkTarget?
+    /// 写好的话，等弹出页收起后再说出口
+    @State private var talkText: (target: TalkTarget, text: String)?
+    @State private var showBackstage = false
+    @State private var askSpoiler = false
+    @State private var journeySheet: JourneySheet?
     @State private var bagSeat = ""
     @State private var bagSheet: BagSheet?
     @State private var deskSheet: DeskSheet?
     @State private var showWall = false
+    @State private var showPublic = false
     @State private var noteText = ""
     @State private var summaryText = ""
     @State private var summaryRevealed = false
@@ -37,7 +47,9 @@ struct PlayPanelsView: View {
                     Text("角色").tag(0)
                     Text("背包").tag(4)
                     Text("桌面").tag(5)
+                    Text("行程").tag(7)
                     Text("线索").tag(1)
+                    Text("记事").tag(6)
                     Text("笔记").tag(2)
                     Text("管理").tag(3)
                 }
@@ -50,7 +62,15 @@ struct PlayPanelsView: View {
                     case 1: cluesTab
                     case 2: notesTab
                     case 4: bagTab
-                    case 5: DeskTab(table: table, host: hostTable, version: version, sheet: $deskSheet)
+                    case 5:
+                        Section {
+                            Button { showPublic = true } label: { Label("公共桌面", systemImage: "tv") }
+                        } footer: {
+                            Text("占满屏幕，只显示公开内容。可以把设备摊在桌上，或者隔空播放给大家看。")
+                        }
+                        DeskTab(table: table, host: hostTable, version: version, sheet: $deskSheet)
+                    case 6: MemoryTab(table: table, version: version, editing: $memoryEdit, jump: onJump)
+                    case 7: JourneyTab(table: table, host: hostTable, version: version, sheet: $journeySheet)
                     default: manageTab
                     }
                 }
@@ -65,6 +85,10 @@ struct PlayPanelsView: View {
                 summaryText = state.summary?.text ?? ""
             }
             .sheet(item: $shareFile) { f in ShareSheet(items: [f.url]) }
+            .modifier(LedgerSheets(table: table, hostTable: hostTable, memoryEdit: $memoryEdit, showBackstage: $showBackstage, askSpoiler: $askSpoiler, journey: $journeySheet))
+            .sheet(item: $talkTo, onDismiss: speak) { t in
+                TalkForm(target: t) { text in talkText = (target: t, text: text) }
+            }
             .sheet(item: $bagSheet) { s in
                 if let seat = currentBagSeat, let src = bagSource(seat) {
                     BagSheetView(source: src, sheet: s).environmentObject(app)
@@ -75,6 +99,9 @@ struct PlayPanelsView: View {
             }
             .fullScreenCover(isPresented: $showWall) {
                 WallScreen(table: table, version: version).environmentObject(app)
+            }
+            .fullScreenCover(isPresented: $showPublic) {
+                PublicTableView(table: table, host: hostTable, version: version).environmentObject(app)
             }
             .sheet(item: $patchTarget) { seat in
                 if let host = hostTable, let st = state.status[seat.id], let ch = seat.character {
@@ -109,6 +136,40 @@ struct PlayPanelsView: View {
         }
     }
 
+    /// 回答在对话里慢慢出来，所以连同这一页一起收起。
+    private func speak() {
+        guard let said = talkText else { return }
+        talkText = nil
+        let table = self.table
+        dismiss()
+        Task { @MainActor in
+            do { try await table.talk(seatId: said.target.me.id, mateId: said.target.mate.id, text: said.text) }
+            catch { app.showError(error) }
+        }
+    }
+
+    /// 本机谁可以找这名 AI 同伴聊天；现在不行时为空。
+    private func talker(_ mate: Seat) -> Seat? {
+        guard mate.control == .ai, state.combat == nil, !state.events.isEmpty else { return nil }
+        return state.investigators.first { table.mine.contains($0.id) && state.together($0.id, mate.id) }
+    }
+
+    /// 房主能不能单独请这位 AI 队友行动。
+    private func canCall(_ mate: Seat) -> Bool {
+        guard let host = hostTable, mate.control == .ai else { return false }
+        if table.isKp { return true }
+        // AI 主持的战斗里按顺序行动，不能插队；镜头不在这边的也先等一等
+        return state.combat == nil && !state.events.isEmpty && host.mates.contains { $0.id == mate.id }
+    }
+
+    private func call(_ mate: Seat) {
+        guard let host = hostTable else { return }
+        dismiss()
+        Task { @MainActor in
+            do { try await host.mateTurn(seatId: mate.id) } catch { app.showError(error) }
+        }
+    }
+
     @ViewBuilder
     private var charactersTab: some View {
         ForEach(state.investigators, id: \.id) { seat in
@@ -127,6 +188,18 @@ struct PlayPanelsView: View {
                     if !st.conditions.isEmpty {
                         Text("状态：" + st.conditions.map { Status.formatCondition($0, rounds: st.conditionRounds) }.joined(separator: "、"))
                             .font(.caption).foregroundColor(.orange)
+                    }
+                    if let me = talker(seat) {
+                        Button { talkTo = TalkTarget(me: me, mate: seat) } label: {
+                            Label("聊聊", systemImage: "bubble.left.and.bubble.right").font(.caption)
+                        }
+                        .disabled(table.busy)
+                        .accessibilityLabel("找\(seat.displayName)聊聊")
+                    }
+                    if canCall(seat) {
+                        Button { call(seat) } label: { Label("让他们行动", systemImage: "figure.walk").font(.caption) }
+                            .disabled(table.busy)
+                            .accessibilityLabel("让\(seat.displayName)行动")
                     }
                     if hostTable != nil || table.mine.contains(seat.id) {
                         Button {
@@ -250,15 +323,11 @@ struct PlayPanelsView: View {
             if state.clueList.isEmpty {
                 Text("还没有线索。").font(.subheadline).foregroundColor(.secondary)
             } else {
-                ForEach(state.clueList, id: \.clueId) { cl in
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(cl.title).font(.headline)
-                        Text(cl.text).font(.subheadline)
-                    }
-                }
+                ForEach(state.clues) { ev in clueRow(ev) }
             }
         }
-        let world = WorldDirectory.build(visibleState: state, notes: table.worldNotes)
+        // 共用屏幕时只列大家都知道的
+        let world = WorldDirectory.build(visibleState: table.shared ? table.publicView().state : state, notes: table.worldNotes)
         Section {
             if world.isEmpty {
                 Text("暂无记录。").font(.subheadline).foregroundColor(.secondary)
@@ -286,6 +355,20 @@ struct PlayPanelsView: View {
             }
         } header: {
             Text("人物与地点")
+        }
+    }
+
+    /// 共用屏幕时，私人线索连标题也不显示。
+    @ViewBuilder
+    private func clueRow(_ ev: GameEvent) -> some View {
+        if table.shared && ev.vis != .public {
+            Text("有一条私人线索，请在对话中由本人查看。").font(.subheadline).foregroundColor(.secondary)
+        } else if case .clue(let cl) = ev.kind {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(cl.title).font(.headline)
+                Text(cl.text).font(.subheadline)
+                if table.isKp && ev.vis != .public { Text("并非所有人可见").font(.caption).foregroundColor(.secondary) }
+            }
         }
     }
 
@@ -341,6 +424,11 @@ struct PlayPanelsView: View {
                     showGameSettings = true
                 } label: {
                     Label("修改本局设置（模组/资料/模型/要求）", systemImage: "gearshape")
+                }
+                Button {
+                    if table.isKp { showBackstage = true } else { askSpoiler = true }
+                } label: {
+                    Label("幕后", systemImage: "eye.slash")
                 }
                 if let kp = state.seat(Seat.kp) {
                     Picker("主持人 (KP)", selection: Binding(
@@ -436,6 +524,31 @@ struct PlayPanelsView: View {
     }
 }
 
+/// 记事、幕后和行程的弹出页，单独放一处，免得上面的界面太长。
+private struct LedgerSheets: ViewModifier {
+    let table: GameTable
+    let hostTable: HostTable?
+    @Binding var memoryEdit: MemoryEdit?
+    @Binding var showBackstage: Bool
+    @Binding var askSpoiler: Bool
+    @Binding var journey: JourneySheet?
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: $memoryEdit) { e in MemoryForm(table: table, edit: e) }
+            .sheet(item: $journey) { s in JourneySheetView(table: table, host: hostTable, sheet: s) }
+            .sheet(isPresented: $showBackstage) {
+                if let host = hostTable { BackstageView(host: host) }
+            }
+            .alert("可能包含剧透", isPresented: $askSpoiler) {
+                Button("仍要查看") { showBackstage = true }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("这里是主持人记下的后果和各方态度，可能剧透之后的发展。确定要查看吗？")
+            }
+    }
+}
+
 struct KpToolsView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.dismiss) private var dismiss
@@ -451,6 +564,10 @@ struct KpToolsView: View {
     @State private var handoutItem: PhotosPickerItem?
     @State private var handoutData: Data?
     @State private var handoutTarget = "public"
+    @State private var showRuling = false
+    @State private var rulingSent = false
+    @State private var showAssist = false
+    @State private var assistSent = false
 
     var body: some View {
         NavigationStack {
@@ -467,6 +584,22 @@ struct KpToolsView: View {
                     }
                     .disabled(assistantQuestion.trimmingCharacters(in: .whitespaces).isEmpty || table.busy)
                 }
+
+                Section {
+                    Button("裁定") { showRuling = true }
+                        .disabled(table.session.state.investigators.allSatisfy { $0.control == .ai })
+                } footer: {
+                    Text("先把打算和代价说给玩家听，照做时才掷骰。")
+                }
+
+                Section {
+                    Button("配合") { showAssist = true }
+                        .disabled(table.session.state.investigators.count < 2)
+                } footer: {
+                    Text("有人帮忙、引开注意或掩护时，按规则给下一次检定加成。")
+                }
+
+                if table.session.state.combat != nil { combatSection }
 
                 Section("切换场景") {
                     TextField("场景标题", text: $sceneTitle)
@@ -540,9 +673,40 @@ struct KpToolsView: View {
             }
             .navigationTitle("主持工具")
             .navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented: $showRuling, onDismiss: {
+                if rulingSent { dismiss() }
+            }) {
+                RulingForm(host: table) { rulingSent = true }
+            }
+            .sheet(isPresented: $showAssist, onDismiss: {
+                if assistSent { dismiss() }
+            }) {
+                AssistForm(host: table) { assistSent = true }
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
             }
+        }
+    }
+
+    private var combatSection: some View {
+        Section {
+            Menu("结束战斗") {
+                ForEach(CombatEnd.all, id: \.id) { x in
+                    Button(x.label) { endCombat(x.id) }
+                }
+            }
+        } footer: {
+            Text("撤离、谈成、躲过或制服对方，和打赢一样算解决了冲突。")
+        }
+    }
+
+    private func endCombat(_ outcome: String) {
+        Task {
+            do {
+                try await table.session.act(name: "combat", args: ["action": .string("end"), "outcome": .string(outcome)])
+                dismiss()
+            } catch { app.showError(error) }
         }
     }
 
@@ -575,6 +739,10 @@ struct SettleView: View {
     @State private var campFacts = ""
     @State private var campRels = ""
     @State private var campClues = ""
+    @State private var campEnding = ""
+    @State private var endingBusy = false
+    /// 出错原因。这一页在弹出层里，全局提示会被挡住
+    @State private var campError = ""
 
     var body: some View {
         NavigationStack {
@@ -630,6 +798,16 @@ struct SettleView: View {
                             TextEditor(text: $campRels).frame(minHeight: 60)
                             Text("遗留线索（每行一条）").font(.caption).foregroundColor(.secondary)
                             TextEditor(text: $campClues).frame(minHeight: 60)
+                            Text("结局回访：回头看几次重要的选择带来了什么。请核对后再保存，下一局的主持人和同伴都会知道").font(.caption).foregroundColor(.secondary)
+                            TextEditor(text: $campEnding).frame(minHeight: 100).accessibilityLabel("结局回访")
+                            Button(endingBusy ? "正在回顾…" : "AI 写结局回访") { writeEnding(host) }
+                                .disabled(endingBusy)
+                            if !host.session.state.memories.isEmpty {
+                                Text("目标、传闻和共同回忆 \(host.session.state.memories.count) 条会一并保存，可以先在“记事”栏核对。上面几项所有同伴都知道；这些只有当时在场的人知道。")
+                                    .font(.caption).foregroundColor(.secondary)
+                            }
+                            Text("还没兑现的后果和各方态度也会带到下一局，可以在“幕后”里查看。").font(.caption).foregroundColor(.secondary)
+                            if !campError.isEmpty { Text(campError).font(.caption).foregroundColor(.red) }
                             Button("保存至战役并关联本局") {
                                 saveCampaign(host)
                             }
@@ -665,23 +843,39 @@ struct SettleView: View {
         }
     }
 
+    private func writeEnding(_ host: HostTable) {
+        endingBusy = true
+        campError = ""
+        Task {
+            defer { endingBusy = false }
+            do { campEnding = try await host.writeEnding() }
+            catch { campError = (error as? CocError)?.message ?? (error as? LlmError)?.message ?? error.localizedDescription }
+        }
+    }
+
     private func saveCampaign(_ host: HostTable) {
         func splitLines(_ s: String) -> [String] {
             s.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         }
         let existing = host.game.campaignId.flatMap { app.store.campaign($0) }
         let now = Store.nowMs()
-        let camp = Campaign(
-            id: existing?.id ?? CocChars.newId(),
-            title: String(campTitle.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60)),
-            facts: splitLines(campFacts),
-            relations: splitLines(campRels),
-            openClues: splitLines(campClues),
-            characterIds: existing?.characterIds ?? host.view.state.investigators.compactMap { $0.character?.id },
-            createdAt: existing?.createdAt ?? now,
-            updatedAt: now,
-            system: host.system
-        )
+        // 以原来的战役为底，没有列在这一页的内容不能丢
+        var camp = existing ?? Campaign(id: CocChars.newId(), createdAt: now, system: host.system)
+        camp.title = String(campTitle.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60))
+        camp.facts = splitLines(campFacts)
+        camp.relations = splitLines(campRels)
+        camp.openClues = splitLines(campClues)
+        for id in host.view.state.investigators.compactMap({ $0.character?.id }) where !camp.characterIds.contains(id) {
+            camp.characterIds.append(id)
+        }
+        camp.updatedAt = now
+        camp = Ledger.save(camp, host.session.state)
+        let ending = campEnding.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !ending.isEmpty {
+            // 同一局再次保存时替换，不重复添加
+            let story = host.session.state.story ?? ""
+            camp.endings = (camp.endings ?? []).filter { $0.game != story } + [CampaignEnding(game: story, title: host.title, text: ending)]
+        }
         do {
             try app.store.save(camp)
             var nextGame = host.game
@@ -905,6 +1099,8 @@ struct GameSettingsSheet: View {
     @State private var house = ""
     @State private var lines = ""
     @State private var veils = ""
+    @State private var pace = Pace()
+    @State private var guestIdeas = Game.defaultGuestIdeas
 
     var body: some View {
         NavigationStack {
@@ -951,6 +1147,12 @@ struct GameSettingsSheet: View {
                 Section("给 AI 的额外要求") {
                     TextEditor(text: $house).frame(minHeight: 80)
                 }
+                PaceSection(pace: $pace)
+                Section {
+                    Stepper("每名加入者可用几次行动灵感：\(guestIdeas)", value: $guestIdeas, in: 0...999)
+                } footer: {
+                    Text("用你的模型接口，每次开桌重新计算；0 为不开放")
+                }
                 SafetyLimitsSection(lines: $lines, veils: $veils)
             }
             .navigationTitle("本局设置")
@@ -967,6 +1169,8 @@ struct GameSettingsSheet: View {
                         next.house = house
                         next.lines = lines
                         next.veils = veils
+                        next.pace = pace
+                        next.guestIdeas = guestIdeas
                         var models = next.models
                         if kpModel.isEmpty { models.removeValue(forKey: TurnRole.kp.rawValue) } else { models[TurnRole.kp.rawValue] = kpModel }
                         if visionModel.isEmpty { models.removeValue(forKey: TurnRole.vision.rawValue) } else { models[TurnRole.vision.rawValue] = visionModel }
@@ -994,6 +1198,8 @@ struct GameSettingsSheet: View {
                 house = g.house
                 lines = g.lines ?? ""
                 veils = g.veils ?? ""
+                pace = g.pace ?? Pace()
+                guestIdeas = g.guestIdeas ?? Game.defaultGuestIdeas
             }
         }
     }

@@ -27,6 +27,17 @@ public sealed record Prefs
     public bool ManualRoll { get; init; } = true;
     /// <summary>AI 队友在玩家之后自动行动</summary>
     public bool AutoMates { get; init; } = true;
+    /// <summary>朗读主持人和 AI 角色的话</summary>
+    public bool Read { get; init; }
+    /// <summary>语速，-5 到 5</summary>
+    public int ReadRate { get; init; }
+    /// <summary>朗读和环境声的音量，0 到 100</summary>
+    public int ReadVolume { get; init; } = 80;
+    public int SoundVolume { get; init; } = 40;
+    /// <summary>系统语音的名字；空表示自动选中文语音。各平台写法不同，找不到时自动选</summary>
+    public string ReadVoice { get; init; } = "";
+    /// <summary>减弱动效：掷骰直接显示结果</summary>
+    public bool Calm { get; init; }
     /// <summary>启动时检查新版本，每天最多一次</summary>
     public bool AutoUpdate { get; init; } = true;
     /// <summary>键为 kp、player、summary</summary>
@@ -111,6 +122,8 @@ public sealed record Unsent(string Text)
     public string To { get; init; } = "public";
     public string Npc { get; init; } = "";
     public bool Secret { get; init; }
+    /// <summary>只说给这些座位听</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<string>? Whisper { get; init; }
     /// <summary>加入别人的房间时，是哪一个房间</summary>
     public string? Room { get; init; }
 }
@@ -135,9 +148,20 @@ public abstract class Table : IDisposable
     /// <summary>本机控制的座位</summary>
     public abstract IReadOnlyList<string> Mine { get; }
     public virtual bool IsSpectator => false;
-    public virtual IReadOnlyList<string> ReadySeats => [];
+    /// <summary>各座位的表态：说完了、让过、还要补充</summary>
+    public virtual IReadOnlyDictionary<string, Stance> Stances => new Dictionary<string, Stance>();
+    /// <summary>不用再等的座位：说完了或让过</summary>
+    public IReadOnlyList<string> ReadySeats => [.. Stances.Where(x => x.Value != Stance.More).Select(x => x.Key)];
     public virtual IReadOnlyList<string> ReadyTargets => [];
-    public virtual Task SetReady(string seatId, bool ready) => Task.CompletedTask;
+    /// <param name="stance">空表示收回</param>
+    public virtual Task SetStance(string seatId, Stance? stance) => Task.CompletedTask;
+    public Task SetReady(string seatId, bool ready) => SetStance(seatId, ready ? Stance.Done : null);
+    /// <summary>谁喊了“等等”；没有时为空</summary>
+    public virtual string? Holder => null;
+    /// <summary>喊“等等”，或者收回后继续。</summary>
+    public virtual Task Hold(string seatId, bool on) => Task.CompletedTask;
+    /// <summary>请主持人问问某人。不显示是谁提的。</summary>
+    public virtual Task Invite(string seatId) => Task.CompletedTask;
     public abstract bool Busy { get; }
     public virtual bool Offline => false;
     public bool IsKp => Mine.Contains(Seat.KpId);
@@ -171,9 +195,23 @@ public abstract class Table : IDisposable
     }
     protected void Notify(string text) => Notice?.Invoke(text);
 
-    public abstract Task Say(string seatId, Channel channel, string text, bool secret);
+    /// <param name="to">只说给这些座位听</param>
+    public abstract Task Say(string seatId, Channel channel, string text, bool secret, IReadOnlyList<string>? to = null);
+    /// <summary>把只有自己这边知道的一条内容告诉大家。</summary>
+    public abstract Task Share(string seatId, string eventId);
+    /// <summary>核对共同回忆，含义同 remember 动作</summary>
+    public abstract Task Memory(string seatId, MemoryMsg m);
+    /// <summary>在据点存取自己的物品。</summary>
+    public abstract Task BaseItem(string seatId, BaseMsg m);
+    /// <summary>休整时找一名 AI 同伴聊天，不推进剧情。</summary>
+    public abstract Task Talk(string seatId, string mateId, string text);
+    /// <summary>谁都可以看的内容，给摊在桌上的公共屏幕用。</summary>
+    public abstract View PublicView();
+    /// <summary>几个人共用这台设备，私密内容要由本人点开。</summary>
+    public bool Shared => !IsKp && Mine.Count > 1;
     public abstract Task Check(string seatId, string skill, CheckExtra? extra = null);
-    public abstract Task Roll(string expr);
+    /// <param name="seatId">谁掷的；空表示由本机第一个座位掷</param>
+    public abstract Task Roll(string expr, string? seatId = null);
     public abstract Task Push(string checkId, string how);
     public abstract Task Advance();
     /// <summary>整理物品，含义同 move_item 动作。add、discard 和改名改数量只有房主能用。</summary>
@@ -196,6 +234,22 @@ public abstract class Table : IDisposable
     /// <summary>本机座位投过什么，只在本机显示</summary>
     protected Dictionary<(string Vote, string Seat), int> Own { get; } = [];
     public int? CastBy(string voteId, string seatId) => Own.TryGetValue((voteId, seatId), out var i) ? i : null;
+    // ---------- 行动灵感 ----------
+
+    /// <summary>本机可以请求行动灵感</summary>
+    public abstract bool CanPonder { get; }
+    /// <summary>正在为本机的座位想，不占用整桌</summary>
+    public abstract bool Pondering { get; }
+    /// <summary>该座位当前可用的行动灵感。局面有新变化后自动作废。</summary>
+    public abstract IReadOnlyList<string> IdeasFor(string seatId);
+    public abstract Task Ponder(string seatId);
+    public abstract void StopPondering();
+    public abstract void ClearIdeas();
+
+    /// <summary>回答主持人的裁定。</summary>
+    /// <param name="helper">想请谁帮忙，座位编号</param>
+    public abstract Task AnswerRuling(string seatId, string rulingId, RulingChoice choice, string? helper = null);
+
     /// <summary>现实时间的倒计时；没有时为空</summary>
     public Countdown? Timer { get; private set; }
     protected void SetTimer(string title, int seconds)
@@ -224,7 +278,16 @@ public sealed class HostTable : Table, IGates
     private readonly SynchronizationContext? _context = SynchronizationContext.Current;
     private RoomServer? _server;
     private RoomBeacon? _beacon;
-    private readonly HashSet<string> _ready = [];
+    private readonly Dictionary<string, Stance> _ready = [];
+    private readonly HashSet<string> _invited = [];
+    private string? _holder;
+    /// <summary>这一轮因“等等”而停下，还没接着讲</summary>
+    private bool _cut;
+    /// <summary>停稳后要做什么：接着讲，或回应刚插进来的话</summary>
+    private Channel? _said;
+    private bool _goOn;
+    /// <summary>已经结算、还没来得及告诉主持人的事</summary>
+    private string _carry = "";
     private bool _working;
     private readonly Dictionary<string, int> _ballots = [];
     private string _ballotVote = "";
@@ -232,8 +295,10 @@ public sealed class HostTable : Table, IGates
     private TurnError? _lastError;
     private Func<Task>? _retry;
     private string? _lastModel;
-    private CancellationTokenSource? _ponder;
-    private (string SeatId, int LastSeq, List<string> Items)? _ideas;
+    private readonly Dictionary<string, CancellationTokenSource> _ponders = [];
+    private readonly Dictionary<string, (int LastSeq, List<string> Items)> _ideas = [];
+    /// <summary>每名加入者这次开桌已经请求了几次</summary>
+    private readonly Dictionary<string, int> _asked = [];
     private readonly List<(string Role, LlmProfile Profile, TokenUsage Tokens)> _pendingUsage = [];
 
     public Game Game { get; private set; }
@@ -267,10 +332,20 @@ public sealed class HostTable : Table, IGates
         _s = s;
         Game = s.Store.Game(gameId) ?? throw new CocException("找不到这个存档");
         Library = BuildLibrary(Game);
+        // 新开的局等有了第一条记录再写，免得各设备认这一局的编号不同
+        if (Game.CampaignId is { } from && s.Store.Log(gameId) is { Count: > 0 } before)
+        {
+            var state = GameLog.Replay(Game.Seats, before);
+            if (Game.Story is { } story) state.Story = story;
+            var camp = s.Store.Campaign(from);
+            List<GameEvent> missing = [.. Memories.Recall(state, camp), .. Ledger.Recall(state, camp)];
+            missing = [.. missing.Select(e => Party.Scoped(state, e, Seat.KpId))];
+            if (missing.Count > 0) s.Store.Append(gameId, missing, Seat.KpId);
+        }
         Session? created = null;
         created = new(new()
         {
-            System = Game.System, Seats = Game.Seats, Log = s.Store.Log(gameId), Library = Library, House = Game.House, Safety = Game.Limits,
+            System = Game.System, Seats = Game.Seats, Log = s.Store.Log(gameId), Library = Library, House = Game.House, Safety = Game.Limits, Pace = Game.Pace, Story = Game.Story,
             Campaign = Game.CampaignId is { } cid ? s.Store.Campaign(cid) : null, Gates = this,
             Append = (items, by) => Task.Run<IReadOnlyList<GameEvent>>(() => s.Store.Append(gameId, items, by)),
             Chat = (role, r, onText, ct) =>
@@ -358,12 +433,15 @@ public sealed class HostTable : Table, IGates
             TableIds = updated.TableIds is { Count: > 0 } ts ? [.. ts] : null,
             Lines = Limit(updated.Lines),
             Veils = Limit(updated.Veils),
+            Pace = updated.Pace == new Pace() ? null : updated.Pace,
+            GuestIdeas = updated.GuestIdeas is { } n && n != Game.DefaultGuestIdeas ? Math.Clamp(n, 0, 999) : null,
         };
         static string? Limit(string? s) => s?.Trim() is { Length: > 0 } t ? t[..Math.Min(1000, t.Length)] : null;
         _s.Store.Save(next);
         Game = next;
         Library = BuildLibrary(next);
-        Session.UpdateConfig(Library, next.House, next.CampaignId is { } cid ? _s.Store.Campaign(cid) : null, next.Limits);
+        Session.UpdateConfig(Library, next.House, next.CampaignId is { } cid ? _s.Store.Campaign(cid) : null, next.Limits, next.Pace);
+        foreach (var seat in Session.State.Seats.Where(s => s.Control == Control.Remote)) SendIdeas(seat.Id);
         _lastError = null;
         Bump();
     }
@@ -372,7 +450,9 @@ public sealed class HostTable : Table, IGates
     {
         // 排队期间这一轮可能已经结束
         if (d is not null && !Session.Busy) return;
-        Draft = d;
+        // 分头行动或私下说话时，本机看不到的不显示；共用屏幕时只要有一人不该看就不显示
+        var mine = Mine;
+        Draft = d?.To is { } to && !IsKp && (mine.Count == 0 || !mine.All(to.Contains)) ? null : d;
         Room?.DraftChanged(d);
         Bump();
     }
@@ -383,38 +463,86 @@ public sealed class HostTable : Table, IGates
     public override bool Busy => _working || Session.Busy;
     public override IReadOnlyList<GateInfo> Gates => [.. _gates.Select(g => g.Info)];
     public override IReadOnlyList<string> Mine => [.. Session.State.Seats.Where(s => s.Control == Control.Local).Select(s => s.Id)];
-    public override IReadOnlyList<string> ReadySeats => [.. _ready];
-    public override IReadOnlyList<string> ReadyTargets => [.. Actions.Investigators(Session.State)
+    public override IReadOnlyDictionary<string, Stance> Stances => _ready;
+    public override string? Holder => _holder;
+    /// <summary>在座的真人玩家</summary>
+    private List<string> Present => [.. Actions.Investigators(Session.State)
         .Where(s => s.Control != Control.Ai && (s.Control != Control.Remote || Room?.Online(s.Id) == true))
         .Select(s => s.Id)];
+    /// <summary>这一轮要等的人；分头行动时只等镜头所在的那组</summary>
+    public override IReadOnlyList<string> ReadyTargets => [.. Present.Where(InFocus)];
+    private bool InFocus(string seatId) => Session.State.FocusGroup is not { } g || g.Seats.Contains(seatId);
 
     private void ClearReady()
     {
         if (_ready.Count == 0) return;
         _ready.Clear();
-        Room?.ReadyChanged([]);
+        Room?.ReadyChanged(_ready);
     }
 
     private void PruneReady()
     {
         var valid = ReadyTargets.ToHashSet();
-        if (_ready.RemoveWhere(id => !valid.Contains(id)) > 0) Room?.ReadyChanged(ReadySeats);
+        var gone = _ready.Keys.Where(id => !valid.Contains(id)).ToList();
+        foreach (var id in gone) _ready.Remove(id);
+        if (gone.Count > 0) Room?.ReadyChanged(_ready);
+        if (_holder is { } h && !valid.Contains(h)) SetHolder(null);
     }
 
-    public override Task SetReady(string seatId, bool ready)
+    public override Task SetStance(string seatId, Stance? stance)
     {
         if (seatId == Seat.SpectatorId || seatId == Seat.KpId) throw new CocException("不能为该座位切换准备状态");
-        var changed = ready ? _ready.Add(seatId) : _ready.Remove(seatId);
+        var changed = _ready.TryGetValue(seatId, out var old) ? old != stance : stance is not null;
+        if (stance is { } x) _ready[seatId] = x;
+        else _ready.Remove(seatId);
         if (changed)
         {
-            Room?.ReadyChanged(ReadySeats);
+            Room?.ReadyChanged(_ready);
             Bump();
         }
-        if (AiKp && !Busy && !Session.State.Paused)
+        if (AiKp && !Busy && !Session.State.Paused && _holder is null)
         {
             var targets = ReadyTargets;
-            if (targets.Count >= 2 && targets.All(_ready.Contains)) return Run();
+            if (targets.Count >= 2 && targets.All(ReadySeats.Contains)) return Run();
         }
+        return Task.CompletedTask;
+    }
+
+    // ---------- 插话 ----------
+
+    private void SetHolder(string? seatId)
+    {
+        if (_holder == seatId) return;
+        _holder = seatId;
+        Room?.DeskChanged(new HeldMsg(seatId));
+        Bump();
+    }
+
+    private string NameOf(string seatId) => Session.State.Seats.Find(s => s.Id == seatId)?.DisplayName ?? "";
+
+    /// <summary>AI 主持时在下一个还没结算的动作前停下；真人主持时只是举手示意。</summary>
+    public override Task Hold(string seatId, bool on)
+    {
+        if (on)
+        {
+            if (!ReadyTargets.Contains(seatId)) throw new CocException("只有在座的真人玩家可以插话");
+            if (_holder is { } other && other != seatId) throw new CocException($"{NameOf(other)}已经喊了“等等”，先听完再说");
+            SetHolder(seatId);
+            if (AiKp && _advancing) Session.Hold();
+            return Task.CompletedTask;
+        }
+        // KP 可以替人收回，免得有人离开后卡住
+        if (_holder is null || (_holder != seatId && seatId != Seat.KpId)) return Task.CompletedTask;
+        SetHolder(null);
+        if (_advancing) _goOn = true;
+        else if (_cut && AiKp && !Busy && !Session.State.Paused) return Run(note: GoOn);
+        return Task.CompletedTask;
+    }
+
+    public override Task Invite(string seatId)
+    {
+        if (!ReadyTargets.Contains(seatId)) throw new CocException("只能请主持人问在座的真人玩家");
+        _invited.Add(seatId);
         return Task.CompletedTask;
     }
 
@@ -463,7 +591,8 @@ public sealed class HostTable : Table, IGates
     /// <summary>生成无剧透的“上次讲到”回顾（按视角与最新序号本地缓存）。</summary>
     public async Task<string> GenerateRecap(bool forceRefresh = false, CancellationToken ct = default)
     {
-        var viewer = IsKp ? Seat.KpId : Mine.FirstOrDefault() ?? "viewer";
+        // 共用屏幕时只回顾大家都知道的
+        var viewer = IsKp ? Seat.KpId : Mine is [var one] ? one : Seat.SpectatorId;
         var key = $"recap:{Game.Id}:{viewer}";
         var lastSeq = View.State.LastSeq;
         if (!forceRefresh && _s.Store.Setting<RecapCache>(key) is { } cached && cached.LastSeq == lastSeq && cached.Text.Length > 0)
@@ -480,31 +609,58 @@ public sealed class HostTable : Table, IGates
         return text;
     }
 
-    /// <summary>正在想“行动灵感”，不占用整桌，期间可以照常发言。</summary>
-    public bool Pondering => _ponder is not null;
+    public override bool CanPonder => true;
+    public override bool Pondering => _ponders.Keys.Any(Mine.Contains);
 
-    /// <summary>该座位当前可用的行动灵感。局面有新变化后自动作废。</summary>
-    public IReadOnlyList<string> IdeasFor(string seatId) =>
-        _ideas is { } x && x.SeatId == seatId && x.LastSeq == Session.State.LastSeq ? x.Items : [];
+    public override IReadOnlyList<string> IdeasFor(string seatId) =>
+        _ideas.TryGetValue(seatId, out var x) && x.LastSeq == Session.State.LastSeq ? x.Items : [];
 
-    public void ClearIdeas()
+    public override void ClearIdeas()
     {
-        _ideas = null;
+        foreach (var id in Mine) _ideas.Remove(id);
         Bump();
     }
 
-    /// <summary>给真人玩家想几条可选的行动。只存在内存里，不写进记录，也不发给别人。</summary>
-    public async Task Ponder(string seatId)
+    private int IdeasLeft(string seatId) => Math.Max(0, (Game.GuestIdeas ?? Game.DefaultGuestIdeas) - _asked.GetValueOrDefault(seatId));
+    private IdeasMsg IdeasOf(string seatId) => new([.. IdeasFor(seatId)], _ponders.ContainsKey(seatId), IdeasLeft(seatId));
+    private void SendIdeas(string seatId) => Room?.ToSeat(seatId, IdeasOf(seatId));
+
+    /// <summary>替加入者想，用房主的接口，次数由房主限制。</summary>
+    private async Task PonderFor(string seatId)
     {
-        if (Busy || Pondering) throw new CocException("请等这一轮结束再试");
+        if (IdeasLeft(seatId) == 0) throw new CocException(Game.GuestIdeas == 0 ? "房主没有开放行动灵感" : "这次开桌的行动灵感次数用完了");
+        _asked[seatId] = _asked.GetValueOrDefault(seatId) + 1;
+        try
+        {
+            var work = Ponder(seatId);
+            SendIdeas(seatId);
+            await work;
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // 没有得到结果，不算次数
+            _asked[seatId]--;
+            throw;
+        }
+        finally
+        {
+            SendIdeas(seatId);
+        }
+    }
+
+    /// <summary>给真人玩家想几条可选的行动。只存在内存里，不写进记录，也不发给别人。</summary>
+    public override async Task Ponder(string seatId)
+    {
+        if (Busy || _ponders.ContainsKey(seatId)) throw new CocException("请等这一轮结束再试");
         var state = Session.State;
-        if (seatId == Seat.KpId || !Mine.Contains(seatId) || state.Seats.Find(x => x.Id == seatId)?.Character is null)
-            throw new CocException("只能为本机操作的角色想点子");
+        var seat = state.Seats.Find(x => x.Id == seatId);
+        if (seatId == Seat.KpId || seat?.Character is null || seat.Control == Control.Ai)
+            throw new CocException("只能为真人玩家的角色想点子");
         var p = _s.ProfileFor(Role.Player, Game);
         var seq = state.LastSeq;
-        var req = Prompts.Ideas(state.Seats, Session.Log.ToArray(), seatId, new(p.ContextTokens, Math.Min(p.MaxTokens, p.ContextTokens / 3)), Game.System, Mine.Count > 1, IdeasFor(seatId), Game.Limits);
+        var req = Prompts.Ideas(state.Seats, Session.Log.ToArray(), seatId, new(p.ContextTokens, Math.Min(p.MaxTokens, p.ContextTokens / 3)), Game.System, seat.Control == Control.Local && Mine.Count > 1, IdeasFor(seatId), Game.Limits);
         using var cts = new CancellationTokenSource();
-        _ponder = cts;
+        _ponders[seatId] = cts;
         Bump();
         try
         {
@@ -517,7 +673,7 @@ public sealed class HostTable : Table, IGates
             if (cts.IsCancellationRequested || Session.State.LastSeq != seq) return;
             var items = Prompts.ParseIdeas(res.Text);
             if (items.Count == 0) throw new CocException("模型没有给出可用的建议，可以再试一次");
-            _ideas = (seatId, seq, items);
+            _ideas[seatId] = (seq, items);
         }
         catch (Exception e) when (cts.IsCancellationRequested && e is OperationCanceledException or LlmException { Kind: LlmErrorKind.Aborted })
         {
@@ -525,17 +681,42 @@ public sealed class HostTable : Table, IGates
         }
         finally
         {
-            _ponder = null;
+            _ponders.Remove(seatId);
             FlushUsage();
             Bump();
         }
     }
-    public void StopPondering() => _ponder?.Cancel();
+    public override void StopPondering()
+    {
+        foreach (var id in Mine) StopPondering(id);
+    }
+    private void StopPondering(string seatId)
+    {
+        if (_ponders.TryGetValue(seatId, out var cts)) cts.Cancel();
+    }
 
-    /// <summary>从当前可见记录提取战役草稿（供用户审阅后保存）。</summary>
+    public override async Task AnswerRuling(string seatId, string rulingId, RulingChoice choice, string? helper = null)
+    {
+        JsonObject Args() => new() { ["seat"] = seatId, ["ruling"] = rulingId, ["choice"] = choice.ToString(), ["helper"] = helper };
+        if (Busy || !InFocus(seatId)) throw new CocException("请等镜头转回来、这一轮结束再决定");
+        // 放弃后由玩家重新说要做什么；真人 KP 自己接着讲
+        if (!AiKp || choice == RulingChoice.Drop) await Session.ActInTurn("answer_ruling", Args(), seatId);
+        else await Run(onlyCalled: true, before: () => Session.ActInTurn("answer_ruling", Args(), seatId));
+    }
+
+    /// <summary>写一份结局回访草稿，由玩家核对后再存进战役。</summary>
+    public async Task<string> WriteEnding(CancellationToken ct = default)
+    {
+        var p = _s.ProfileFor(Role.Summary, Game);
+        // 结局会带给所有同伴，所以只用大家都看得到的，已经兑现的后果也不单独交给模型
+        var res = await _s.Chat(Role.Summary, Prompts.Ending(PublicView().State, new(p.ContextTokens, Math.Min(p.MaxTokens, p.ContextTokens / 3)), Game.System), null, ct, Game);
+        return res.Text.Trim();
+    }
+
+    /// <summary>战役档案会给所有同伴看，只从公开记录提取。</summary>
     public async Task<CampaignDraft> ExtractCampaignFacts(Campaign? existing, CancellationToken ct = default)
     {
-        var vis = View.State;
+        var vis = PublicView().State;
         if (_s.Store.Profiles().Count == 0)
         {
             var clues = vis.Clues.Select(c => $"{c.Title}：{c.Text}").ToList();
@@ -629,15 +810,17 @@ public sealed class HostTable : Table, IGates
 
     private bool AiKp => Session.State.Seats.Find(s => s.Id == Seat.KpId)?.Control == Control.Ai;
     /// <summary>只有一名真人玩家时，发言后自动推进；多人则由大家说完再点“KP 继续”。</summary>
-    private bool AutoRun => AiKp && !Busy && !Session.State.Paused && Actions.Investigators(Session.State).Count(s => s.Control != Control.Ai) == 1;
+    private bool AutoRun => AiKp && !Busy && !Session.State.Paused && Actions.Investigators(Session.State).Count(s => s.Control != Control.Ai && InFocus(s.Id)) == 1;
 
     /// <summary>占用整桌直到完成，期间其他人不能推进。</summary>
     /// <param name="aside">不推进剧情，暂停时也可以用</param>
-    private async Task Work(Func<Task> run, bool aside = false)
+    /// <param name="keepReady">不算新的一轮，保留各人的表态</param>
+    /// <param name="retry">出错后点“重试”时做什么；空表示原样再做一遍</param>
+    private async Task Work(Func<Task> run, bool aside = false, bool keepReady = false, Func<Task>? retry = null)
     {
         if (Busy) throw new CocException("上一轮还在进行中");
         if (Session.State.Paused && !aside) throw new CocException("现在是暂停状态，点“继续”后再往下玩");
-        ClearReady();
+        if (!keepReady) ClearReady();
         _working = true;
         _lastError = null;
         _retry = null;
@@ -656,7 +839,7 @@ public sealed class HostTable : Table, IGates
         catch (Exception e) when (e is not (LlmException { Kind: LlmErrorKind.Aborted } or OperationCanceledException))
         {
             _lastError = new(e.Message, _lastModel);
-            _retry = () => Work(run, aside);
+            _retry = retry ?? (() => Work(run, aside, keepReady));
             throw;
         }
         finally
@@ -678,8 +861,100 @@ public sealed class HostTable : Table, IGates
         return Mates.Find(m => m.Id == id);
     }
 
-    /// <summary>AI KP 推进：非战斗时让未发言 AI 队友行动再由 KP 回应；战斗中严格按行动顺序。</summary>
-    private Task Run(bool ooc = false) => Work(async () =>
+    private const string GoOn = "刚才停了一下，现在从停下的地方接着讲。不要重复已经写过的内容，已经掷出的骰子照旧算数。";
+    /// <summary>正在推进剧情，可以被“等等”打断。助理答话等不算。</summary>
+    private bool _advancing;
+    private bool Stopped => _holder is not null || Session.Held;
+
+    /// <summary>这一轮要提醒主持人的事：谁让过、该给谁机会。</summary>
+    private string Reminders()
+    {
+        static string Names(IEnumerable<string> xs) => string.Join('、', xs);
+        var players = ReadyTargets;
+        var passed = _ready.Where(x => x.Value == Stance.Pass).Select(x => x.Key).ToHashSet();
+        var ask = players.Where(p => !passed.Contains(p)).Where(p => _invited.Contains(p)
+            || (players.Count > 1 && Banter.Quiet([.. Session.State.Events.OfType<MessageEvent>().Select(e => e.By)], players).Contains(p))).ToList();
+        return string.Join('\n', new[]
+        {
+            Session.State.FocusGroup is { } here && Party.Stayed(Session.State.Events) >= 3 && Present.Any(p => !here.Seats.Contains(p))
+                ? "镜头在这一组停得有点久了，把眼前这一小段收住，然后用 split_party focus 切到另一组。" : "",
+            passed.Count > 0 ? $"{Names(passed.Select(NameOf))}这轮选择让过，不必追问，也不要替角色做决定。" : "",
+            ask.Count > 0 ? $"找机会自然地让{Names(ask.Select(NameOf))}参与进来，例如让某个人物看向或问到对应的角色。不要催促，也不要提到有人这样要求。" : "",
+        }.Where(x => x.Length > 0));
+    }
+
+    /// <summary>AI KP 推进。有人喊“等等”时中途停下，插话的人说完后接着讲。</summary>
+    /// <param name="before">先结算的事，结果附在给主持人的提醒里。出错重试时不会再做一遍</param>
+    private async Task Run(bool ooc = false, string note = "", bool onlyCalled = false, Func<Task<string>>? before = null)
+    {
+        var reminders = ooc ? "" : string.Join('\n', new[] { _carry, note, Reminders() }.Where(x => x.Length > 0));
+        if (!Busy && !Session.State.Paused)
+        {
+            _invited.Clear();
+            (_cut, _said, _goOn) = (false, null, false);
+            SetHolder(null);
+        }
+        async Task Go()
+        {
+            await Work(Once, retry: Go);
+            if (_said is { } said) await Interjected(said);
+            else if (_goOn && _cut) await Run(note: GoOn);
+        }
+        async Task Once()
+        {
+            (_advancing, Session.Held) = (true, false);
+            try
+            {
+                if (before is not null)
+                {
+                    reminders = string.Join('\n', new[] { await before(), reminders }.Where(x => x.Length > 0));
+                    before = null;
+                }
+                // 这时被“等等”打断，结果要留到接着讲的时候说
+                if (!ooc) _carry = Stopped ? reminders : "";
+                if (!Stopped) await Round(ooc, reminders, onlyCalled);
+            }
+            finally
+            {
+                _advancing = false;
+                _cut = Stopped;
+                if (Session.Log.Count > 0) await Session.Recall();
+            }
+        }
+        await Go();
+    }
+
+    /// <summary>插话的人说完了，主持人从插话处接着处理。</summary>
+    private Task Interjected(Channel channel)
+    {
+        var name = _holder is { } id ? NameOf(id) : "有人";
+        return Run(channel == Channel.Ooc, $"刚才讲到一半时，{name}插话了。已经写下的叙述和掷出的骰子都算数；还没写出来的打算作废，先从插话的内容接着处理。", onlyCalled: true);
+    }
+
+    /// <summary>不在战斗中时，该开口的 AI 队友。被点名的一定回应；否则按约定最多请几位，可以沉默。</summary>
+    private async Task Mingle(IReadOnlyList<GameEvent> events, int lastKp, HashSet<string> spoke, bool onlyCalled)
+    {
+        var free = Mates.Where(m => !spoke.Contains(m.Id)).ToList();
+        // 私下告诉主持人的话，队友听不到
+        var said = events.OfType<MessageEvent>().Where(e => e.Seq > lastKp && e.By != Seat.KpId).ToList();
+        // 私下告诉别人的话也不算
+        var called = Banter.Called([.. free.Select(m => KeyValuePair.Create(m.Id, m.DisplayName))], said.Where(e => free.All(m => e.Vis.CanSee(m.Id))).Select(e => e.Text));
+        foreach (var id in called)
+        {
+            await Session.PlayerTurn(id);
+            if (Stopped) return;
+        }
+        if (called.Count > 0 || onlyCalled) return;
+        var count = (Game.Pace ?? new()).Mates switch { PaceMates.Quiet => 0, PaceMates.Lively => 2, _ => 1 };
+        foreach (var id in Banter.Waiting([.. free.Select(m => m.Id)], [.. events.OfType<MessageEvent>().Select(e => e.By)], count))
+        {
+            await Session.PlayerTurn(id, mayPass: true);
+            if (Stopped) return;
+        }
+    }
+
+    /// <summary>一轮：非战斗时先请该开口的队友说话，再由 KP 回应；战斗中严格按行动顺序。</summary>
+    private async Task Round(bool ooc, string note, bool onlyCalled)
     {
         var acted = new HashSet<string>();
         if (!ooc && _s.Prefs.AutoMates)
@@ -689,8 +964,7 @@ public sealed class HostTable : Table, IGates
             var spoke = events.Where(e => e.Seq > lastKp && e is MessageEvent).Select(e => e.By).ToHashSet();
             if (Session.State.Combat is null)
             {
-                if (lastKp > 0 && spoke.Count > 0)
-                    foreach (var m in Mates.Where(m => !spoke.Contains(m.Id))) await Session.PlayerTurn(m.Id);
+                if (lastKp > 0 && spoke.Count > 0) await Mingle(events, lastKp, spoke, onlyCalled);
             }
             else if (CurrentCombatAiMate(Session.State) is { } first && !spoke.Contains(first.Id))
             {
@@ -698,29 +972,60 @@ public sealed class HostTable : Table, IGates
                 await Session.PlayerTurn(first.Id);
             }
         }
-        if (await Session.KpTurn(ooc ? "请简短回答玩家刚才的场外问题，不要推进剧情，不要剧透。" : null)) Notify("这段叙述因为长度上限被截断，可以在设置里调大“最大输出”");
+        if (Stopped) return;
+        if (await Session.KpTurn(ooc ? "请简短回答玩家刚才的场外问题，不要推进剧情，不要剧透。" : null, note: note)) Notify("这段叙述因为长度上限被截断，可以在设置里调大“最大输出”");
         // KP 可能刚刚开战。开战前说过话的队友，轮到时仍要行动。
-        if (ooc || Session.State.Combat is null) return;
+        if (Stopped || ooc || Session.State.Combat is null || Session.State.Rulings.Count > 0) return;
         // KP 推进后若已轮到下一名 AI 队友且尚未行动，则按顺序继续（设上限防模型忘调 combat next）
         var limit = Mates.Count;
         for (var i = 0; i < limit && _s.Prefs.AutoMates; i++)
         {
             if (CurrentCombatAiMate(Session.State) is not { } next || !acted.Add(next.Id)) break;
             await Session.PlayerTurn(next.Id);
+            if (Stopped) return;
             if (await Session.KpTurn()) Notify("这段叙述因为长度上限被截断，可以在设置里调大“最大输出”");
+            if (Stopped || Session.State.Rulings.Count > 0) return;
         }
         if (Session.HitCombatStepLimit) Notify("本次战斗结算已到工具调用步数上限。已完成的操作已保存，可点“KP 继续”接着结算。");
-    });
+    }
 
     /// <summary>目前能行动的 AI 调查员</summary>
-    public List<Seat> Mates => [.. Actions.Investigators(Session.State).Where(x => x.Control == Control.Ai && Session.State.Status[x.Id] is { Life: LifeState.Ok, Sanity: not Sanity.Permanent })];
+    public List<Seat> Mates => [.. AllMates.Where(x => InFocus(x.Id))];
+    private List<Seat> AllMates => [.. Actions.Investigators(Session.State).Where(x => x.Control == Control.Ai && Session.State.Status[x.Id] is { Life: LifeState.Ok, Sanity: not Sanity.Permanent })];
 
-    public override async Task Say(string seatId, Channel channel, string text, bool secret)
+    public override async Task Say(string seatId, Channel channel, string text, bool secret, IReadOnlyList<string>? to = null)
     {
         _lastError = null;
         _retry = null;
-        await Session.Say(seatId, channel, text, secret);
-        if (AutoRun) await Run(channel == Channel.Ooc);
+        await Session.Say(seatId, channel, text, secret, to);
+        if (to is { Count: > 0 })
+        {
+            // 纸条不推进剧情；收到的 AI 队友私下回一句
+            var asked = AllMates.Where(m => to.Contains(m.Id)).Take(2).ToList();
+            if (asked.Count > 0 && !Busy && !Session.State.Paused)
+                await Work(async () =>
+                {
+                    foreach (var m in asked) await Session.PlayerTurn(m.Id, replyTo: [seatId, .. to.Where(x => x != m.Id)]);
+                }, keepReady: true);
+            return;
+        }
+        if (_holder == seatId)
+        {
+            // 还在停下的过程中：等掷骰等收尾后再接着讲
+            if (_advancing)
+            {
+                _said = channel;
+                return;
+            }
+            if (_cut && AiKp && !Busy && !Session.State.Paused)
+            {
+                await Interjected(channel);
+                return;
+            }
+            SetHolder(null);
+        }
+        // 镜头不在自己这边时，说的话先记下，等切过来再回应
+        if (AutoRun && InFocus(seatId) && _holder is null) await Run(channel == Channel.Ooc);
     }
     public override Task Advance() => AiKp ? Run() : Work(async () =>
     {
@@ -791,11 +1096,30 @@ public sealed class HostTable : Table, IGates
         if (extra is { Dice.Length: > 0 }) (args["dice"], args["compare"]) = (extra.Dice, extra.Low ? "at_most" : "at_least");
         return Session.Act("request_check", args);
     }
-    public override Task Roll(string expr) => Session.Act("roll_dice", new JsonObject { ["expr"] = expr, ["label"] = "自由掷骰" });
+    public override Task Roll(string expr, string? seatId = null) => Session.Act("roll_dice", new JsonObject { ["expr"] = expr, ["label"] = "自由掷骰" }, seatId ?? (IsKp ? Seat.KpId : Mine.FirstOrDefault() ?? Seat.KpId));
+    public override Task Share(string seatId, string eventId) => Session.Share(seatId, eventId);
+    public override Task Memory(string seatId, MemoryMsg m) => Session.Act("remember", m.ToArgs(seatId), seatId);
+    public override Task BaseItem(string seatId, BaseMsg m) => Session.Act("base", m.ToArgs(seatId), seatId);
+    public override async Task Talk(string seatId, string mateId, string text)
+    {
+        var s = Session.State;
+        if (s.Combat is not null) throw new CocException("战斗中没空聊天");
+        if (Busy) throw new CocException("请等这一轮结束再聊");
+        if (AllMates.Find(m => m.Id == mateId) is not { } mate) throw new CocException("只能找目前能说话的 AI 同伴聊天");
+        if (!s.Together(seatId, mateId)) throw new CocException($"{mate.DisplayName}不在这里");
+        await Session.Say(seatId, Channel.Say, text);
+        await Work(() => Session.PlayerTurn(mateId, talk: NameOf(seatId)), keepReady: true);
+    }
+    public override View PublicView()
+    {
+        var log = GameLog.ForDevice(Session.Log.ToArray(), Seat.SpectatorId);
+        return new(log, GameLog.Replay(Game.Seats.Select(s => s.PublicFor(Seat.SpectatorId)), log));
+    }
     public override async Task Push(string checkId, string how)
     {
         await Session.Push(checkId, how);
-        if (AutoRun) await Run();
+        var seat = Session.State.Events.OfType<CheckEvent>().LastOrDefault(e => e.CheckId == checkId)?.SeatId;
+        if (AutoRun && (seat is null || InFocus(seat))) await Run();
     }
 
     public override Task Item(string seatId, ItemMsg m) => Session.Act("move_item", m.ToArgs(seatId), seatId);
@@ -803,6 +1127,7 @@ public sealed class HostTable : Table, IGates
     public override void Point(string at) => Point(IsKp ? "KP" : Session.State.Seats.Find(s => Mine.Contains(s.Id))?.DisplayName ?? Title, at);
     private void Point(string name, string at)
     {
+        if (Session.State.Split is not null) throw new CocException("分头行动时不能在共用的地图上指位置");
         ShowPoint(name, at);
         Room?.Point(name, at);
     }
@@ -849,7 +1174,7 @@ public sealed class HostTable : Table, IGates
     }
 
     /// <summary>能投票的人：真人玩家。AI 队友和旁观者不投。</summary>
-    private List<string> Voters => [.. ReadyTargets];
+    private List<string> Voters => Present;
 
     public override BallotsMsg? Ballots => Session.State.Vote is { } v ? new(v.VoteId, Votes(v).Count, Voters.Count) : null;
 
@@ -917,9 +1242,9 @@ public sealed class HostTable : Table, IGates
             Save = save, SaveChanged = () => _s.Store.SetSetting(key, save),
             Send = (id, data) => _server?.Send(id, data), Kick = id => _server?.Kick(id),
             System = Game.System, Check = () => DefaultCheck, Title = () => Game.Title, BaseSeats = () => Game.Seats, Seats = () => Session.State.Seats, Log = () => Session.Log, Busy = () => Busy,
-            Ready = () => ReadySeats,
-            Desk = () => [.. Timer is { Left: > 0 } t ? [new TimerMsg(t.Title, t.Left)] : Array.Empty<HostMsg>(), .. Ballots is { } b ? [b] : Array.Empty<HostMsg>()],
-            OnReady = SetReady,
+            Ready = () => Stances,
+            Desk = seat => [IdeasOf(seat), .. Timer is { Left: > 0 } t ? [new TimerMsg(t.Title, t.Left)] : Array.Empty<HostMsg>(), .. Ballots is { } b ? [b] : Array.Empty<HostMsg>(), .. _holder is { } h ? [new HeldMsg(h)] : Array.Empty<HostMsg>()],
+            OnReady = SetStance,
             Approve = (id, name, address) =>
             {
                 var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -938,7 +1263,7 @@ public sealed class HostTable : Table, IGates
                 if (character is not null && character.System != Game.System) throw new CocException($"这一局用的是{RpgSystem.Label(Game.System)}，请换一张对应的角色卡");
                 if (character is not null && seats.Any(s => s.Id != seatId && s.Character?.Name == character.Name)) throw new CocException($"已经有名叫“{character.Name}”的角色了，请换一张卡或改名");
                 var seat = seats.First(s => s.Id == seatId);
-                await Session.SetSeat(seat with { Name = name, Character = character ?? seat.Character });
+                await SetSeat(seat with { Name = name, Character = character ?? seat.Character });
             },
             Act = GuestAct,
             Changed = () =>
@@ -956,9 +1281,9 @@ public sealed class HostTable : Table, IGates
     {
         switch (msg)
         {
-            case SayMsg m: return Say(seatId, m.Channel, m.Text, m.Secret);
+            case SayMsg m: return Say(seatId, m.Channel, m.Text, m.Secret, m.To);
             case CheckMsg m: return Check(seatId, m.Skill, m.Extra);
-            case RollMsg m: return Roll(m.Expr);
+            case RollMsg m: return Roll(m.Expr, seatId);
             case ItemMsg { Detail: { } d } m:
                 var cur = Session.State.Status[seatId].Held.Find(x => x.Id == m.Item) ?? throw new CocException("这件物品已经不在背包里了");
                 return Item(seatId, m with { Detail = d with { Name = cur.Name, Count = cur.Count } });
@@ -971,6 +1296,18 @@ public sealed class HostTable : Table, IGates
             // 座位编号到此为止，不再往下传
             case SafetyMsg m: return Safety(m.Kind);
             case BallotMsg m: return Cast(seatId, m.VoteId, m.Option);
+            case HoldMsg m: return Hold(seatId, m.On);
+            case InviteMsg m: return Invite(m.SeatId);
+            case RulingMsg m: return AnswerRuling(seatId, m.RulingId, m.Choice, m.Helper);
+            case MemoryMsg m: return Memory(seatId, m);
+            case BaseMsg m: return BaseItem(seatId, m);
+            case TalkMsg m: return Talk(seatId, m.SeatId, m.Text);
+            case ShareMsg m: return Share(seatId, m.EventId);
+            case PonderMsg { Off: true }:
+                StopPondering(seatId);
+                return Task.CompletedTask;
+            case PonderMsg: return PonderFor(seatId);
+            case AdvanceMsg when !InFocus(seatId) || _holder is not null: throw new CocException("请先等当前发言结束");
             case AdvanceMsg: return AiKp ? Advance() : throw new CocException("由 KP 决定何时推进");
             case PushMsg m:
                 return Session.State.Events.OfType<CheckEvent>().Any(e => e.CheckId == m.CheckId && e.SeatId == seatId && !e.Vis.IsKp)
@@ -995,6 +1332,13 @@ public sealed class HostTable : Table, IGates
         return Session.SetSeat(kp with { Control = control });
     }
 
+    /// <summary>入座或换卡后，补上这名角色该记得的事。</summary>
+    private async Task SetSeat(Seat seat)
+    {
+        await Session.SetSeat(seat);
+        await Session.Recall();
+    }
+
     /// <summary>添加一名角色或局域网空位。</summary>
     public Task AddSeat(Control control, string name, Character? character)
     {
@@ -1005,7 +1349,7 @@ public sealed class HostTable : Table, IGates
         if (character is not null && seats.Any(s => s.Character?.Name == character.Name)) throw new CocException($"已经有名叫“{character.Name}”的角色了，请换一张卡或改名");
         var id = NextSeatId();
         var label = name.Trim() is { Length: > 0 } n ? n : control switch { Control.Ai => "AI", Control.Remote => $"空位 {id[1..]}", _ => "玩家" };
-        return Session.SetSeat(new() { Id = id, Name = label, Control = control, Character = character });
+        return SetSeat(new() { Id = id, Name = label, Control = control, Character = character });
     }
 
     /// <summary>调整座位的控制方式、称呼或角色卡。</summary>
@@ -1019,7 +1363,7 @@ public sealed class HostTable : Table, IGates
         if (character is not null && seats.Any(s => s.Id != seatId && s.Character?.Name == character.Name)) throw new CocException($"已经有名叫“{character.Name}”的角色了，请换一张卡或改名");
         if (old.Control == Control.Remote && control != Control.Remote) Room?.Release(seatId);
         var label = name.Trim() is { Length: > 0 } n ? n : control == Control.Ai ? "AI" : old.Name;
-        return Session.SetSeat(old with { Control = control, Name = label, Character = character });
+        return SetSeat(old with { Control = control, Name = label, Character = character });
     }
 
     /// <summary>让一个座位离场。</summary>
@@ -1050,7 +1394,7 @@ public sealed class HostTable : Table, IGates
     public override void Dispose()
     {
         Stop();
-        StopPondering();
+        foreach (var id in _ponders.Keys.ToList()) StopPondering(id);
         _beacon?.Dispose();
         _beacon = null;
         if (_server is not null) _ = CloseRoom();
@@ -1085,13 +1429,23 @@ public sealed class GuestTable : Table
     public override CheckExtra? DefaultCheck => Guest.DefaultCheck;
     public override bool IsSpectator => Guest.SeatId == Seat.SpectatorId;
     public override IReadOnlyList<string> Mine => IsSpectator ? [] : [Guest.SeatId];
-    public override IReadOnlyList<string> ReadySeats => Guest.Ready;
-    public override IReadOnlyList<string> ReadyTargets => [.. View.State.Seats.Where(s => s.Id != Seat.KpId && s.Character is not null && s.Control != Control.Ai).Select(s => s.Id)];
-    public override Task SetReady(string seatId, bool ready)
+    public override IReadOnlyDictionary<string, Stance> Stances => Guest.Ready;
+    public override string? Holder => Guest.Holder;
+    public override IReadOnlyList<string> ReadyTargets => [.. View.State.Seats.Where(s => s.Id != Seat.KpId && s.Character is not null && s.Control != Control.Ai && View.State.FocusGroup?.Seats.Contains(s.Id) != false).Select(s => s.Id)];
+    public override Task SetStance(string seatId, Stance? stance)
     {
-        Guest.SetReady(ready);
+        Guest.SetStance(stance);
         return Task.CompletedTask;
     }
+    public override Task Hold(string seatId, bool on) => Act(new HoldMsg(on));
+    public override Task Invite(string seatId) => Act(new InviteMsg(seatId));
+    public override Task AnswerRuling(string seatId, string rulingId, RulingChoice choice, string? helper = null) => Act(new RulingMsg(rulingId, choice, helper));
+    public override bool CanPonder => !IsSpectator && (Guest.Ideas.Left > 0 || Guest.Ideas.Pondering || Guest.Ideas.Items.Count > 0);
+    public override bool Pondering => Guest.Ideas.Pondering;
+    public override IReadOnlyList<string> IdeasFor(string seatId) => seatId == Guest.SeatId && Guest.IdeasSeq == View.State.LastSeq ? Guest.Ideas.Items : [];
+    public override Task Ponder(string seatId) => Act(new PonderMsg());
+    public override void StopPondering() => Guest.Act(new PonderMsg(true));
+    public override void ClearIdeas() => Guest.DropIdeas();
     public override bool Busy => Guest.Busy;
     public override bool Offline => Guest.Status == GuestStatus.Offline;
     public override IReadOnlyList<GateInfo> Gates => Guest.Gates;
@@ -1149,9 +1503,18 @@ public sealed class GuestTable : Table
         Guest.Act(m);
         return Task.CompletedTask;
     }
-    public override Task Say(string seatId, Channel channel, string text, bool secret) => Act(new SayMsg(channel, text, secret));
+    public override Task Say(string seatId, Channel channel, string text, bool secret, IReadOnlyList<string>? to = null) => Act(new SayMsg(channel, text, secret, to is { Count: > 0 } ? [.. to] : null));
+    public override Task Share(string seatId, string eventId) => Act(new ShareMsg(eventId));
+    public override Task Memory(string seatId, MemoryMsg m) => Act(m);
+    public override Task BaseItem(string seatId, BaseMsg m) => Act(m);
+    public override Task Talk(string seatId, string mateId, string text) => Act(new TalkMsg(mateId, text));
+    public override View PublicView()
+    {
+        var log = Guest.Log.Where(e => e.Vis.IsPublic || e is RetractEvent).ToArray();
+        return new(log, GameLog.Replay(Guest.Seats.Select(s => s.PublicFor(Seat.SpectatorId)), log));
+    }
     public override Task Check(string seatId, string skill, CheckExtra? extra = null) => Act(new CheckMsg(skill, extra));
-    public override Task Roll(string expr) => Act(new RollMsg(expr));
+    public override Task Roll(string expr, string? seatId = null) => Act(new RollMsg(expr));
     public override Task Push(string checkId, string how) => Act(new PushMsg(checkId, how));
     public override Task Advance() => Act(new AdvanceMsg());
     public override Task Item(string seatId, ItemMsg m) => Act(m);

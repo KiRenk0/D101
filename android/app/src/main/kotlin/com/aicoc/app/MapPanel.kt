@@ -77,6 +77,7 @@ class MapPanel(private val screen: PlayScreen) {
                 if (c == null || st == null || c.derived.hpMax <= 0) null else st.hp.toFloat() / c.derived.hpMax, c?.avatar?.let { faces.getOrPut(it) { decodeAvatar(it) } },
             )
         }
+        if (x.prop != null) return TokenLook(Tint.Muted)
         val foe = s.combat?.order?.find { it.seatId == null && it.name == x.name }
         val hp = foe?.hp
         val max = foe?.hpMax ?: 0
@@ -122,9 +123,12 @@ class MapPanel(private val screen: PlayScreen) {
         }
     }
 
+    /** 选中物件时说明它现在怎样 */
+    private fun about(): String? = board?.token(stage.selected.orEmpty())?.takeIf { it.prop != null }?.let { x -> MapRules.propText(x).ifEmpty { null }?.let { "${x.name}：$it" } }
+
     private fun hint(): String = found.ifEmpty {
         when (mode) {
-            "move" -> if (t.isKp) "拖动棋子移动。双指缩放，拖空白处平移" else "拖动自己的棋子移动。双指缩放，拖空白处平移"
+            "move" -> about() ?: if (t.isKp) "拖动棋子移动。双指缩放，拖空白处平移" else "拖动自己的棋子移动。双指缩放，拖空白处平移"
             "measure" -> "从一格拖到另一格，查看距离和视线"
             "area" -> if (shape == "circle" || shape == "square") "点一下中心，查看范围里有谁" else "从起点拖向目标，查看范围里有谁"
             "point" -> "点一个格子，所有人都会看到几秒"
@@ -141,12 +145,17 @@ class MapPanel(private val screen: PlayScreen) {
             ChipPick("选择棋子", movable.map { it.id to "${it.name} ${it.at}" }, sel.id) { stage.selected = it }
             Btn("移到") { goTo(sel) }
             if (t.isKp) {
+                if (sel.prop != null && host != null) Btn("修改物件") { askProp(screen.app, host, sel) }
                 if (sel.seatId == null) PlainBtn(if (sel.hidden) "现身" else "隐藏") { act("move_token") { put("token", sel.id); put("hidden", !sel.hidden) } }
                 PlainBtn("移除棋子") { act("move_token") { put("token", sel.id); put("remove", true) } }
             }
         }
         if (!stage.auto) PlainBtn("看全图") { stage.auto = true }
-        if (t.isKp && host != null) Btn("放置棋子", icon = Icons.Add) { place(host) }
+        if (t.isKp && host != null) {
+            Btn("放置棋子", icon = Icons.Add) { place(host) }
+            Btn("放置物件", icon = Icons.Add) { askProp(screen.app, host, null) }
+            PlainBtn(if (b.map.dark) "恢复明亮" else "全图变暗") { act("set_light") { put("dark", !b.map.dark) } }
+        }
         host?.let { Maps(it, b) }
     }
 
@@ -215,7 +224,7 @@ class MapPanel(private val screen: PlayScreen) {
         val a = from ?: return
         if (c == last || !b.has(c)) return
         last = c
-        val grid = MapGrid(b.map)
+        val grid = b.grid()
         when (mode) {
             "move" -> {
                 val x = drag?.let(b::token) ?: return

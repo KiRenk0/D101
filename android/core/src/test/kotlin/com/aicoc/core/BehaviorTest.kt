@@ -1152,7 +1152,7 @@ class DataTest {
                     lacks(bad, specWire)
                 }
                 spec.act(com.aicoc.core.net.SayMsg(Channel.Say, "我想发言"))
-                spec.setReady(true)
+                spec.setStance(com.aicoc.core.net.Stance.Done)
                 waitUntil("旁观操作被拒") { specErrors.size >= 2 && specErrors.all { "旁观者" in it } }
             } finally {
                 spec.close()
@@ -1176,7 +1176,7 @@ class DataTest {
                 host.setReady("p1", true)
                 waitUntil("同步p1准备") { "p1" in guest.ready }
                 assertEquals(0, kpCalls)
-                guest.setReady(true)
+                guest.setStance(com.aicoc.core.net.Stance.Done)
                 waitUntil("全员准备自动推进") { kpCalls == 1 && !host.busy && host.readySeats.isEmpty() }
 
                 host.setReady("p1", true)
@@ -1185,7 +1185,7 @@ class DataTest {
                 assertEquals(2, kpCalls)
                 assertTrue(host.readySeats.isEmpty())
 
-                guest.setReady(true)
+                guest.setStance(com.aicoc.core.net.Stance.Done)
                 waitUntil("p2准备") { "p2" in host.readySeats }
                 guest.close()
                 waitUntil("p2掉线") { !host.room!!.online("p2") }

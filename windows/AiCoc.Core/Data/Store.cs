@@ -8,6 +8,10 @@ namespace AiCoc.Core.Data;
 
 public sealed record CampaignDraft(List<string> Facts, List<string> Relations, List<string> OpenClues);
 
+/// <summary>一局的结局回访。</summary>
+/// <param name="Game">出自哪个故事，同一局再次保存时替换</param>
+public sealed record CampaignEnding(string Game, string Title, string Text);
+
 /// <summary>战役：串联多局跑团，继承已知事实、人物关系、遗留线索与常用角色。</summary>
 public sealed partial record Campaign
 {
@@ -18,16 +22,31 @@ public sealed partial record Campaign
     public List<string> Relations { get; init; } = [];
     public List<string> OpenClues { get; init; } = [];
     public List<string> CharacterIds { get; init; } = [];
+    /// <summary>共同回忆，各自注明当时谁在场</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<Memory>? Memories { get; init; }
+    /// <summary>还会带来影响的选择，只给 KP 看</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<Consequence>? Consequences { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<Standing>? Standings { get; init; }
+    /// <summary>区域路线图、据点和还没做完的长期的事</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<RegionPlace>? Places { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<RegionRoute>? Routes { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<HomeBase>? Bases { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<Project>? Projects { get; init; }
+    /// <summary>故事里的时间走到了哪里</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public CampaignTime? Time { get; init; }
+    /// <summary>每一局的结局回访</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<CampaignEnding>? Endings { get; init; }
     public long CreatedAt { get; init; }
     public long UpdatedAt { get; init; }
 
     public string ToContext()
     {
-        if (Facts.Count == 0 && Relations.Count == 0 && OpenClues.Count == 0) return "";
+        if (Facts.Count == 0 && Relations.Count == 0 && OpenClues.Count == 0 && Endings is not { Count: > 0 }) return "";
         var parts = new List<string> { $"# 战役延续（《{Title}》）" };
         if (Facts.Count > 0) parts.Add($"## 已知事实\n{string.Join('\n', Facts.Select(x => $"- {x}"))}");
         if (Relations.Count > 0) parts.Add($"## 人物关系\n{string.Join('\n', Relations.Select(x => $"- {x}"))}");
         if (OpenClues.Count > 0) parts.Add($"## 遗留线索\n{string.Join('\n', OpenClues.Select(x => $"- {x}"))}");
+        if (Endings is { Count: > 0 } ends) parts.Add($"## 之前几局的结局\n{string.Join("\n\n", ends.TakeLast(3).Select(e => $"《{e.Title}》\n{e.Text}"))}");
         return string.Join("\n\n", parts);
     }
 
@@ -71,12 +90,19 @@ public sealed record Game
     /// <summary>安全边界：不出现的内容、只能淡化处理的内容</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Lines { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Veils { get; init; }
+    /// <summary>开桌约定里的节奏；没有特别约定时为空</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Pace? Pace { get; init; }
+    /// <summary>每次开桌，每名加入者最多请求几次行动灵感；为空时用 DefaultGuestIdeas，0 为不开放</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? GuestIdeas { get; init; }
+    public const int DefaultGuestIdeas = 10;
     [JsonIgnore] public string Limits => Desk.Limits(Lines ?? "", Veils ?? "");
     /// <summary>键为 kp、player、summary；没有的用设置里的默认模型</summary>
     public Dictionary<string, string> Models { get; init; } = [];
     /// <summary>额外的主持要求，如风格、尺度</summary>
     public string House { get; init; } = "";
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? CampaignId { get; init; }
+    /// <summary>由别的存档分支出来时，原来那个故事的标记，见 GameState.Story</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Story { get; init; }
     public long CreatedAt { get; init; }
     public long UpdatedAt { get; init; }
 }
@@ -248,11 +274,14 @@ public sealed class Store : IDisposable
     public Game BranchGame(string gameId, int upToSeq, string? title = null) => Transaction(() =>
     {
         var orig = Game(gameId) ?? throw new CocException("找不到这个存档");
-        var log = Log(gameId).Where(e => e.Seq <= upToSeq).Select(e => e with { Id = Guid.NewGuid().ToString() }).ToList();
+        var all = Log(gameId);
+        var ids = all.Where(e => e.Seq <= upToSeq).ToDictionary(e => e.Id, _ => Guid.NewGuid().ToString());
+        // 回忆要指向新存档里的那一条
+        var log = all.Where(e => e.Seq <= upToSeq).Select(e => (e is MemoryEvent { Memory: { EventId: { } from } m } x && ids.TryGetValue(from, out var to) ? x with { Memory = m with { EventId = to } } : e) with { Id = ids[e.Id] }).ToList();
         var now = Now;
         var nextTitle = (title?.Trim() is { Length: > 0 } t ? t : $"{orig.Title}（分支）");
         if (nextTitle.Length > 60) nextTitle = nextTitle[..60];
-        var copy = orig with { Id = Guid.NewGuid().ToString(), Title = nextTitle, CreatedAt = now, UpdatedAt = now };
+        var copy = orig with { Id = Guid.NewGuid().ToString(), Title = nextTitle, Story = orig.Story ?? (all.Count > 0 ? all[0].Id : null), CreatedAt = now, UpdatedAt = now };
         Save(copy, now);
         AddRaw(copy.Id, log);
         if (Setting<string>($"notes:{gameId}") is { } notes) SetSetting($"notes:{copy.Id}", notes);

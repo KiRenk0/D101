@@ -9,6 +9,18 @@ public struct CampaignDraft: Equatable, Sendable {
     }
 }
 
+/// 一局的结局回访。
+public struct CampaignEnding: Codable, Equatable, Sendable {
+    /// 出自哪个故事，同一局再次保存时替换
+    public var game: String
+    public var title: String
+    public var text: String
+
+    public init(game: String, title: String, text: String) {
+        self.game = game; self.title = title; self.text = text
+    }
+}
+
 public struct Campaign: Codable, Equatable, Sendable, Identifiable {
     public var id: String
     public var title: String
@@ -19,19 +31,36 @@ public struct Campaign: Codable, Equatable, Sendable, Identifiable {
     public var createdAt: Int64
     public var updatedAt: Int64
     public var system: RuleSystem
+    /// 共同回忆，各自注明当时谁在场
+    public var memories: [Memory]?
+    /// 还会带来影响的选择，只给 KP 看
+    public var consequences: [Consequence]?
+    public var standings: [Standing]?
+    /// 区域路线图、据点和还没做完的长期的事
+    public var places: [RegionPlace]?
+    public var routes: [RegionRoute]?
+    public var bases: [HomeBase]?
+    public var projects: [Project]?
+    /// 故事里的时间走到了哪里
+    public var time: CampaignTime?
+    /// 每一局的结局回访
+    public var endings: [CampaignEnding]?
 
     public init(
         id: String, title: String = "", facts: [String] = [], relations: [String] = [],
         openClues: [String] = [], characterIds: [String] = [],
-        createdAt: Int64 = 0, updatedAt: Int64 = 0, system: RuleSystem = .coc7
+        createdAt: Int64 = 0, updatedAt: Int64 = 0, system: RuleSystem = .coc7,
+        memories: [Memory]? = nil, consequences: [Consequence]? = nil, standings: [Standing]? = nil, endings: [CampaignEnding]? = nil
     ) {
         self.id = id; self.title = title; self.facts = facts; self.relations = relations
         self.openClues = openClues; self.characterIds = characterIds
         self.createdAt = createdAt; self.updatedAt = updatedAt; self.system = system
+        self.memories = memories; self.consequences = consequences; self.standings = standings; self.endings = endings
     }
 
     enum CodingKeys: String, CodingKey {
         case id, title, facts, relations, openClues, characterIds, createdAt, updatedAt, system
+        case memories, consequences, standings, places, routes, bases, projects, time, endings
     }
 
     public init(from decoder: Decoder) throws {
@@ -45,14 +74,26 @@ public struct Campaign: Codable, Equatable, Sendable, Identifiable {
         createdAt = try c.decodeIfPresent(Int64.self, forKey: .createdAt) ?? 0
         updatedAt = try c.decodeIfPresent(Int64.self, forKey: .updatedAt) ?? 0
         system = try c.decodeIfPresent(RuleSystem.self, forKey: .system) ?? .coc7
+        memories = try c.decodeIfPresent([Memory].self, forKey: .memories)
+        consequences = try c.decodeIfPresent([Consequence].self, forKey: .consequences)
+        standings = try c.decodeIfPresent([Standing].self, forKey: .standings)
+        places = try c.decodeIfPresent([RegionPlace].self, forKey: .places)
+        routes = try c.decodeIfPresent([RegionRoute].self, forKey: .routes)
+        bases = try c.decodeIfPresent([HomeBase].self, forKey: .bases)
+        projects = try c.decodeIfPresent([Project].self, forKey: .projects)
+        time = try c.decodeIfPresent(CampaignTime.self, forKey: .time)
+        endings = try c.decodeIfPresent([CampaignEnding].self, forKey: .endings)
     }
 
+    /// 主持人和所有同伴都知道的部分。回忆、后果和口碑各有知情范围，不写在这里。
     public func toContext() -> String {
-        if facts.isEmpty && relations.isEmpty && openClues.isEmpty { return "" }
+        let ends = endings ?? []
+        if facts.isEmpty && relations.isEmpty && openClues.isEmpty && ends.isEmpty { return "" }
         var parts = ["# 战役延续（《\(title)》）"]
         if !facts.isEmpty { parts.append("## 已知事实\n" + facts.map { "- \($0)" }.joined(separator: "\n")) }
         if !relations.isEmpty { parts.append("## 人物关系\n" + relations.map { "- \($0)" }.joined(separator: "\n")) }
         if !openClues.isEmpty { parts.append("## 遗留线索\n" + openClues.map { "- \($0)" }.joined(separator: "\n")) }
+        if !ends.isEmpty { parts.append("## 之前几局的结局\n" + ends.suffix(3).map { "《\($0.title)》\n\($0.text)" }.joined(separator: "\n\n")) }
         return parts.joined(separator: "\n\n")
     }
 
@@ -103,6 +144,13 @@ public struct Game: Codable, Equatable, Sendable, Identifiable {
     /// 安全边界：不出现的内容、只能淡化处理的内容
     public var lines: String?
     public var veils: String?
+    /// 开桌约定里的节奏；没有特别约定时为空
+    public var pace: Pace?
+    /// 每次开桌，每名加入者最多请求几次行动灵感；为空时用 defaultGuestIdeas，0 为不开放
+    public var guestIdeas: Int?
+    public static let defaultGuestIdeas = 10
+    /// 由别的存档分支出来时，原来那个故事的标记，见 GameState.story
+    public var story: String?
 
     public var limits: String { Desk.limits(lines ?? "", veils ?? "") }
 
@@ -110,17 +158,19 @@ public struct Game: Codable, Equatable, Sendable, Identifiable {
         id: String, title: String = "", seats: [Seat] = [], moduleId: String? = nil,
         bookIds: [String] = [], models: [String: String] = [:], house: String = "",
         createdAt: Int64 = 0, updatedAt: Int64 = 0, system: RuleSystem = .coc7,
-        campaignId: String? = nil, tableIds: [String]? = nil, lines: String? = nil, veils: String? = nil
+        campaignId: String? = nil, tableIds: [String]? = nil, lines: String? = nil, veils: String? = nil, pace: Pace? = nil,
+        guestIdeas: Int? = nil, story: String? = nil
     ) {
         self.id = id; self.title = title; self.seats = seats; self.moduleId = moduleId
         self.bookIds = bookIds; self.models = models; self.house = house
         self.createdAt = createdAt; self.updatedAt = updatedAt; self.system = system
         self.campaignId = campaignId
-        self.tableIds = tableIds; self.lines = lines; self.veils = veils
+        self.tableIds = tableIds; self.lines = lines; self.veils = veils; self.pace = pace
+        self.guestIdeas = guestIdeas; self.story = story
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, title, seats, moduleId, bookIds, models, house, createdAt, updatedAt, system, campaignId, tableIds, lines, veils
+        case id, title, seats, moduleId, bookIds, models, house, createdAt, updatedAt, system, campaignId, tableIds, lines, veils, pace, guestIdeas, story
     }
 
     public init(from decoder: Decoder) throws {
@@ -139,6 +189,9 @@ public struct Game: Codable, Equatable, Sendable, Identifiable {
         tableIds = try c.decodeIfPresent([String].self, forKey: .tableIds)
         lines = try c.decodeIfPresent(String.self, forKey: .lines)
         veils = try c.decodeIfPresent(String.self, forKey: .veils)
+        pace = try c.decodeIfPresent(Pace.self, forKey: .pace)
+        guestIdeas = try c.decodeIfPresent(Int.self, forKey: .guestIdeas)
+        story = try c.decodeIfPresent(String.self, forKey: .story)
     }
 }
 

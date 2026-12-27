@@ -152,17 +152,19 @@ public struct BattleMap: Codable, Equatable, Sendable {
     /// 有名字的房间或区域
     public var areas: [PlanRoom]
     public var fog: FogMode
+    /// 一片漆黑：只有光源照到的地方和身边一格看得清
+    public var dark: Bool
 
     public init(
         id: String = "", title: String = "", width: Int = 0, height: Int = 0, cellSize: Double = 1, unit: String = "",
-        rows: [String] = [], edges: [MapEdge] = [], labels: [MapLabel] = [], areas: [PlanRoom] = [], fog: FogMode = .off
+        rows: [String] = [], edges: [MapEdge] = [], labels: [MapLabel] = [], areas: [PlanRoom] = [], fog: FogMode = .off, dark: Bool = false
     ) {
         self.id = id; self.title = title; self.width = width; self.height = height
         self.cellSize = cellSize; self.unit = unit; self.rows = rows; self.edges = edges
-        self.labels = labels; self.areas = areas; self.fog = fog
+        self.labels = labels; self.areas = areas; self.fog = fog; self.dark = dark
     }
 
-    enum CodingKeys: String, CodingKey { case id, title, width, height, cellSize, unit, rows, edges, labels, areas, fog }
+    enum CodingKeys: String, CodingKey { case id, title, width, height, cellSize, unit, rows, edges, labels, areas, fog, dark }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -177,6 +179,7 @@ public struct BattleMap: Codable, Equatable, Sendable {
         labels = try c.decodeIfPresent([MapLabel].self, forKey: .labels) ?? []
         areas = try c.decodeIfPresent([PlanRoom].self, forKey: .areas) ?? []
         fog = try c.decodeIfPresent(FogMode.self, forKey: .fog) ?? .off
+        dark = try c.decodeIfPresent(Bool.self, forKey: .dark) ?? false
         // 尺寸与内容对不上时，后面按下标取格子会越界
         let sides = 0...BattleMap.maxSide
         guard sides.contains(width), sides.contains(height), rows.count == height, rows.allSatisfy({ $0.utf8.count == width }) else {
@@ -197,6 +200,7 @@ public struct BattleMap: Codable, Equatable, Sendable {
         try c.encode(labels, forKey: .labels)
         try c.encode(areas, forKey: .areas)
         if fog != .off { try c.encode(fog, forKey: .fog) }
+        if dark { try c.encode(true, forKey: .dark) }
     }
 
     public static func blank(_ width: Int, _ height: Int) -> BattleMap {

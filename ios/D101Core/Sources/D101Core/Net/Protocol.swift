@@ -1,6 +1,11 @@
 import Foundation
 
-public let roomProtocolVersion = 7
+public let roomProtocolVersion = 14
+
+/// 轮到大家说话时，各人的表态：说完了、这轮让过、还要补充。
+public enum Stance: String, Codable, CaseIterable, Equatable, Sendable {
+    case done, pass, more
+}
 
 public struct CheckExtra: Codable, Equatable, Sendable {
     public var advantage: Int
@@ -53,13 +58,15 @@ public struct Draft: Codable, Equatable, Sendable {
     public let seatId: String
     public let text: String
     public let isPrivate: Bool
+    /// 只有这些座位能看到；空表示公开
+    public let to: [String]?
 
-    public init(seatId: String, text: String, isPrivate: Bool = false) {
-        self.seatId = seatId; self.text = text; self.isPrivate = isPrivate
+    public init(seatId: String, text: String, isPrivate: Bool = false, to: [String]? = nil) {
+        self.seatId = seatId; self.text = text; self.isPrivate = isPrivate; self.to = to
     }
 
     enum CodingKeys: String, CodingKey {
-        case seatId, text
+        case seatId, text, to
         case isPrivate = "private"
     }
 
@@ -68,6 +75,7 @@ public struct Draft: Codable, Equatable, Sendable {
         seatId = try c.decode(String.self, forKey: .seatId)
         text = try c.decode(String.self, forKey: .text)
         isPrivate = try c.decodeIfPresent(Bool.self, forKey: .isPrivate) ?? false
+        to = try c.decodeIfPresent([String].self, forKey: .to)
     }
 }
 
@@ -188,17 +196,97 @@ public struct Ballots: Codable, Equatable, Sendable {
     }
 }
 
+/// 核对共同回忆，含义同 remember 动作。只能动自己看得见的。
+public struct MemoryMsg: Codable, Equatable, Sendable {
+    public var action: String
+    public var id: String?
+    public var kind: MemoryKind?
+    public var text: String?
+    /// 当时在场的座位
+    public var present: [String]?
+    public var due: String?
+    /// 从现在起几天之内
+    public var dueDays: Int?
+
+    public init(action: String, id: String? = nil, kind: MemoryKind? = nil, text: String? = nil, present: [String]? = nil, due: String? = nil, dueDays: Int? = nil) {
+        self.action = action; self.id = id; self.kind = kind; self.text = text; self.present = present
+        self.due = due; self.dueDays = dueDays
+    }
+
+    /// 换成 remember 动作的参数。
+    func toArgs(seatId: String) -> [String: JsonValue] {
+        var args: [String: JsonValue] = ["seat": .string(seatId), "action": .string(action)]
+        if let id { args["id"] = .string(id) }
+        if let kind { args["kind"] = .string(kind.rawValue) }
+        if let text { args["text"] = .string(text) }
+        if let due { args["due"] = .string(due) }
+        if let dueDays { args["due_days"] = .number(Double(dueDays)) }
+        if let present { args["present"] = .array(present.map { JsonValue.string($0) }) }
+        return args
+    }
+}
+
+/// 在据点存取自己的物品。
+public struct BaseMsg: Codable, Equatable, Sendable {
+    /// store 或 take
+    public var action: String
+    /// 据点编号
+    public var base: String
+    /// 物品编号或名称
+    public var item: String
+    public var count: Int?
+
+    public init(action: String, base: String, item: String, count: Int? = nil) {
+        self.action = action; self.base = base; self.item = item; self.count = count
+    }
+
+    /// 换成 base 动作的参数。
+    func toArgs(seatId: String) -> [String: JsonValue] {
+        var args: [String: JsonValue] = ["character": .string(seatId), "action": .string(action), "name": .string(base), "item": .string(item)]
+        if let count { args["count"] = .number(Double(count)) }
+        return args
+    }
+}
+
+/// 加入者的行动灵感，只发给本人。
+public struct IdeasInfo: Codable, Equatable, Sendable {
+    public var items: [String]
+    public var pondering: Bool
+    /// 这次开桌还能请求几次，0 表示不能用
+    public var left: Int
+
+    public init(items: [String] = [], pondering: Bool = false, left: Int = 0) {
+        self.items = items; self.pondering = pondering; self.left = left
+    }
+}
+
 public enum GuestMsg: Codable, Equatable, Sendable {
     case join(v: Int, code: String, name: String, token: String?, lastSeq: Int)
     case seat(seatId: String, character: Character?)
-    case say(channel: Channel, text: String, secret: Bool)
+    /// to 不为空时只说给这些座位听
+    case say(channel: Channel, text: String, secret: Bool, to: [String]? = nil)
     case check(skill: String, extra: CheckExtra?)
     case roll(expr: String)
     case push(checkId: String, how: String)
     case gate(id: String, ok: Bool)
     case advance
     case spectate
-    case ready(Bool)
+    /// 表态；空表示收回
+    case ready(Stance?)
+    /// 喊“等等”，或收回
+    case hold(on: Bool)
+    /// 请主持人问问某人。不显示是谁提的
+    case invite(seatId: String)
+    /// 回答主持人的裁定；helper 是想请谁帮忙，座位编号
+    case ruling(rulingId: String, choice: RulingChoice, helper: String?)
+    /// 请房主代为想几条行动灵感；off 为不用想了
+    case ponder(off: Bool)
+    /// 把只有自己这边知道的一条内容告诉大家
+    case share(eventId: String)
+    case memory(MemoryMsg)
+    /// 休整时找一名 AI 同伴聊天
+    case talk(seatId: String, text: String)
+    case base(BaseMsg)
     case item(ItemMsg)
     /// 移动自己的棋子，由房主检查路线和移动力
     case token(to: String)
@@ -211,7 +299,7 @@ public enum GuestMsg: Codable, Equatable, Sendable {
     case ballot(voteId: String, option: Int)
 
     private enum Keys: String, CodingKey {
-        case t, v, code, name, token, lastSeq, seatId, character, channel, text, secret, skill, extra, expr, checkId, how, id, ok, ready, to, at, kind, voteId, option
+        case t, v, code, name, token, lastSeq, seatId, character, channel, text, secret, skill, extra, expr, checkId, how, id, ok, `as`, on, rulingId, choice, helper, off, eventId, to, at, kind, voteId, option
     }
 
     public init(from decoder: Decoder) throws {
@@ -229,7 +317,7 @@ public enum GuestMsg: Codable, Equatable, Sendable {
         case "seat":
             self = .seat(seatId: try c.decode(String.self, forKey: .seatId), character: try c.decodeIfPresent(Character.self, forKey: .character))
         case "say":
-            self = .say(channel: try c.decode(Channel.self, forKey: .channel), text: try c.decode(String.self, forKey: .text), secret: try c.decodeIfPresent(Bool.self, forKey: .secret) ?? false)
+            self = .say(channel: try c.decode(Channel.self, forKey: .channel), text: try c.decode(String.self, forKey: .text), secret: try c.decodeIfPresent(Bool.self, forKey: .secret) ?? false, to: try c.decodeIfPresent([String].self, forKey: .to))
         case "check":
             self = .check(skill: try c.decode(String.self, forKey: .skill), extra: try c.decodeIfPresent(CheckExtra.self, forKey: .extra))
         case "roll":
@@ -243,7 +331,27 @@ public enum GuestMsg: Codable, Equatable, Sendable {
         case "spectate":
             self = .spectate
         case "ready":
-            self = .ready(try c.decode(Bool.self, forKey: .ready))
+            self = .ready(try c.decodeIfPresent(Stance.self, forKey: .`as`))
+        case "hold":
+            self = .hold(on: try c.decode(Bool.self, forKey: .on))
+        case "invite":
+            self = .invite(seatId: try c.decode(String.self, forKey: .seatId))
+        case "ruling":
+            self = .ruling(
+                rulingId: try c.decode(String.self, forKey: .rulingId),
+                choice: try c.decode(RulingChoice.self, forKey: .choice),
+                helper: try c.decodeIfPresent(String.self, forKey: .helper)
+            )
+        case "ponder":
+            self = .ponder(off: try c.decodeIfPresent(Bool.self, forKey: .off) ?? false)
+        case "share":
+            self = .share(eventId: try c.decode(String.self, forKey: .eventId))
+        case "memory":
+            self = .memory(try MemoryMsg(from: decoder))
+        case "talk":
+            self = .talk(seatId: try c.decode(String.self, forKey: .seatId), text: try c.decode(String.self, forKey: .text))
+        case "base":
+            self = .base(try BaseMsg(from: decoder))
         case "item":
             self = .item(try ItemMsg(from: decoder))
         case "token":
@@ -269,8 +377,9 @@ public enum GuestMsg: Codable, Equatable, Sendable {
             try c.encode(name, forKey: .name); try c.encodeIfPresent(token, forKey: .token); try c.encode(lastSeq, forKey: .lastSeq)
         case .seat(let seatId, let ch):
             try c.encode("seat", forKey: .t); try c.encode(seatId, forKey: .seatId); try c.encodeIfPresent(ch, forKey: .character)
-        case .say(let ch, let text, let secret):
+        case .say(let ch, let text, let secret, let to):
             try c.encode("say", forKey: .t); try c.encode(ch, forKey: .channel); try c.encode(text, forKey: .text); try c.encode(secret, forKey: .secret)
+            try c.encodeIfPresent(to, forKey: .to)
         case .check(let skill, let extra):
             try c.encode("check", forKey: .t); try c.encode(skill, forKey: .skill); try c.encodeIfPresent(extra, forKey: .extra)
         case .roll(let expr):
@@ -283,8 +392,27 @@ public enum GuestMsg: Codable, Equatable, Sendable {
             try c.encode("advance", forKey: .t)
         case .spectate:
             try c.encode("spectate", forKey: .t)
-        case .ready(let r):
-            try c.encode("ready", forKey: .t); try c.encode(r, forKey: .ready)
+        case .ready(let stance):
+            try c.encode("ready", forKey: .t); try c.encodeIfPresent(stance, forKey: .`as`)
+        case .hold(let on):
+            try c.encode("hold", forKey: .t); try c.encode(on, forKey: .on)
+        case .invite(let seatId):
+            try c.encode("invite", forKey: .t); try c.encode(seatId, forKey: .seatId)
+        case .ruling(let rulingId, let choice, let helper):
+            try c.encode("ruling", forKey: .t); try c.encode(rulingId, forKey: .rulingId)
+            try c.encode(choice, forKey: .choice); try c.encodeIfPresent(helper, forKey: .helper)
+        case .ponder(let off):
+            try c.encode("ponder", forKey: .t); try c.encode(off, forKey: .off)
+        case .share(let eventId):
+            try c.encode("share", forKey: .t); try c.encode(eventId, forKey: .eventId)
+        case .memory(let m):
+            try c.encode("memory", forKey: .t)
+            try m.encode(to: encoder)
+        case .talk(let seatId, let text):
+            try c.encode("talk", forKey: .t); try c.encode(seatId, forKey: .seatId); try c.encode(text, forKey: .text)
+        case .base(let m):
+            try c.encode("base", forKey: .t)
+            try m.encode(to: encoder)
         case .item(let m):
             try c.encode("item", forKey: .t)
             try m.encode(to: encoder)
@@ -307,13 +435,17 @@ public enum HostMsg: Codable, Equatable, Sendable {
     case wait
     case denied(reason: String)
     case lobby(title: String, seats: [OpenSeat], system: RuleSystem)
-    case welcome(title: String, seatId: String, token: String, seats: [Seat], from: Int, events: [GameEvent], busy: Bool, system: RuleSystem, check: CheckExtra?, ready: [String])
+    case welcome(title: String, seatId: String, token: String, seats: [Seat], from: Int, events: [GameEvent], busy: Bool, system: RuleSystem, check: CheckExtra?, ready: [String: Stance])
     case events([GameEvent])
     case draft(Draft?)
     case busy(Bool)
     case gate(GateInfo)
     case gateDone(id: String)
-    case ready([String])
+    /// 各座位的表态；没有表态的不列出
+    case ready([String: Stance])
+    /// 谁喊了“等等”；空表示没有
+    case held(seatId: String?)
+    case ideas(IdeasInfo)
     /// 有人在地图上指了某个格子，只显示几秒
     case point(name: String, at: String)
     /// 现实时间的倒计时。发剩余秒数而不是时刻，各设备的钟不必一致。0 表示停止
@@ -348,14 +480,16 @@ public enum HostMsg: Codable, Equatable, Sendable {
                 busy: try c.decodeIfPresent(Bool.self, forKey: .busy) ?? false,
                 system: try c.decodeIfPresent(RuleSystem.self, forKey: .system) ?? .coc7,
                 check: try c.decodeIfPresent(CheckExtra.self, forKey: .check),
-                ready: try c.decodeIfPresent([String].self, forKey: .ready) ?? []
+                ready: try c.decodeIfPresent([String: Stance].self, forKey: .ready) ?? [:]
             )
         case "events": self = .events(try c.decode([GameEvent].self, forKey: .events))
         case "draft": self = .draft(try c.decodeIfPresent(Draft.self, forKey: .draft))
         case "busy": self = .busy(try c.decode(Bool.self, forKey: .busy))
         case "gate": self = .gate(try c.decode(GateInfo.self, forKey: .gate))
         case "gateDone": self = .gateDone(id: try c.decode(String.self, forKey: .id))
-        case "ready": self = .ready(try c.decode([String].self, forKey: .ready))
+        case "ready": self = .ready(try c.decode([String: Stance].self, forKey: .ready))
+        case "ideas": self = .ideas(try IdeasInfo(from: decoder))
+        case "held": self = .held(seatId: try c.decodeIfPresent(String.self, forKey: .seatId))
         case "point": self = .point(name: try c.decode(String.self, forKey: .name), at: try c.decode(String.self, forKey: .at))
         case "timer": self = .timer(title: try c.decode(String.self, forKey: .title), seconds: try c.decode(Int.self, forKey: .seconds))
         case "ballots": self = .ballots(try Ballots(from: decoder))
@@ -383,6 +517,10 @@ public enum HostMsg: Codable, Equatable, Sendable {
         case .gate(let g): try c.encode("gate", forKey: .t); try c.encode(g, forKey: .gate)
         case .gateDone(let id): try c.encode("gateDone", forKey: .t); try c.encode(id, forKey: .id)
         case .ready(let r): try c.encode("ready", forKey: .t); try c.encode(r, forKey: .ready)
+        case .held(let seatId): try c.encode("held", forKey: .t); try c.encodeIfPresent(seatId, forKey: .seatId)
+        case .ideas(let i):
+            try c.encode("ideas", forKey: .t)
+            try i.encode(to: encoder)
         case .point(let name, let at): try c.encode("point", forKey: .t); try c.encode(name, forKey: .name); try c.encode(at, forKey: .at)
         case .timer(let title, let seconds): try c.encode("timer", forKey: .t); try c.encode(title, forKey: .title); try c.encode(seconds, forKey: .seconds)
         case .ballots(let b):

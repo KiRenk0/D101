@@ -67,6 +67,7 @@ internal sealed class MapPane
             return new("Accent", now?.SeatId == id, st is { Life: not LifeState.Ok }, card is null || st is null || card.Derived.HpMax <= 0 ? null : (double)st.Hp / card.Derived.HpMax,
                 card?.Avatar is { } url ? Ui.DecodeDataUrl(url) : null, left is { } n ? $"还能走 {n} 格" : "");
         }
+        if (t.Prop is not null) return new("Muted", false, false, null, null, MapRules.PropText(t));
         var foe = s.Combat?.Order.FirstOrDefault(x => x.SeatId is null && x.Name == t.Name);
         return new(foe is null ? "Muted" : "Danger", now is { SeatId: null } && now.Name == t.Name, foe?.Hp == 0 || foe?.Injury == "已倒下",
             _t.IsKp && foe is { Hp: { } hp, HpMax: > 0 and var max } ? (double)hp / max : null, null, foe?.Injury is { } i && i != "未受伤" ? i : "");
@@ -78,7 +79,7 @@ internal sealed class MapPane
         _map.ShowAll = _t.IsKp;
         _map.State = b;
         _map.DrawTop();
-        var sig = $"{b?.Map.Id}|{b?.Map.Title}|{b?.Map.Fog}|{_t.IsKp}|{_t.Busy}|{_mode}|{_shape}|{_length}|{_hide}|{_map.Selected}|{Selected?.Hidden}|{State.Maps.Count}|{string.Join(',', b?.Tokens.Select(t => t.Name) ?? [])}|{_t.IsSpectator}";
+        var sig = $"{b?.Map.Id}|{b?.Map.Title}|{b?.Map.Fog}|{_t.IsKp}|{_t.Busy}|{_mode}|{_shape}|{_length}|{_hide}|{_map.Selected}|{Selected?.Hidden}|{b?.Map.Dark}|{State.Maps.Count}|{string.Join(',', b?.Tokens.Select(t => t.Name) ?? [])}|{_t.IsSpectator}";
         if (sig == _sig) return;
         _sig = sig;
         _empty.Children.Clear();
@@ -162,8 +163,10 @@ internal sealed class MapPane
             }).Name("选择棋子"), to, Ui.Btn("移动棋子", () => Go(_map.Selected!, Cell.Parse(to.Text))));
         }
         if (!_t.IsKp || _host is not { } host) return;
-        _more.With(Ui.Btn("放置棋子", () => Place(host), icon: Icon.Add24));
+        _more.With(Ui.Btn("放置棋子", () => Place(host), icon: Icon.Add24), Ui.Btn("放置物件", () => PlayDialogs.EditProp(host, null, onMap: true), icon: Icon.Box24),
+            Ui.Btn(b.Map.Dark ? "恢复明亮" : "全图变暗", () => host.Session.Act("set_light", new() { ["dark"] = !b.Map.Dark }), icon: b.Map.Dark ? Icon.WeatherSunny24 : Icon.WeatherMoon24));
         if (Selected is not { } sel) return;
+        if (sel.Prop is not null) _more.With(Ui.Btn("修改物件", () => PlayDialogs.EditProp(host, sel, onMap: true)));
         if (sel.SeatId is null) _more.With(Ui.Btn(sel.Hidden ? "现身" : "隐藏", () => Token(host, sel.Id, "hidden", !sel.Hidden)));
         _more.With(Ui.Btn("移除棋子", () => Token(host, sel.Id, "remove", true)));
     }
@@ -256,13 +259,13 @@ internal sealed class MapPane
                     }
                 break;
             case "measure":
-                var sees = new MapGrid(b.Map).Sees(from, c);
+                var sees = b.Grid().Sees(from, c);
                 _map.Route = (from, [c], MapRules.Length(b.Map, MapGrid.Distance(from, c)) + (sees ? "" : "，视线被挡"), sees);
                 break;
             case "area":
                 try
                 {
-                    var cells = new MapGrid(b.Map).Area(_shape, _shape is "circle" or "square" ? c : from, _length, c).ToHashSet();
+                    var cells = b.Grid().Area(_shape, _shape is "circle" or "square" ? c : from, _length, c).ToHashSet();
                     _map.Highlight = (cells, "Danger");
                     var hit = b.Tokens.Where(t => t.Cells.Any(cells.Contains)).Select(t => t.Name).ToList();
                     Hint($"范围共 {cells.Count} 格：{(hit.Count > 0 ? string.Join('、', hit) : "没有棋子")}");

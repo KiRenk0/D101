@@ -55,6 +55,8 @@ public static partial class Actions
         {
             if (!s.Status.TryGetValue(who.Id, out var st)) throw new CocException($"{me}已经离场");
             var mine = st.Held;
+            // 公共物品的清单人人看得到，分头时改动会让另一组知道这边的事
+            if (s.Split is not null && action is "stash" or "take" or "discard") throw new CocException("分头行动时不能动公共物品，会合后再整理");
             GameEvent Mine(List<BagItem> list, string note) => Change(who, new StatusPatch().Carrying(st, list), note);
             switch (action)
             {
@@ -80,6 +82,7 @@ public static partial class Actions
                 case "give":
                 {
                     if (!s.Status.TryGetValue(to!.Id, out var other)) throw new CocException($"{to.DisplayName}已经离场");
+                    if (!s.Together(who.Id, to.Id)) throw new CocException($"{to.DisplayName}不在这里，会合后才能转交");
                     var (rest, taken) = Backpack.Take(mine, Backpack.Find(mine, text).Id, count);
                     var theirs = Backpack.Put(other.Held, taken);
                     var vis = secret ? Visibility.For(who.Id, to.Id) : Visibility.Public;

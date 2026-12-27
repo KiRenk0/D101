@@ -200,6 +200,7 @@ public static class Backup
         int added = 0, copied = 0, skipped = 0;
         return store.Transaction(() =>
         {
+            var cardId = new Dictionary<string, string>();
             foreach (var row in data.Characters)
             {
                 var c = row.Character with { Id = row.Id };
@@ -213,7 +214,8 @@ public static class Backup
                 else
                 {
                     var name = $"{c.Name}（导入）";
-                    store.Save(c with { Id = NewId(), Name = name.Length > 60 ? name[..60] : name }, row.UpdatedAt);
+                    cardId[c.Id] = NewId();
+                    store.Save(c with { Id = cardId[c.Id], Name = name.Length > 60 ? name[..60] : name }, row.UpdatedAt);
                     copied++;
                 }
             }
@@ -236,8 +238,10 @@ public static class Backup
                 }
             }
             var campId = new Dictionary<string, string>();
-            foreach (var c in data.Campaigns.AsEnumerable().Reverse())
+            foreach (var raw in data.Campaigns.AsEnumerable().Reverse())
             {
+                // 换了编号的角色，新旧编号都算在场：旧存档里仍是旧编号
+                var c = cardId.Count == 0 || raw.Memories is null ? raw : raw with { Memories = [.. raw.Memories.Select(m => m with { Who = [.. m.Who, .. m.Who.Where(cardId.ContainsKey).Select(x => cardId[x])] })] };
                 var old = store.Campaign(c.Id);
                 if (old is null)
                 {

@@ -9,7 +9,8 @@ namespace AiCoc.Core.Engine;
 public enum Role { Kp, Player, Summary, Vision }
 
 /// <param name="Private">只有 KP 能看到，如助理的回答</param>
-public sealed record Draft(string SeatId, string Text, bool Private = false);
+/// <param name="To">只有这些座位能看到；空表示公开</param>
+public sealed record Draft(string SeatId, string Text, bool Private = false, IReadOnlyList<string>? To = null);
 /// <summary>生成期间的当前阶段与步骤，用于等待提示。</summary>
 public sealed record TurnProgress(string Phase, int Step = 0, long StartedAt = 0);
 
@@ -23,6 +24,9 @@ public sealed class SessionOptions
     public Campaign? Campaign { get; init; }
     /// <summary>安全边界的说明，见 Desk.Limits</summary>
     public string Safety { get; init; } = "";
+    public Pace? Pace { get; init; }
+    /// <summary>分支存档沿用的故事标记</summary>
+    public string? Story { get; init; }
     /// <summary>写入存储，返回带序号的事件。第二个参数是发起者座位。</summary>
     public required Func<IReadOnlyList<GameEvent>, string, Task<IReadOnlyList<GameEvent>>> Append { get; init; }
     public required Func<Role, ChatRequest, Action<string>?, CancellationToken, Task<ChatResult>> Chat { get; init; }
@@ -46,6 +50,9 @@ public sealed class Session(SessionOptions o)
     private Library _library = o.Library;
     private string _house = o.House, _safety = o.Safety;
     private Campaign? _campaign = o.Campaign;
+    private Pace _pace = o.Pace ?? new();
+    /// <summary>写给主持人的约定：安全边界和节奏</summary>
+    private string Agreed => string.Join("\n\n", new[] { _safety, _pace.ForKp() }.Where(x => x.Length > 0));
     private GameState? _state;
     private CancellationTokenSource? _running;
 
@@ -76,12 +83,30 @@ public sealed class Session(SessionOptions o)
         "move_token" or "map_area" or "map_door" or "reveal_map" or "switch_map" => "更新地图",
         "clock" => "推进进度钟",
         "draw_table" => "抽表",
+        "offer_ruling" => "说明风险",
+        "split_party" => "切换镜头",
+        "remember" => "记下往事",
+        "consequence" => "记下后果",
+        "standing" => "更新口碑",
+        "prop" or "set_light" or "noise" => "摆弄场景",
+        "assist" => "互相配合",
+        "pass_time" or "travel" or "region" => "推进行程",
+        "downtime" or "base" => "安排休整",
         "set_scene" => "切换场景",
         _ => "执行工具",
     };
 
     public IReadOnlyList<GameEvent> Log => _log;
-    public GameState State => _state ??= GameLog.Replay(o.Seats, _log.ToArray());
+    public GameState State
+    {
+        get
+        {
+            if (_state is not null) return _state;
+            _state = GameLog.Replay(o.Seats, _log.ToArray());
+            if (o.Story is not null) _state.Story = o.Story;
+            return _state;
+        }
+    }
     public bool Busy => _running is not null;
     /// <summary>停止时连同写到一半的文字一起丢掉</summary>
     private bool _discard;
@@ -93,6 +118,20 @@ public sealed class Session(SessionOptions o)
         _running?.Cancel();
     }
 
+    /// <summary>只包住模型输出；工具执行和掷骰等待不受它影响</summary>
+    private CancellationTokenSource? _writingText;
+    private bool _hold;
+    /// <summary>上一轮是因为有人喊“等等”而停下的</summary>
+    public bool Held { get; internal set; }
+
+    /// <summary>在下一个还没结算的动作之前停下。已经开始的工具会做完，所以掷出的骰子不会作废。</summary>
+    public void Hold()
+    {
+        if (_running is null) return;
+        _hold = true;
+        _writingText?.Cancel();
+    }
+
     /// <summary>所有写入排队进行，保证内存与存储的顺序一致。</summary>
     private Task Emit(IReadOnlyList<GameEvent> items, string by = Seat.KpId) => Update(_ => items, by);
 
@@ -102,10 +141,24 @@ public sealed class Session(SessionOptions o)
         await _writing.WaitAsync();
         try
         {
-            var items = build(State);
+            var s = State;
+            var items = build(s);
             if (items.Count == 0) return;
+            if (s.Split is not null) items = [.. items.Select(e => Party.Scoped(s, e, by))];
+            var opening = _log.Count == 0 && _campaign is not null;
             _log.AddRange(await o.Append(items, by));
             _state = null;
+            // 先写开场，确保各端认同一条记录。真人主持也要在第一轮接上战役。
+            if (opening)
+            {
+                var current = State;
+                List<GameEvent> inherited = [.. Memories.Recall(current, _campaign), .. Ledger.Recall(current, _campaign)];
+                if (inherited.Count > 0)
+                {
+                    _log.AddRange(await o.Append([.. inherited.Select(e => Party.Scoped(current, e, Seat.KpId))], Seat.KpId));
+                    _state = null;
+                }
+            }
         }
         finally
         {
@@ -122,8 +175,9 @@ public sealed class Session(SessionOptions o)
     };
 
     /// <summary>开局后更换模组、故事书、规则书、战役或额外要求，下一轮起生效。</summary>
-    public void UpdateConfig(Library library, string house, Campaign? campaign = null, string safety = "")
+    public void UpdateConfig(Library library, string house, Campaign? campaign = null, string safety = "", Pace? pace = null)
     {
+        _pace = pace ?? new();
         _library = library;
         _house = house;
         _safety = safety;
@@ -134,11 +188,17 @@ public sealed class Session(SessionOptions o)
     // ---------- 真人操作 ----------
 
     /// <param name="secret">只让 KP 知道；自己仍能看到</param>
-    public async Task Say(string seatId, Channel channel, string text, bool secret = false)
+    /// <param name="to">只说给这些座位听；KP 总能看到</param>
+    public async Task Say(string seatId, Channel channel, string text, bool secret = false, IReadOnlyList<string>? to = null)
     {
         var seat = State.Seats.Find(s => s.Id == seatId) ?? throw new CocException("座位不存在");
         if (text.Trim().Length == 0) return;
         var vis = !secret ? Visibility.Public : seatId == Seat.KpId ? Visibility.Kp : Visibility.For(seatId);
+        if (to is { Count: > 0 })
+        {
+            if (to.Any(id => id == Seat.KpId || State.Seats.Find(s => s.Id == id)?.Character is null)) throw new CocException("找不到要告诉的人");
+            vis = Visibility.For(to.Prepend(seatId).Distinct().ToArray());
+        }
         await Emit([new MessageEvent(channel, seat.DisplayName, text.Trim()) { Vis = vis }], seatId);
     }
 
@@ -152,12 +212,31 @@ public sealed class Session(SessionOptions o)
     /// <param name="by">发起者座位；玩家整理自己的物品时为他的座位</param>
     public Task<string> Act(string name, JsonObject args, string by = Seat.KpId) => Actions.Run(Context(by: by), name, args);
 
+    /// <summary>同 Act，但算作回合的一部分：等掷骰时按“停止”或安全牌也能立刻停下。</summary>
+    public Task<string> ActInTurn(string name, JsonObject args, string by = Seat.KpId) => Turn(ct => Actions.Run(Context(ct, by), name, args));
+
     public async Task<string> Push(string checkId, string how)
     {
         var e = State.Events.OfType<CheckEvent>().LastOrDefault(x => x.CheckId == checkId);
         if (e?.SeatId is { } id && how.Trim().Length > 0) await Say(id, Channel.Action, $"（孤注一掷）{how.Trim()}");
         return await Actions.Push(Context(), checkId);
     }
+
+    /// <summary>把只有自己这边知道的一条内容告诉大家。分头行动时只告诉身边的人。</summary>
+    public Task Share(string seatId, string eventId) => Update(s =>
+    {
+        var e = s.Events.FirstOrDefault(x => x.Id == eventId && x.Vis.CanSee(seatId)) ?? throw new CocException("找不到这条内容");
+        if (e.Vis.IsPublic) throw new CocException("大家已经知道了");
+        var name = s.Seats.Find(x => x.Id == seatId)?.DisplayName ?? throw new CocException("座位不存在");
+        // 线索和手书沿用原来的编号，原先看得到的人仍然看得到
+        T Wider<T>(T x) where T : GameEvent => (T)(Party.Scoped(s, x with { Vis = Visibility.Public }, seatId) is var y && y.Vis.IsPublic ? y : y with { Vis = Visibility.For(y.Vis.Seats.Concat(e.Vis.Seats).Distinct().ToArray()) });
+        return e switch
+        {
+            ClueEvent x => [Wider(x)], HandoutEvent x => [Wider(x)],
+            MessageEvent { Channel: not Channel.Ooc } x => [new MessageEvent(Channel.Action, name, $"把这件事告诉了大家：{(x.Channel is Channel.Narration || x.By == seatId ? "" : $"{x.Speaker}说，")}{Import.Drafts.Cut(x.Text, 1500)}")],
+            _ => throw new CocException("只能转述见闻、线索和手书"),
+        };
+    }, seatId);
 
     /// <summary>撤回到某条之前。线索墙、投票和安全牌不随剧情撤回，按原来的发起者重新写入。</summary>
     public async Task RetractFrom(int seq)
@@ -218,13 +297,16 @@ public sealed class Session(SessionOptions o)
         await Emit([new HandoutEvent(Guid.NewGuid().ToString(), t, cap, image) { Vis = vis ?? Visibility.Public }]);
     }
 
+    /// <summary>把战役里的回忆写进这一局，并补给刚入座的人。</summary>
+    public Task Recall() => Update(s => [.. Memories.Recall(s, _campaign), .. Ledger.Recall(s, _campaign)]);
+
     // ---------- AI ----------
 
     private async Task<T> Turn<T>(Func<CancellationToken, Task<T>> run)
     {
         if (_running is not null) throw new CocException("上一轮还在进行中");
         _turnStarted = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        _discard = false;
+        (_discard, _hold, Held) = (false, false, false);
         using var cts = _running = new CancellationTokenSource();
         try
         {
@@ -244,10 +326,14 @@ public sealed class Session(SessionOptions o)
     }
 
     /// <summary>流式请求一次；中途停止时保留已经写出的文字。</summary>
-    private async Task<ChatResult> Stream(Role role, ChatRequest r, string seatId, CancellationToken ct, Func<string, Task> keep, bool isPrivate = false, int step = 0)
+    private async Task<ChatResult> Stream(Role role, ChatRequest r, string seatId, CancellationToken ct, Func<string, Task> keep, bool isPrivate = false, int step = 0, bool mayPass = false, IReadOnlyList<string>? to = null)
     {
         var text = "";
         var started = false;
+        using var soft = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        _writingText = soft;
+        // “沉默”不是角色说的话，不显示，停在半截时也不留下
+        bool Mute() => mayPass && Banter.Silence.StartsWith(text.Trim(), StringComparison.Ordinal);
         try
         {
             var res = await o.Chat(role, r, t =>
@@ -258,34 +344,56 @@ public sealed class Session(SessionOptions o)
                     SetProgress("正在输出", step);
                 }
                 text += t;
-                DraftChanged?.Invoke(new(seatId, text, isPrivate));
-            }, ct);
-            ct.ThrowIfCancellationRequested();
+                if (Mute()) return;
+                DraftChanged?.Invoke(new(seatId, text, isPrivate, to));
+            }, soft.Token);
+            soft.Token.ThrowIfCancellationRequested();
             if (res.Stop == StopReason.Refusal) throw new LlmException(LlmErrorKind.Request, "模型拒绝了这次内容。可以换个描述方式，或在设置里换一个模型");
             return res;
         }
-        catch when (ct.IsCancellationRequested && text.Trim().Length > 0)
+        catch when (soft.IsCancellationRequested && text.Trim().Length > 0)
         {
-            if (!_discard) await keep(text.Trim());
+            if (!_discard && !Mute()) await keep(text.Trim());
             throw;
         }
+        finally
+        {
+            _writingText = null;
+        }
     }
+
+    /// <summary>输出是被“等等”打断的，而不是整轮停止。</summary>
+    private bool Interrupted(Exception e, CancellationToken ct) => _hold && !ct.IsCancellationRequested && e is OperationCanceledException or LlmException { Kind: LlmErrorKind.Aborted };
 
     private static ChatRequest Extend(ChatRequest r, List<ChatMessage> added, IReadOnlyList<ToolDef> tools) => new(r.System, [.. r.Messages, .. added], tools);
 
     /// <summary>AI KP 推进一轮：叙述与工具调用交替，直到把行动权交回玩家。返回叙述是否被长度上限截断。</summary>
-    public Task<bool> KpTurn(string? hint = null, bool allowTools = true) => Turn(async ct =>
+    /// <param name="note">附在要求后面的提醒，如谁插了话</param>
+    public Task<bool> KpTurn(string? hint = null, bool allowTools = true, string note = "") => Turn(async ct =>
     {
         HitCombatStepLimit = false;
         await Summarize(ct);
-        var request = Prompts.Kp(State, _library, _house, o.Limits(Role.Kp), hint, o.System, _campaign, _safety);
-        var tools = allowTools ? Actions.ToolsFor(o.System, _library.Rules.Count > 0, o.Picture is not null && State.Board is { Tiles.Count: > 0 }, _library.Tables.Count > 0) : [];
+        var request = Prompts.Kp(State, _library, _house, o.Limits(Role.Kp), hint, o.System, _campaign, Agreed, note);
         var added = new List<ChatMessage>();
         bool spoke = false, truncated = false;
+        var from = State.LastSeq;
         for (var step = 0; step < MaxSteps; step++)
         {
+            if (Held = _hold) return truncated;
+            // 同一轮也可能刚画好地图、刚修好路。
+            var tools = allowTools ? Actions.ToolsFor(o.System, _library.Rules.Count > 0,
+                o.Picture is not null && State.Board is { Tiles.Count: > 0 }, _library.Tables.Count > 0, State) : [];
             SetProgress("等待模型响应", step + 1);
-            var r = await Stream(Role.Kp, Extend(request, added, tools), Seat.KpId, ct, t => Narrate(t), step: step + 1);
+            ChatResult r;
+            try
+            {
+                r = await Stream(Role.Kp, Extend(request, added, tools), Seat.KpId, ct, t => Narrate(t), step: step + 1, to: State.FocusGroup?.Seats);
+            }
+            catch (Exception e) when (Interrupted(e, ct))
+            {
+                Held = true;
+                return false;
+            }
             if (r.Text.Trim().Length > 0)
             {
                 await Narrate(r.Text);
@@ -298,15 +406,19 @@ public sealed class Session(SessionOptions o)
             foreach (var c in r.ToolCalls)
             {
                 ct.ThrowIfCancellationRequested();
+                if (Held = _hold) return truncated;
                 SetProgress(ToolLabel(c.Name), step + 1);
                 try
                 {
+                    if (!tools.Any(t => t.Name == c.Name)) throw new CocException("此步骤不能使用这个工具，请等待玩家决定或改用已提供的工具");
                     added.Add(new ToolMessage(c.Id, c.Name, c.Error is null ? await Actions.Run(Context(ct), c.Name, c.Args, fromModel: true) : throw new CocException(c.Error)));
                 }
                 catch (CocException e)
                 {
                     added.Add(new ToolMessage(c.Id, c.Name, e.Message, true));
                 }
+                // 已经问了玩家，后面的事等玩家决定再说
+                if (State.Rulings.Any(r => r.Seq > from)) return truncated;
             }
             ct.ThrowIfCancellationRequested();
             HitCombatStepLimit = step + 1 == MaxSteps && State.Combat is not null;
@@ -315,14 +427,30 @@ public sealed class Session(SessionOptions o)
     });
 
     /// <summary>让一名 AI 调查员行动。</summary>
-    public Task PlayerTurn(string seatId) => Turn(async ct =>
+    /// <param name="mayPass">没有话要说时可以沉默</param>
+    /// <returns>是否说了话。被“等等”打断时丢掉说到一半的话。</returns>
+    /// <param name="replyTo">私下回答这些座位</param>
+    /// <param name="talk">谁在休整时来聊天</param>
+    public Task<bool> PlayerTurn(string seatId, bool mayPass = false, IReadOnlyList<string>? replyTo = null, string talk = "") => Turn(async ct =>
     {
         var seat = Actions.FindSeat(State, seatId);
         var st = State.Status[seat.Id];
         if (st.Life != LifeState.Ok || st.Sanity == Sanity.Permanent) throw new CocException($"{seat.DisplayName}目前无法行动");
-        Task Save(string t) => Say(seat.Id, Channel.Action, Regex.Replace(t.Trim(), $@"^{Regex.Escape(seat.DisplayName)}\s*[:：]\s*", ""));
+        Task Save(string t) => Say(seat.Id, Channel.Action, Regex.Replace(t.Trim(), $@"^{Regex.Escape(seat.DisplayName)}\s*[:：]\s*", ""), to: replyTo);
+        var whisper = replyTo is null ? "" : string.Join('、', replyTo.Select(id => State.Seats.Find(x => x.Id == id)?.DisplayName));
         SetProgress($"等待 {seat.DisplayName} 行动");
-        var r = await Stream(Role.Player, Prompts.Player(o.Seats, _log, seat.Id, o.Limits(Role.Player), o.System, _campaign, _safety), seat.Id, ct, Save);
+        ChatResult r;
+        try
+        {
+            r = await Stream(Role.Player, Prompts.Player(o.Seats, _log, seat.Id, o.Limits(Role.Player), o.System, _campaign, _safety, mayPass, whisper, talk), seat.Id, ct, t => _hold ? Task.CompletedTask : Save(t), mayPass: mayPass,
+                to: replyTo is null ? State.GroupOf(seat.Id)?.Seats : [seat.Id, .. replyTo]);
+        }
+        catch (Exception e) when (Interrupted(e, ct))
+        {
+            Held = true;
+            return false;
+        }
+        if (mayPass && Banter.Silent(r.Text)) return false;
         if (r.Text.Trim().Length == 0) throw new LlmException(LlmErrorKind.Protocol, "模型没有输出内容，可以重试");
         await Save(r.Text);
         return true;
@@ -380,7 +508,7 @@ public sealed class Session(SessionOptions o)
     private async Task Summarize(CancellationToken ct)
     {
         var s = State;
-        var budget = Prompts.HistoryBudget(s, _library, _house, o.Limits(Role.Kp), o.System, _campaign, _safety);
+        var budget = Prompts.HistoryBudget(s, _library, _house, o.Limits(Role.Kp), o.System, _campaign, Agreed);
         var pending = Prompts.Unsummarized(s);
         var sizes = pending.Select(e => Retrieval.EstimateTokens(Prompts.EventText(e, s.Seats)) + 4).ToArray();
         if (sizes.Sum() <= budget * 0.8) return;

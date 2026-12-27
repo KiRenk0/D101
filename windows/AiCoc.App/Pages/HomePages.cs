@@ -69,7 +69,7 @@ public sealed class CampaignsPage : PageView
             list.Count == 0 ? Ui.Empty("还没有战役。点击“新建战役”，或在结团时保存到战役。") : null,
             Ui.List(list.Select(UIElement? (c) => Ui.Box(Ui.Col(8,
                 Ui.Row(Ui.Head(c.Title, 16).Grow(120), Ui.Muted(RpgSystem.ShortLabel(c.System), 12)),
-                Ui.Muted($"事实 {c.Facts.Count} 条 · 关系 {c.Relations.Count} 条 · 遗留线索 {c.OpenClues.Count} 条", 13),
+                Ui.Muted($"事实 {c.Facts.Count} 条 · 关系 {c.Relations.Count} 条 · 遗留线索 {c.OpenClues.Count} 条{(c.Memories is { Count: > 0 } ms ? $" · 共同回忆 {ms.Count} 条" : "")}", 13),
                 c.Facts.Count > 0 ? Ui.Text(string.Join("；", c.Facts.Take(2)), 13).Story() : null,
                 Ui.Row(
                     Ui.Btn("续开下一局", () => Shell.Open(new NewGamePage(c.Id)), Look.Primary, Icon.Play24),
@@ -130,6 +130,7 @@ public sealed class NewGamePage : PageView
     private bool _aiKp = true;
     private readonly List<Slot> _slots = [new() { Id = "p1", Name = "我" }];
     private string _title = "", _module = "", _house = "", _model = "", _campaign = "", _lines = "", _veils = "";
+    private Pace _pace = new();
     private readonly HashSet<string> _books = [];
 
     public NewGamePage(string? campaignId = null)
@@ -226,6 +227,7 @@ public sealed class NewGamePage : PageView
                 activeCamp is null ? null : Ui.Muted($"将继承《{activeCamp.Title}》：已知事实 {activeCamp.Facts.Count} 条、人物关系 {activeCamp.Relations.Count} 条、遗留线索 {activeCamp.OpenClues.Count} 条。"),
                 Choose("故事书", stories),
                 Ui.Field("给 AI 的额外要求", Ui.Input(_house, v => _house = v, _system == RuleSystem.Custom ? "例如：检定掷 2D6 加属性，10 以上完全成功，7–9 有代价地成功，6 以下失败。" : "例如：节奏慢一点；多描写气味；不要出现枪战。", 4000, true))),
+            Ui.Panel("节奏", null, Ui.Muted("大家先说好怎么玩。开局后可以在“本局设置”里修改。"), PlayDialogs.Pacing(_pace, v => _pace = v)),
             Ui.Panel("安全边界", null, Ui.Muted("可以不填。AI 主持和 AI 队友都会遵守；开局后可以在“本局设置”里修改。"), PlayDialogs.Limits(_lines, v => _lines = v, _veils, v => _veils = v)),
             Ui.Right(Ui.Btn("开始", () => Start(cards, books), Look.Primary, Icon.Play24)));
     }
@@ -239,7 +241,7 @@ public sealed class NewGamePage : PageView
         var now = Store.Now;
         var game = new Game
         {
-            Id = Guid.NewGuid().ToString(), System = _system, CreatedAt = now, UpdatedAt = now, House = _house, Lines = _lines.Trim() is { Length: > 0 } l ? l : null, Veils = _veils.Trim() is { Length: > 0 } w ? w : null, ModuleId = _module.Length > 0 ? _module : null, BookIds = [.. _books],
+            Id = Guid.NewGuid().ToString(), System = _system, CreatedAt = now, UpdatedAt = now, House = _house, Pace = _pace == new Pace() ? null : _pace, Lines = _lines.Trim() is { Length: > 0 } l ? l : null, Veils = _veils.Trim() is { Length: > 0 } w ? w : null, ModuleId = _module.Length > 0 ? _module : null, BookIds = [.. _books],
             CampaignId = _campaign.Length > 0 ? _campaign : null,
             Title = _title.Trim() is { Length: > 0 } t ? t : books.Find(b => b.Id == _module)?.Title ?? "未命名的故事",
             Models = _model.Length > 0 ? new() { ["kp"] = _model } : [],

@@ -111,6 +111,19 @@ class LanTest {
         g.act(com.aicoc.core.net.PointMsg("C2"))
         until("指一下") { points == listOf("李联机 C2") }
 
+        // 行程与据点：时间、公开地点/路线同步，隐藏地点不外泄，据点存取互通
+        kp("region", """{"action":"place","name":"旅店"}""")
+        kp("region", """{"action":"place","name":"SECRET_地窖","hidden":true}""")
+        kp("pass_time", """{"days":1}""")
+        kp("base", """{"action":"set","name":"阁楼","place":"旅店"}""")
+        until("收到时间与据点") { state().hours >= 24 && state().bases.any { it.item.name == "阁楼" } }
+        lacks("SECRET_地窖", json.encodeToString(g.log))
+        val loft = state().bases.single { it.item.name == "阁楼" }.item.id
+        g.act(com.aicoc.core.net.BaseMsg("store", loft, "绷带", 1))
+        until("存入据点") { state().bases.single { it.item.id == loft }.item.items.sumOf { it.count } == 1 }
+        g.act(com.aicoc.core.net.BaseMsg("take", loft, "绷带", 1))
+        until("从据点取回") { state().bases.single { it.item.id == loft }.item.items.isEmpty() }
+
         // 桌面：只给 KP 的钟和暗抽不外传，线索墙、投票、倒计时和安全牌互通
         errors.clear()
         kp("clock", """{"action":"start","title":"HIDDEN_CLOCK","hidden":true}""")

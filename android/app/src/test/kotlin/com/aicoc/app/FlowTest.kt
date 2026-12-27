@@ -28,6 +28,9 @@ import com.aicoc.core.Control
 import com.aicoc.core.MemorySecrets
 import com.aicoc.core.MessageEvent
 import com.aicoc.core.MockLlm
+import com.aicoc.core.Pace
+import com.aicoc.core.PaceLength
+import com.aicoc.core.PaceMates
 import com.aicoc.core.Reply
 import com.aicoc.core.RuleSystem
 import com.aicoc.core.Seat
@@ -40,10 +43,14 @@ import com.aicoc.core.llm.ThinkingMode
 import com.aicoc.core.memoryStore
 import com.aicoc.core.net.BusyMsg
 import com.aicoc.core.net.DeniedMsg
+import com.aicoc.core.net.EventsMsg
 import com.aicoc.core.net.GuestMsg
 import com.aicoc.core.net.HostMsg
+import com.aicoc.core.net.IdeasMsg
 import com.aicoc.core.net.LobbyMsg
 import com.aicoc.core.net.OpenSeat
+import com.aicoc.core.net.PonderMsg
+import com.aicoc.core.net.RulingMsg
 import com.aicoc.core.net.SitMsg
 import com.aicoc.core.net.WaitMsg
 import com.aicoc.core.net.WelcomeMsg
@@ -99,12 +106,15 @@ private fun script(r: Seen, n: Int): Reply {
     if ("上次讲到" in system) return Reply("上次大家在青渚渡口遇到了徐老栓。")
     if ("战役档案" in system) return Reply("## 已知事实\n- 水闸下有青石碑\n## 人物关系\n- 徐老栓赠予铜楔\n## 遗留线索\n- 异常水样去向")
     val tool = r.lastRole == "tool"
+    if ("你来写“结局回访”" in system) return Reply("你们没有躲进推车，诊所的门还开着。")
     if ("连接测试" in system) return Reply(calls = listOf("roll_dice" to """{"expr":"1D6"}"""))
     if ("的助理" in system) return if (tool) Reply("陈阿四躲在**储油室**。") else Reply(calls = listOf("lookup_module" to """{"query":"陈阿四"}"""))
     if ("规则书的片段里整理要点" in system) return Reply("""{"dice":"2d6","low":false,"target":9,"hp":12,"stats":{"体魄":1,"身手":1},"skills":{"搏斗":0},"resources":[{"name":"灯油","max":3,"rest":"long"}],"summary":"掷 2D6 加属性。"}""")
     if ("# 规则书" in system) return if (tool) Reply("灯芯跳了一下，门闩松开了。") else Reply("门后传来脚步声。", listOf("lookup_rules" to """{"query":"检定"}""", "request_check" to """{"character":"许灯","name":"体魄","reason":"推门"}"""))
     if ("设计一名玩家角色" in system) return Reply("""{"name":"阿树","level":2,"hp":14,"stats":{"体魄":4},"skills":{"射击":2},"weapons":[{"name":"猎枪","skill":"射击","damage":"2D6"}],"resources":[{"name":"法力","max":5,"rest":"long"}]}""")
     if ("地下城主" in system) return if (tool) Reply("灯油的气味从地板缝里渗上来。") else Reply("磨坊的门虚掩着。", listOf("request_check" to """{"character":"布琳·石炉","name":"察觉","dc":10,"reason":"听听屋里的动静"}"""))
+    if ("慢慢讲" in r.body && "插话了" !in r.body && "我躲进推车" !in r.body) return Reply("潮水一层一层退下去。".repeat(60), delayMs = 10)
+    if ("我躲进推车" in r.body && !tool && "决定照做" !in r.body) return Reply("推车就停在后门。", listOf("offer_ruling" to """{"investigator":"沈砚秋","skill":"侦查","difficulty":"hard","goal":"躲进送药推车混进去","risk":"被护工撞见会挨盘问","fail":"推车被拉去锅炉房"}"""))
     if ("跑团里扮演调查员" in system) return Reply("顾长风按住腰间的枪套，侧身挡在门边。")
     if ("设计一名调查员" in system) return Reply("""{"name":"周岚","age":28,"gender":"女","occupation":"记者","residence":"上海","birthplace":"苏州","backstory":"追查失踪案。","items":["相机"]}""")
     if ("分配技能点" in system) return Reply("""{"occupation":{"侦查":50,"话术":40},"interest":{"聆听":30}}""")
@@ -243,6 +253,7 @@ class FlowTest {
         assertEquals("TESTKEY", app.secrets.get(p.secretId))
         shot("settings")
         themes("settings")
+        find(hasText("话多话少可以在每局的“节奏”里选", substring = true))
         find(hasText("SRD 5.1", substring = true))
         shot("about")
         // 误删后从自动备份找回
@@ -322,12 +333,15 @@ class FlowTest {
         ui.onAllNodesWithText("顾长风", substring = true).onLast().performClick()
         pick("模组", "雾钟（示例模组）")
         shot("new-game")
+        pick("每次叙述", "短一些")
+        shot("v14-pace")
         tap("开始")
         see("一切就绪")
         tap("开始故事")
         see("雾已经漫过了栈桥")
         type("输入内容", "我检查码头的木板")
         tap("发送")
+        assertEquals(Pace(length = PaceLength.Short), store.games().single().pace)
         wait("等待掷骰") { count(hasText("掷骰") and hasClickAction()) > 0 }
         shot("gate")
         fun settled() = store.games().single().let { g -> store.log(g.id).filterIsInstance<MessageEvent>().count { "湿脚印从水里" in it.text } == 2 }
@@ -456,6 +470,29 @@ class FlowTest {
         see("尚未开场")
         send(BusyMsg(true))
         see("正在构思")
+        send(BusyMsg(false))
+
+        // 行动灵感由房主代想，次数用完就不能再换
+        send(EventsMsg(listOf(MessageEvent(com.aicoc.core.Channel.Narration, "KP", "灯塔的门半掩着。").stamped("e1", 1, 1L, Seat.KP, com.aicoc.core.Visibility.Public))))
+        see("灯塔的门半掩着")
+        assertEquals(0, count(hasText("行动灵感")))
+        send(IdeasMsg(emptyList(), false, 1))
+        tap("行动灵感")
+        wait("请房主想") { got.any { it == PonderMsg() } }
+        send(IdeasMsg(emptyList(), true, 0))
+        see("正在想几个方向")
+        send(IdeasMsg(listOf("推开灯塔的门"), false, 0))
+        see("推开灯塔的门")
+        assertEquals(0, count(hasText("换一批")))
+        shot("v15-guest-ideas")
+        tap("收起")
+
+        // 裁定只有本人能回答
+        send(EventsMsg(listOf(com.aicoc.core.RulingEvent("r1", "p2", "爬上灯塔外墙", "攀爬（困难）", "失手会摔伤").stamped("e2", 2, 1L, Seat.KP, com.aicoc.core.Visibility.Public))))
+        see("可能的代价：失手会摔伤")
+        assertEquals(0, count(hasText("记成桌规")))
+        tap("照做")
+        wait("收到决定") { got.any { it == RulingMsg("r1", com.aicoc.core.RulingChoice.Do) } }
         send(DeniedMsg("房主收回了座位"))
         see("已离开房间")
         shot("room")
@@ -958,6 +995,7 @@ class FlowTest {
         type("已知事实（每行一条）", "耳纹与水脉异象相关")
         tap("保存")
         see("江南水脉")
+        wait("战役已写入") { store.campaigns().any { it.title == "江南水脉" } }
         val camp = store.campaigns().single { it.title == "江南水脉" }
         val c = store.characters().first { it.name == "沈砚秋" }
         val gid = "v08-long"
@@ -1138,6 +1176,37 @@ class FlowTest {
         tap("放置")
         wait("敌人棋子") { board()!!.tokens.any { it.name == "食尸鬼" && it.at == com.aicoc.core.Cell(15, 4) } }
 
+        // 物件与明暗，看完就收起来，不影响后面的步骤
+        tap("放置物件")
+        type("物件名", "推车")
+        type("物件状态", "翻倒")
+        type("物件格子", "N5")
+        pick("挡不挡", "挡路")
+        type("照亮几格", "3")
+        shot("v19-prop-edit")
+        tap("保存")
+        wait("物件已放置") { board()!!.tokens.any { it.prop == com.aicoc.core.MapProp(com.aicoc.core.PropBlock.Move, "翻倒") && it.light == 3 } }
+        tap("全图变暗")
+        wait("变暗") { board()!!.map.dark }
+        fun choose(option: String) {
+            find(hasContentDescription("选择棋子")).performClick()
+            ui.waitForIdle()
+            ui.onAllNodesWithText(option).onLast().performClick()
+            ui.waitForIdle()
+        }
+        choose("推车 N5")
+        see("推车：翻倒，挡路，照亮 3 格")
+        shot("v19-dark")
+        tap("修改物件")
+        pick("挡不挡", "不挡")
+        tap("保存")
+        wait("物件已修改") { board()!!.tokens.any { it.prop?.block == com.aicoc.core.PropBlock.None && it.light == 3 } }
+        tap("恢复明亮")
+        wait("恢复明亮") { !board()!!.map.dark }
+        choose("推车 N5")
+        tap("移除棋子")
+        wait("物件已移除") { board()!!.tokens.none { it.prop != null } }
+
         // 拖动角色；一次拖动只写一条事件
         val map = find(hasContentDescription("地图") and !hasClickAction())
         val start = at("p1")
@@ -1317,19 +1386,154 @@ class FlowTest {
         tap("继续")
         wait("继续") { !now().paused }
 
+        // 共同回忆
+        tap("记事")
+        see("还没有值得记住的事")
+        tap("记一条")
+        pick("回忆类型", "玩笑")
+        type("回忆内容", "推车会自己走")
+        shot("v17-memory-edit")
+        tap("保存")
+        see("在场：")
+        tap("了结")
+        see("已了结")
+        shot("v17-memory")
+        assertEquals(com.aicoc.core.Visibility.Seats(listOf("p1", "p2")), now().memories.single().vis)
+        tap("看原文")
+        see("我整晚都没出门")
+        shot("v17-jump")
+        tap("回到最新")
+        find(hasText("记住了　[玩笑，已了结] 推车会自己走"))
+        tap("记事")
+        tap("记一条")
+        pick("回忆类型", "目标")
+        type("回忆内容", "查清送药推车")
+        type("期限", "周五天亮前")
+        tap("保存")
+        see("期限：周五天亮前")
+        see("目标与传闻")
+        find(hasText("共同回忆"))
+        shot("v18-journal")
+
+        // 幕后：后果与口碑。编辑完回到列表
+        tap("更多")
+        tap("幕后")
+        see("还没有记下什么后果")
+        tap("添加后果")
+        type("玩家做了什么", "烧掉账本")
+        type("之后会怎样", "沈医生拒绝再看诊")
+        pick("什么时候", "到某个地点时")
+        tap("保存")
+        see("请写明到哪个地点时兑现")
+        type("兑现地点", "诊所")
+        shot("v18-consequence")
+        tap("保存")
+        see("烧掉账本 → 沈医生拒绝再看诊（到诊所时）")
+        tap("改变态度")
+        type("人物或势力", "沈医生")
+        pick("态度变化", "差一些")
+        type("因为什么", "账本烧了")
+        type("对方怎么知道的", "闻到烟味")
+        tap("玩家看得出来（原因也会显示）")
+        tap("保存")
+        see("沈医生：戒备，因为账本烧了（闻到烟味）")
+        shot("v18-backstage")
+        assertTrue(store.log(gid).filterIsInstance<com.aicoc.core.ConsequenceEvent>().all { it.vis == com.aicoc.core.Visibility.Kp })
+        tap("已兑现")
+        wait("兑现") { now().consequences.single().item.done }
+        tap("返回")
+        find(hasText("看得出的态度"))
+        find(hasText("沈医生：戒备，因为账本烧了（闻到烟味）"))
+        tap("对话")
+        find(hasText("沈医生对你们的态度：戒备"))
+        assertEquals("后果不在对话里显示", 0, count(hasText("沈医生拒绝再看诊", substring = true)))
+
+        // 裁定与桌规
+        tap("主持")
+        tap("裁定")
+        type("玩家想做什么", "躲进送药推车混进去")
+        type("技能或属性", "潜行")
+        type("能预见的代价（玩家可见）", "被护工撞见会挨盘问")
+        type("失败的后果（只有你看到）", "推车被拉去锅炉房")
+        shot("v15-form")
+        tap("说给玩家听")
+        tap("对话")
+        see("可能的代价：被护工撞见会挨盘问")
+        see("失败的后果：推车被拉去锅炉房")
+        assertEquals(com.aicoc.core.Visibility.Kp, store.log(gid).filterIsInstance<com.aicoc.core.RulingNoteEvent>().single().vis)
+        shot("v15-ruling")
+        tap("不做了")
+        wait("放弃") { now().rulings.isEmpty() }
+        tap("记成桌规")
+        see("以后遇到同类情况都照这条处理")
+        type("桌规内容", "推车里只能藏一个人")
+        tap("保存")
+        wait("桌规已保存") { now().houseRules.size == 1 }
+        tap("桌面")
+        tap("添加桌规")
+        type("桌规内容", "先说清楚再掷")
+        tap("保存")
+        wait("又记一条") { now().houseRules.size == 2 }
+        shot("v15-rule")
+        tap("删掉桌规：先说清楚再掷")
+        wait("删掉") { now().houseRules.size == 1 }
+
+        // 没有地图时的物件、互相配合，以及不打也能结束战斗
+        tap("添加物件")
+        type("物件名", "电闸")
+        type("物件状态", "拉下")
+        tap("玩家还没发现")
+        tap("保存")
+        see("电闸：拉下（玩家还没发现）")
+        tap("修改电闸")
+        type("物件状态", "已损坏")
+        tap("保存")
+        wait("改了样子，仍然没被发现") { now().props.single().let { it.prop.state == "已损坏" && it.vis == com.aicoc.core.Visibility.Kp } }
+        see("电闸：已损坏（玩家还没发现）")
+        shot("v19-props")
+        tap("移除电闸")
+        wait("物件已移除") { now().props.isEmpty() }
+        tap("主持")
+        tap("配合")
+        type("怎么帮", "托着梯子")
+        shot("v19-assist")
+        tap("记下配合")
+        wait("配合已记下") { now().boosts.values.single().let { it.from == "p1" && it.seatId == "p2" } }
+        tap("开始战斗")
+        type("敌人与敏捷 [生命] [护甲]", "护工 40 9")
+        ui.onAllNodes(hasText("开始战斗") and hasClickAction()).onLast().performClick()
+        wait("开战") { now().combat != null }
+        find(hasContentDescription("结束战斗"))
+        shot("v19-outcome")
+        find(hasContentDescription("结束战斗")).performClick()
+        ui.waitForIdle()
+        ui.onAllNodesWithText("撤离").onLast().performClick()
+        wait("撤离") { now().combat == null }
+        tap("对话")
+        see("战斗结束：成功撤离")
+        see("${shen.name}为${gu.name}帮忙：托着梯子（下一次检定奖励骰 +1）")
+
         // 公开的钟改成只给 KP
         tap("桌面")
         tap("修改涨潮")
         tap("只有 KP 能看到")
+        type("每换一次场景自动推进", "2")
+        shot("v18-clock")
         tap("保存")
+        see("每换场景 +2")
         wait("只给 KP") { now().clocks.single().vis == com.aicoc.core.Visibility.Kp }
 
         tap("更多")
         tap("本局设置")
+        pick("AI 队友说话", "被叫到才开口")
+        shot("v14-settings")
+        type("加入者的行动灵感次数", "3")
         type("不出现的内容", "虐待动物")
         shot("v13-limits")
         tap("保存")
         wait("安全边界") { store.game(gid)!!.let { it.lines == "虐待动物" && it.tableIds?.size == 2 } }
+        assertEquals(Pace(mates = PaceMates.Quiet), store.game(gid)!!.pace)
+        assertEquals(3, store.game(gid)!!.guestIdeas)
         tap("返回")
 
         // 换成玩家来看：看不到只给 KP 的钟和随机表的内容
@@ -1339,6 +1543,150 @@ class FlowTest {
         see("用几格进度表示")
         assertEquals(0, count(hasText("暗抽")))
         shot("v13-player")
+        tap("返回")
+
+        // 角色编辑里的“立场”
+        tap("角色卡")
+        tap(shen.name)
+        type("底线", "不伤害病人")
+        shot("v17-persona")
+        tap("保存")
+        wait("立场已保存") { store.character(shen.id)?.persona == com.aicoc.core.Persona(line = "不伤害病人") }
+    }
+
+    /** 0.14 插话：等掷骰时喊停、打断叙述、收回，以及真人主持时的示意。 */
+    @Test fun v14() {
+        seed()
+        val gid = "v14-hold"
+        val shen = store.character("sample-shen")!!
+        fun table(kp: Control) = com.aicoc.core.data.Game(gid, "插话测试", listOf(Seat(Seat.KP, "KP", kp), Seat("p1", "甲", Control.Local, shen)))
+        store.save(table(Control.Ai))
+        store.append(gid, listOf(MessageEvent(com.aicoc.core.Channel.Narration, "KP", "栈桥上只剩一盏灯。")), Seat.KP)
+        fun texts() = store.log(gid).filterIsInstance<MessageEvent>().map { it.text }
+        fun held() = count(hasText("没事，继续") and hasClickAction()) > 0
+
+        tap("插话测试")
+        see("栈桥上只剩一盏灯")
+        assertEquals(0, count(hasText("我说完了")) + count(hasText("等等")) + count(hasText("我要插话")))
+
+        // 等掷骰时喊停：生成中也能发送，这一骰做完，后面的理智检定不再发生
+        kpTurns = 1
+        type("输入内容", "我检查码头的木板")
+        tap("发送")
+        wait("等待掷骰") { count(hasText("掷骰") and hasClickAction()) > 0 }
+        shot("v14-busy")
+        tap("等等")
+        see("主持人正在停下")
+        type("输入内容", "先别碰那块木板")
+        shot("v14-stopping")
+        tap("发送")
+        wait("生成中发出") { "先别碰那块木板" in texts() }
+        assertTrue(count(hasText("停止")) > 0)
+        while ("雾更浓了。" !in texts()) {
+            for (x in listOf("掷骰", "接受失败")) if (count(hasText(x) and hasClickAction()) > 0) tap(x)
+            ui.waitForIdle()
+            Thread.sleep(20)
+        }
+        wait("放下") { !held() && count(hasText("停止")) == 0 }
+        assertEquals(1, store.log(gid).filterIsInstance<CheckEvent>().distinctBy { it.checkId }.size)
+        assertEquals(0, store.log(gid).count { it is com.aicoc.core.SanEvent })
+
+        // 打断叙述，说完后接着讲
+        type("输入内容", "我慢慢讲起那晚的事")
+        tap("发送")
+        see("潮水一层一层退下去")
+        tap("等等")
+        see("主持人停下来了，请说")
+        shot("v14-held")
+        val cut = texts().last()
+        assertTrue(cut.startsWith("潮水") && cut.length < 600)
+        type("输入内容", "等一下，我听见了脚步声")
+        tap("发送")
+        wait("从插话处接着讲") { texts().count { it == "雾更浓了。" } == 2 && count(hasText("停止")) == 0 }
+        assertFalse(held())
+        tap("返回")
+
+        // 裁定：问完就停，照做后才掷骰，结果附给主持人
+        kpTurns = 2
+        tap("插话测试")
+        type("输入内容", "我躲进推车")
+        tap("发送")
+        see("检定：侦查（困难）")
+        wait("停下等决定") { count(hasText("停止")) == 0 }
+        assertEquals(1, store.log(gid).filterIsInstance<CheckEvent>().distinctBy { it.checkId }.size)
+        assertEquals(0, count(hasText("锅炉房", substring = true)))
+        shot("v15-offer")
+        tap("照做")
+        while (texts().count { it == "雾更浓了。" } < 3) {
+            for (x in listOf("掷骰", "接受失败")) if (count(hasText(x) and hasClickAction()) > 0) tap(x)
+            ui.waitForIdle()
+            Thread.sleep(20)
+        }
+        assertEquals(2, store.log(gid).filterIsInstance<CheckEvent>().distinctBy { it.checkId }.size)
+        assertTrue("推车被拉去锅炉房" in app.mock.requests.last().body)
+        find(hasText("记成桌规"))
+        shot("v15-answered")
+        tap("返回")
+
+        // 找 AI 同伴聊聊：按角色回答，不推进剧情；结团时连同回忆存进战役
+        val gu = store.character("sample-gu")!!
+        store.save(table(Control.Ai).let { it.copy(seats = it.seats + Seat("p2", "AI", Control.Ai, gu)) })
+        tap("插话测试")
+        val turns = kpTurns
+        tap("找${gu.name}聊聊")
+        see("想私下说，请用“递纸条”")
+        tap("说出口")
+        see("先写下想说的话")
+        type("想说的话", "你一直在摸口袋，丢了什么？")
+        shot("v17-talk")
+        tap("说出口")
+        wait("同伴回答") { store.log(gid).any { it is MessageEvent && it.by == "p2" } && count(hasText("停止")) == 0 }
+        assertEquals("不推进剧情", turns, kpTurns)
+        shot("v17-party")
+        tap("记事")
+        tap("记一条")
+        type("回忆内容", "答应替对方找回怀表")
+        tap("保存")
+        see("答应替对方找回怀表")
+        // 玩家打开“幕后”前先提示剧透
+        tap("更多")
+        tap("幕后")
+        see("可能剧透之后的发展")
+        tap("取消")
+        assertEquals(0, count(hasText("只有 KP 知道。AI 主持会自己记，你可以改正。")))
+        tap("结团")
+        tap("AI 写结局回访")
+        see("你们没有躲进推车，诊所的门还开着。")
+        find(hasText("目标、传闻和共同回忆 1 条会一并保存", substring = true))
+        shot("v17-end")
+        tap("保存到战役")
+        wait("回忆存进战役") { store.campaigns().singleOrNull()?.memories?.singleOrNull()?.text == "答应替对方找回怀表" }
+        tap("保存到战役")
+        wait("再存一次只替换") { store.campaigns().single().endings?.singleOrNull()?.let { it.title == "插话测试" && it.text == "你们没有躲进推车，诊所的门还开着。" } == true }
+        tap("返回")
+        tap("返回")
+        // 在战役页修改保存，不会丢掉回忆和结局
+        val kept = store.campaigns().single()
+        tap("战役")
+        see("共同回忆 1 条")
+        tap("编辑")
+        type("已知事实（每行一条）", "诊所半夜送药")
+        tap("保存")
+        wait("战役已修改") { store.campaigns().single().let { it.facts == listOf("诊所半夜送药") && it.memories == kept.memories && it.endings == kept.endings } }
+        tap("返回")
+
+        // 真人主持时只是示意，可以收回
+        store.save(table(Control.Local))
+        tap("插话测试")
+        find(hasContentDescription("发言角色")).performClick()
+        ui.waitForIdle()
+        ui.onAllNodesWithText(shen.name).onLast().performClick()
+        ui.waitForIdle()
+        tap("我要插话")
+        see("已经向 KP 示意")
+        tap("没事，继续")
+        wait("收回") { !held() }
+        find(hasText("我要插话"))
     }
 
     /** 0.9 一起玩：手机当房主、二维码、我说完了、旁观界面、外部文件打开/分享导入。 */
@@ -1368,8 +1716,122 @@ class FlowTest {
         see("已说完 ✓")
         see("1/2")
         shot("v09-ready")
+        tap("还要补充")
+        see("0/2")
+        see("等我补充 ✓")
+        tap("这轮让过")
+        see("已让过 ✓")
+        see("1/2")
+        tap("请人发言")
+        see("请主持人问问谁")
+        shot("v14-invite")
+        ui.onAllNodesWithText(gu.name).onLast().performClick()
+        see("已经告诉主持人")
         tap("KP 继续（跳过等待）")
         wait("推进并清空准备") { count(hasText("0/2")) > 0 }
+        app.mock.requests.last().body.let {
+            assertTrue("${shen.name}这轮选择让过" in it)
+            assertTrue("让${gu.name}参与进来" in it)
+        }
+
+        // 递纸条、共用屏幕与分头行动
+        fun now() = com.aicoc.core.GameLog.replay(store.game(gid)!!.seats, store.log(gid))
+        tap("递纸条")
+        see("只有选中的人和 KP 能看到")
+        ui.onAllNodesWithText(gu.name).onLast().performClick()
+        shot("v16-note")
+        tap("确定")
+        see("悄悄告诉 ${gu.name} ✓")
+        type("输入内容", "NOTE_账本在我这里")
+        tap("发送")
+        wait("纸条已记录") { now().events.any { it is MessageEvent && it.text.startsWith("NOTE_") && it.vis == com.aicoc.core.Visibility.Seats(listOf("p1", "p2")) } }
+        tap("悄悄告诉 ${gu.name} ✓")
+        ui.onAllNodesWithText(gu.name).onLast().performClick()
+        tap("确定")
+        find(hasText("递纸条"))
+        tap("桌面")
+        tap("分组")
+        type("第 1 组的名字", "诊所组")
+        type("第 2 组的名字", "后门组")
+        find(hasText("${gu.name}在哪组"))
+        shot("v16-split")
+        tap("分组")
+        see("镜头在诊所组。这里发生的事另一边看不到。")
+        store.append(
+            gid,
+            listOf(
+                com.aicoc.core.SceneEvent("SECRET_后巷", "", vis = com.aicoc.core.Visibility.Seats(listOf("p2"))),
+                MessageEvent(com.aicoc.core.Channel.Narration, "KP", "SECRET_后巷里有人抽烟。", com.aicoc.core.Visibility.Seats(listOf("p2"))),
+                com.aicoc.core.ClueEvent("c9", "SECRET_烟头", "还热着。", vis = com.aicoc.core.Visibility.Seats(listOf("p2"))),
+            ),
+            Seat.KP,
+        )
+        val only = com.aicoc.core.Visibility.Seats(listOf("p2"))
+        store.append(
+            gid,
+            listOf(
+                com.aicoc.core.WallEvent(com.aicoc.core.WallPin("w1", com.aicoc.core.PinKind.Note, "SECRET_便签", 20, 20), vis = only),
+                com.aicoc.core.WallEvent(com.aicoc.core.WallPin("w2", com.aicoc.core.PinKind.Note, "公开的便签", 240, 20)),
+                com.aicoc.core.ClueEvent("c8", "公开的线索", "谁都看得到。"),
+                com.aicoc.core.PropEvent(com.aicoc.core.SceneProp("o1", "SECRET_木箱", "SECRET_后巷", "撬开了"), vis = only),
+            ),
+            Seat.KP,
+        )
+        tap("返回")
+        tap("联机准备测试")
+        see("有一条只给 ${gu.name} 的内容")
+        fun secrets() = count(hasText("SECRET_", substring = true))
+        assertEquals("共用屏幕时遮住私密内容，标题栏也不露出", 0, secrets())
+        tap("线索")
+        see("有一条私人线索，请在对话中由本人查看。")
+        tap("人物地点")
+        see("自动从可见记录整理")
+        assertEquals("线索和地点的名字也不露出", 0, secrets())
+        tap("线索墙")
+        find(hasContentDescription("钉上线索墙")).performClick()
+        see("线索 · 公开的线索")
+        assertEquals("选择列表里没有私人的线索和地点", 0, secrets())
+        ui.onAllNodesWithText("线索 · 公开的线索").onLast().performClick()
+        wait("钉上公开的线索") { now().pins.size == 3 }
+        find(hasContentDescription("选择卡片")).performClick()
+        see("便签 · 私人内容")
+        assertEquals("卡片列表里没有私人标题", 0, secrets())
+        ui.onAllNodesWithText("便签 · 公开的便签").onLast().performClick()
+        ui.waitForIdle()
+        shot("v19-wall-shared")
+        tap("桌面")
+        see("进度钟")
+        assertEquals("私人的物件不露出", 0, secrets())
+        tap("对话")
+        fun reader(name: String) {
+            find(hasContentDescription("现在谁在看屏幕")).performClick()
+            ui.waitForIdle()
+            ui.onAllNodesWithText(name).onLast().performClick()
+            ui.waitForIdle()
+        }
+        reader(gu.name)
+        see("SECRET_后巷里有人抽烟。")
+        shot("v16-reader")
+        find(hasText("SECRET_后巷里有人抽烟。")).performTouchInput { longClick() }
+        tap("告诉大家")
+        see("身边的人会看到这条内容，说出去就收不回来了。")
+        ui.onAllNodesWithText("告诉大家").onLast().performClick()
+        wait("转述") { now().events.any { it is MessageEvent && it.by == "p2" && "把这件事告诉了大家" in it.text } }
+        reader("大家一起看")
+        wait("换回大家一起看") { secrets() == 0 }
+        tap("桌面")
+        tap("切到后门组")
+        see("镜头在后门组。这里发生的事另一边看不到。")
+        shot("v16-desk")
+        tap("会合")
+        wait("会合") { now().split == null }
+        tap("更多")
+        tap("公共桌面")
+        see("煤油灯")
+        assertEquals("公共桌面只有公开内容", 0, secrets() + count(hasText("NOTE_", substring = true)))
+        shot("v16-public")
+        tap("返回")
+        tap("对话")
 
         // 手机当房主开房与二维码
         find(hasContentDescription("开房")).performClick()
@@ -1440,5 +1902,35 @@ class FlowTest {
         see("导入备份？")
         tap("导入")
         see("导入完成")
+    }
+
+    @Test fun v20AndV21JourneyAndSound() {
+        seed()
+        val card = store.characters().first()
+        val g = com.aicoc.core.data.Game("j20", "雨夜行程", listOf(Seat(Seat.KP, "KP", Control.Local), Seat("p1", "林默", character = card)))
+        store.save(g)
+        tap("设置")
+        find(hasText("声音"))
+        see("朗读主持人和 AI 角色的话")
+        find(hasText("减弱动效"))
+        shot("v21-settings-sound")
+        tap("跑团")
+        tap("雨夜行程")
+        tap("行程")
+        see("第 1 天清晨")
+        tap("添加地点")
+        type("名字", "诊所")
+        tap("保存")
+        see("诊所")
+        tap("过 1 天")
+        see("第 2 天清晨")
+        tap("新建")
+        type("名字", "阁楼")
+        tap("保存")
+        see("阁楼")
+        shot("v20-journey")
+        tap("桌面")
+        find(hasText("环境声"))
+        shot("v21-desk-sound")
     }
 }

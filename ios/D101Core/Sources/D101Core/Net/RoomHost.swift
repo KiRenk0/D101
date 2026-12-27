@@ -33,14 +33,14 @@ public struct RoomHostOptions {
     public let seats: () -> [Seat]
     public let log: () -> [GameEvent]
     public let busy: () -> Bool
-    public let ready: () -> [String]
-    public let onReady: (String, Bool) async throws -> Void
+    public let ready: () -> [String: Stance]
+    public let onReady: (String, Stance?) async throws -> Void
     public let approve: (String, String, String) async -> Bool
     public let assign: (String, String, Character?) async throws -> Void
     public let act: (String, GuestMsg) async throws -> Void
     public let changed: () -> Void
-    /// 新入座的人需要补发的倒计时和投票人数
-    public let desk: () -> [HostMsg]
+    /// 新入座的人需要补发的倒计时、投票人数等，参数为座位编号
+    public let desk: (String) -> [HostMsg]
 
     public init(
         save: RoomSave,
@@ -54,13 +54,13 @@ public struct RoomHostOptions {
         seats: @escaping () -> [Seat],
         log: @escaping () -> [GameEvent],
         busy: @escaping () -> Bool,
-        ready: @escaping () -> [String] = { [] },
-        onReady: @escaping (String, Bool) async throws -> Void = { _, _ in },
+        ready: @escaping () -> [String: Stance] = { [:] },
+        onReady: @escaping (String, Stance?) async throws -> Void = { _, _ in },
         approve: @escaping (String, String, String) async -> Bool,
         assign: @escaping (String, String, Character?) async throws -> Void,
         act: @escaping (String, GuestMsg) async throws -> Void,
         changed: @escaping () -> Void = {},
-        desk: @escaping () -> [HostMsg] = { [] }
+        desk: @escaping (String) -> [HostMsg] = { _ in [] }
     ) {
         self.save = save
         self.saveChanged = saveChanged
@@ -195,7 +195,8 @@ public final class RoomHost {
         case .seat(let seatId, let ch):
             try need(filled(seatId, 80))
             if let ch { _ = try ch.validated() }
-        case .say(let ch, let text, _):
+        case .say(let ch, let text, _, let to):
+            try need(to.map { $0.count <= 8 && $0.allSatisfy { filled($0, 80) } } ?? true)
             try need((ch == .say || ch == .action || ch == .ooc) && filled(text, 4000))
         case .check(let skill, let extra):
             let extraOk = extra == nil || (
@@ -220,7 +221,23 @@ public final class RoomHost {
         case .wall(let w):
             let short = [w.id, w.ref, w.title, w.from, w.to].allSatisfy { ($0?.count ?? 0) <= 80 }
             try need(w.action.count <= 20 && short && (w.text?.count ?? 0) <= 500)
-        case .gate, .advance, .spectate, .ready, .safety, .ballot:
+        case .invite(let seatId):
+            try need(filled(seatId, 80))
+        case .ruling(let rulingId, _, let helper):
+            try need(filled(rulingId, 80) && (helper?.count ?? 0) <= 80)
+        case .share(let eventId):
+            try need(filled(eventId, 80))
+        case .talk(let seatId, let text):
+            try need(filled(seatId, 80) && filled(text, 2000))
+        case .memory(let m):
+            let sizes = filled(m.action, 20) && (m.id?.count ?? 0) <= 80 && (m.text?.count ?? 0) <= Memories.maxText && (m.due?.count ?? 0) <= Memories.maxDue
+            let people = m.present.map { $0.count <= 8 && $0.allSatisfy { filled($0, 80) } } ?? true
+            let days = m.dueDays.map { (1...3650).contains($0) } ?? true
+            try need(sizes && people && days)
+        case .base(let m):
+            let count = m.count.map { (1...Backpack.maxCount).contains($0) } ?? true
+            try need((m.action == "store" || m.action == "take") && filled(m.base, 80) && filled(m.item, 210) && count)
+        case .gate, .advance, .spectate, .ready, .hold, .ponder, .safety, .ballot:
             break
         }
     }
@@ -269,7 +286,7 @@ public final class RoomHost {
                 } else {
                     try await opts.act(c.seatId, msg)
                 }
-            case .say, .check, .roll, .push, .advance, .item, .token, .point, .wall, .ballot:
+            case .say, .check, .roll, .push, .advance, .hold, .invite, .ruling, .ponder, .share, .memory, .talk, .base, .item, .token, .point, .wall, .ballot:
                 guard c.stage == .seated else { return }
                 if c.seatId == Seat.spectator {
                     send(id, .error(text: "旁观者只能观看，不能操作"))
@@ -380,7 +397,7 @@ public final class RoomHost {
                 send(id, .gate(g.info))
             }
         }
-        for m in opts.desk() { send(id, m) }
+        for m in opts.desk(seatId) { send(id, m) }
         opts.changed()
     }
 
@@ -402,7 +419,18 @@ public final class RoomHost {
     }
 
     public func draftChanged(_ d: Draft?) {
-        if d?.isPrivate != true { broadcast(.draft(d)) }
+        guard let d else {
+            broadcast(.draft(nil))
+            return
+        }
+        if d.isPrivate { return }
+        guard let to = d.to else {
+            broadcast(.draft(d))
+            return
+        }
+        // 分头行动或私下说话时，只发给看得到的座位
+        let plain = Draft(seatId: d.seatId, text: d.text)
+        for seat in to { toSeat(seat, .draft(plain)) }
     }
 
     public func deskChanged(_ msg: HostMsg) { broadcast(msg) }
@@ -420,11 +448,11 @@ public final class RoomHost {
         broadcast(.busy(busy))
     }
 
-    public func readyChanged(_ ready: [String]) {
+    public func readyChanged(_ ready: [String: Stance]) {
         broadcast(.ready(ready))
     }
 
-    private func toSeat(_ seatId: String, _ msg: HostMsg) {
+    public func toSeat(_ seatId: String, _ msg: HostMsg) {
         for (id, c) in clients where c.stage == .seated && c.seatId == seatId {
             send(id, msg)
         }

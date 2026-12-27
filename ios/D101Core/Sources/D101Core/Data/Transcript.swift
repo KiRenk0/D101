@@ -62,6 +62,36 @@ public enum Transcript {
             return "安全牌：\(Desk.name(k))"
         case .vote(let b):
             return Desk.text(b)
+        case .ruling(let b):
+            let check = b.check.isEmpty ? "" : "\n检定：\(b.check)"
+            let risk = b.risk.isEmpty ? "" : "\n可能的代价：\(b.risk)"
+            return "\(who(seats, b.seatId))的打算：\(b.goal)\(check)\(risk)"
+        case .rulingNote(let b):
+            return b.fail.isEmpty ? "" : "失败的后果：\(b.fail)"
+        case .rulingAnswer(let b):
+            return "\(who(seats, b.seatId))\(Rulings.text(b, who: { who(seats, $0) }))"
+        case .split(let b):
+            return b.note
+        case .memory(let b):
+            return b.removed ? "" : "记住了：\(b.memory.text)"
+        case .consequence(let b):
+            return b.removed ? "" : "\(b.item.done ? "已兑现" : "后果")：\(Ledger.line(b.item))"
+        case .standing(let b):
+            return b.note
+        case .time(let b):
+            return b.note
+        case .travel(let b):
+            return b.note
+        case .downtime(let b):
+            return b.note
+        case .base(let b):
+            return b.note
+        case .prop(let b):
+            return b.text
+        case .boost(let b):
+            return b.text(seats.first { $0.character != nil }?.character?.system ?? .coc7) { who(seats, $0) }
+        case .houseRule(let b):
+            return b.removed ? "不再使用的桌规：\(b.text)" : "桌规：\(b.text)"
         case .clue(let cl):
             return "线索 · \(cl.title)\n\(cl.text)"
         case .handout(let ho):
@@ -141,6 +171,18 @@ public enum Transcript {
             if case .status(let st) = e.kind, st.note.isEmpty { return false }
             if case .wall = e.kind { return false }
             if case .clock(let b) = e.kind, b.note.isEmpty { return false }
+            if case .rulingNote(let b) = e.kind, b.fail.isEmpty { return false }
+            if case .memory = e.kind { return false }
+            if case .consequence = e.kind { return false }
+            if case .standing(let b) = e.kind, b.note.isEmpty { return false }
+            switch e.kind {
+            case .place, .route: return false
+            case .time(let b): if b.note.isEmpty { return false }
+            case .travel(let b): if b.note.isEmpty { return false }
+            case .downtime(let b): if b.note.isEmpty { return false }
+            case .base(let b): if b.note.isEmpty { return false }
+            default: break
+            }
             if case .check(let c) = e.kind, (c.luckSpent ?? 0) <= 0, luckSpentIds.contains(c.checkId) { return false }
             return true
         }

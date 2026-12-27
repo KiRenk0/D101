@@ -36,7 +36,12 @@ public final class RoomGuest: ObservableObject {
     @Published public private(set) var log: [GameEvent] = []
     @Published public private(set) var draft: Draft?
     @Published public private(set) var busy: Bool = false
-    @Published public private(set) var ready: [String] = []
+    @Published public private(set) var ready: [String: Stance] = [:]
+    /// 谁喊了“等等”
+    @Published public private(set) var holder: String?
+    @Published public private(set) var ideas = IdeasInfo()
+    /// 收到灵感时的局面；之后有新内容就不再适用
+    public private(set) var ideasSeq = 0
     @Published public private(set) var gates: [GateInfo] = []
     @Published public private(set) var ballots: Ballots?
 
@@ -120,7 +125,9 @@ public final class RoomGuest: ObservableObject {
                 self.ws = nil
                 self.draft = nil
                 self.busy = false
-                self.ready = []
+                self.ready = [:]
+                self.holder = nil
+                self.ideas.pondering = false
                 self.gates = []
                 if self.status == .denied || Task.isCancelled {
                     self.onChanged?()
@@ -171,6 +178,11 @@ public final class RoomGuest: ObservableObject {
             busy = b
         case .ready(let r):
             ready = r
+        case .held(let who):
+            holder = who
+        case .ideas(let i):
+            ideas = i
+            ideasSeq = log.last?.seq ?? 0
         case .gate(let g):
             gates = gates.filter { $0.id != g.id } + [g]
         case .gateDone(let id):
@@ -209,8 +221,14 @@ public final class RoomGuest: ObservableObject {
         send(.spectate)
     }
 
-    public func setReady(_ isReady: Bool) throws {
-        try act(.ready(isReady))
+    /// - Parameter stance: 空表示收回
+    public func setStance(_ stance: Stance?) throws {
+        try act(.ready(stance))
+    }
+
+    public func dropIdeas() {
+        ideas.items = []
+        onChanged?()
     }
 
     public func answer(id: String, ok: Bool) throws {

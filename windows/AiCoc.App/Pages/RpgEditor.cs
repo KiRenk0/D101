@@ -281,8 +281,17 @@ internal static class EditorParts
     {
         var story = Ui.Input(get().Backstory, v => set(get() with { Backstory = v }), max: 20000, multiline: true).Story();
         story.MinHeight = 180;
+        VStack Trait(string label, string hint, Func<Persona, string> read, Func<Persona, string, Persona> write) => Ui.Field(label, Ui.Input(read(get().Persona ?? new()), v =>
+        {
+            var next = write(get().Persona ?? new(), v);
+            set(get() with { Persona = next.Empty ? null : next });
+        }, hint, Persona.Max, true).Name(label));
         return Ui.Panel("物品与背景", null, first,
             Ui.Field("随身物品", Ui.Input(items, v => onItems(v.Replace("\r", "")), multiline: true), "每行一件，数量写作“绷带×3”。分类、重量、装备和容器在“背包”里整理。"),
-            Ui.Field("现金与资产", Ui.Input(get().Cash, v => set(get() with { Cash = v }), max: 200)), Ui.Field("背景故事", story));
+            Ui.Field("现金与资产", Ui.Input(get().Cash, v => set(get() with { Cash = v }), max: 200)), Ui.Field("背景故事", story),
+            Ui.Text("立场", 14, true), Ui.Muted("可以不填，主要给 AI 扮演的同伴用。只有本人和 KP 看得到。", 12),
+            Ui.Fields(
+                Trait("在意的事", "例如：失踪的妹妹", p => p.Cares, (p, v) => p with { Cares = v }), Trait("底线", "例如：不伤害病人", p => p.Line, (p, v) => p with { Line = v }),
+                Trait("说话习惯", "例如：紧张时会讲冷笑话", p => p.Voice, (p, v) => p with { Voice = v }), Trait("心事", "例如：想找回父亲的怀表", p => p.Want, (p, v) => p with { Want = v })));
     }
 }

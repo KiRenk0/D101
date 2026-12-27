@@ -18,6 +18,10 @@ public struct MapToken: Codable, Equatable, Identifiable, Sendable {
     /// turn 那一回合里已经走了几格
     public var moved: Int
     public var turn: String?
+    /// 不为空时是一件东西，不是人物
+    public var prop: MapProp?
+    /// 带着光源，照亮几格远
+    public var light: Int?
 
     public init(id: String, name: String, x: Int = 0, y: Int = 0, size: Int? = nil, seatId: String? = nil, hidden: Bool = false) {
         self.id = id; self.name = name; self.x = x; self.y = y
@@ -29,7 +33,7 @@ public struct MapToken: Codable, Equatable, Identifiable, Sendable {
     public var side: Int { size ?? 1 }
     public var cells: [Cell] { MapGrid.footprint(at, side) }
 
-    enum CodingKeys: String, CodingKey { case id, name, x, y, size, seatId, hidden, sight, speed, moved, turn }
+    enum CodingKeys: String, CodingKey { case id, name, x, y, size, seatId, hidden, sight, speed, moved, turn, prop, light }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -44,6 +48,8 @@ public struct MapToken: Codable, Equatable, Identifiable, Sendable {
         speed = try c.decodeIfPresent(Double.self, forKey: .speed)
         moved = try c.decodeIfPresent(Int.self, forKey: .moved) ?? 0
         turn = try c.decodeIfPresent(String.self, forKey: .turn)
+        prop = try c.decodeIfPresent(MapProp.self, forKey: .prop)
+        light = try c.decodeIfPresent(Int.self, forKey: .light)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -59,6 +65,8 @@ public struct MapToken: Codable, Equatable, Identifiable, Sendable {
         try c.encodeIfPresent(speed, forKey: .speed)
         if moved != 0 { try c.encode(moved, forKey: .moved) }
         try c.encodeIfPresent(turn, forKey: .turn)
+        try c.encodeIfPresent(prop, forKey: .prop)
+        try c.encodeIfPresent(light, forKey: .light)
     }
 }
 
@@ -180,6 +188,25 @@ public struct MapState: Equatable, Sendable {
     public func isVisible(_ c: Cell) -> Bool { CellSet.has(visible, map.width, c) }
     public func token(_ id: String) -> MapToken? { tokens.first { $0.id == id } }
 
+    /// 算上物件的网格：挡路的当作障碍，挡视线的当作实心。寻路、视线和范围都用它。
+    /// - Parameter except: 正在移动的那件东西自己不算
+    public func grid(except: String? = nil) -> MapGrid {
+        var rows: [[UInt8]] = []
+        for t in tokens where t.id != except {
+            guard let block = t.prop?.block, block != .clear else { continue }
+            if rows.isEmpty { rows = map.rows.map { Array($0.utf8) } }
+            let mark = block == .sight ? BattleMap.solid : BattleMap.obstacle
+            for c in t.cells where c.x >= 0 && c.y >= 0 && c.x < map.width && c.y < map.height {
+                let old = rows[c.y][c.x]
+                if old != BattleMap.solid && old != BattleMap.unknown { rows[c.y][c.x] = mark }
+            }
+        }
+        if rows.isEmpty { return MapGrid(map) }
+        var filled = map
+        filled.rows = rows.map { String(decoding: $0, as: UTF8.self) }
+        return MapGrid(filled)
+    }
+
     public static func apply(_ old: MapState?, _ e: MapBody) -> MapState {
         var s = old ?? MapState()
         let fresh = e.tileHead != nil && e.tileHead != s.tileHead
@@ -203,12 +230,27 @@ public struct MapState: Equatable, Sendable {
         case .manual:
             next.visible = explored
         case .sight:
-            let grid = MapGrid(map)
+            let grid = self.grid()
+            var lit: Set<Cell> = []
+            if map.dark {
+                for t in tokens {
+                    if let n = t.light, n > 0 { lit.formUnion(grid.view(t.at, size: t.side, range: n)) }
+                }
+            }
+            let shining = lit
+            /// 站在 at 时看得见的格子。走动的人带着光源时，沿途照亮的也算
+            func eyes(_ t: MapToken, _ at: Cell) -> [Cell] {
+                let all = grid.view(at, size: t.side, range: t.sight)
+                if !map.dark { return all }
+                var own: Set<Cell> = []
+                if let n = t.light, n > 0, at != t.at { own = Set(grid.view(at, size: t.side, range: n)) }
+                return all.filter { shining.contains($0) || own.contains($0) || MapGrid.distance(at, $0, t.side) <= 1 }
+            }
             var now: Set<Cell> = []
-            for t in tokens where t.seatId != nil { now.formUnion(grid.view(t.at, size: t.side, range: t.sight)) }
+            for t in tokens where t.seatId != nil { now.formUnion(eyes(t, t.at)) }
             var seen = now
             if let w = walker {
-                for c in via { seen.formUnion(grid.view(c, size: w.side, range: w.sight)) }
+                for c in via { seen.formUnion(eyes(w, c)) }
             }
             let known = CellSet.flags(explored, map.width, map.height)
             next.visible = CellSet.encode(map.width, map.height) { now.contains($0) }

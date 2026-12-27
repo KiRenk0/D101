@@ -19,6 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.aicoc.core.Character
+import com.aicoc.core.Persona
 import com.aicoc.core.CocException
 import com.aicoc.core.RestKind
 import com.aicoc.core.RpgChargen
@@ -279,4 +280,12 @@ fun StoryPanel(c: Character, items: String, onItems: (String) -> Unit, set: (Cha
     Field("随身物品", items, hint = "每行一件，数量写作“绷带×3”。分类、重量和容器在“背包”里整理。", max = 20000, lines = 3, onChange = onItems)
     Field("现金与资产", c.cash) { set(c.copy(cash = it)) }
     Field("背景故事", c.backstory, max = 20000, lines = 6, story = true) { set(c.copy(backstory = it)) }
+    Strong("立场")
+    Muted("可以不填，主要给 AI 扮演的同伴用。只有本人和 KP 看得到。")
+    val p = c.persona ?: Persona()
+    fun put(next: Persona) = set(c.copy(persona = next.takeIf { !it.empty }))
+    Field("在意的事", p.cares, placeholder = "例如：失踪的妹妹", max = Persona.MAX) { put(p.copy(cares = it)) }
+    Field("底线", p.line, placeholder = "例如：不伤害病人", max = Persona.MAX) { put(p.copy(line = it)) }
+    Field("说话习惯", p.voice, placeholder = "例如：紧张时会讲冷笑话", max = Persona.MAX) { put(p.copy(voice = it)) }
+    Field("心事", p.want, placeholder = "例如：想找回父亲的怀表", max = Persona.MAX) { put(p.copy(want = it)) }
 }

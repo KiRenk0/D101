@@ -129,6 +129,7 @@ final class MapDraft: ObservableObject {
         next.cellSize = map.cellSize
         next.unit = map.unit
         next.fog = map.fog
+        next.dark = map.dark
         change(next)
         await recut(source)
         image = source

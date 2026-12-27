@@ -34,6 +34,8 @@ enum DeskActions {
                 var made = GameClock(id: CocChars.newId(), title: title, size: try a.int("size", 2, 24, fallback: 6), filled: 0)
                 made = made.adding(try a.int("by", 0, 24, fallback: 0))
                 made.eachRound = try a.int("each_round", 0, 24, fallback: 0)
+                made.eachScene = try a.int("each_scene", 0, 24, fallback: 0)
+                made.eachDay = try a.int("each_day", 0, 24, fallback: 0)
                 text = "进度钟“\(title)”开始，\(fraction(made))"
                 let vis: Visibility = try a.bool("hidden") ? .kp : .public
                 return [.clock(ClockBody(clock: made, note: text), vis: vis)]
@@ -52,6 +54,8 @@ enum DeskActions {
             var next = action == "advance" ? clock.adding(try a.int("by", -24, 24, fallback: 1)) : clock
             next.size = try a.int("size", 2, 24, fallback: next.size)
             next.eachRound = try a.int("each_round", 0, 24, fallback: next.eachRound)
+            next.eachScene = try a.int("each_scene", 0, 24, fallback: next.eachScene)
+            next.eachDay = try a.int("each_day", 0, 24, fallback: next.eachDay)
             next = next.adding(0)
             let verb = next.filled == clock.filled ? "现在" : (next.filled > clock.filled ? "推进到" : "退回到")
             text = "“\(clock.title)”\(verb) \(fraction(next))"
@@ -70,6 +74,24 @@ enum DeskActions {
     static func tick(_ s: GameState) -> [(event: GameEvent, note: String)] {
         s.clocks.filter { $0.value.eachRound > 0 && !$0.value.full }.map { p in
             let next = p.value.adding(p.value.eachRound)
+            let note = "“\(next.title)”推进到 \(fraction(next))"
+            return (GameEvent.clock(ClockBody(clock: next, note: note), vis: p.vis), note)
+        }
+    }
+
+    /// 换了场景，推进没人去管的事。
+    static func tickScene(_ s: GameState) -> [(event: GameEvent, note: String)] {
+        s.clocks.filter { $0.value.eachScene > 0 && !$0.value.full }.map { p in
+            let next = p.value.adding(p.value.eachScene)
+            let note = "“\(next.title)”推进到 \(fraction(next))"
+            return (GameEvent.clock(ClockBody(clock: next, note: note), vis: p.vis), note)
+        }
+    }
+
+    /// 故事里过了几天。
+    static func tickDays(_ s: GameState, _ days: Int) -> [(event: GameEvent, note: String)] {
+        s.clocks.filter { $0.value.eachDay > 0 && !$0.value.full }.map { p in
+            let next = p.value.adding(min(1000, p.value.eachDay * days))
             let note = "“\(next.title)”推进到 \(fraction(next))"
             return (GameEvent.clock(ClockBody(clock: next, note: note), vis: p.vis), note)
         }

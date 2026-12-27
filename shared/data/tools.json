@@ -557,6 +557,17 @@
       "update"
      ]
     },
+    "outcome": {
+     "type": "string",
+     "enum": [
+      "won",
+      "fled",
+      "talked",
+      "evaded",
+      "captured"
+     ],
+     "description": "end 时写明怎样结束：打赢、撤离、谈成、躲过、困住或制服"
+    },
     "npcs": {
      "type": "array",
      "items": {
@@ -669,6 +680,18 @@
      "minimum": 0,
      "maximum": 24,
      "description": "战斗每过一轮自动推进几格，默认 0"
+    },
+    "each_scene": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 24,
+     "description": "每换一次场景自动推进几格，默认 0。用于玩家没去管、但会自己发展的事"
+    },
+    "each_day": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 24,
+     "description": "故事里每过一天自动推进几格，默认 0"
     },
     "hidden": {
      "type": "boolean",

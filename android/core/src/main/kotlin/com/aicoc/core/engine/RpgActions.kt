@@ -42,31 +42,35 @@ internal object RpgActions {
         if (o.luck > statusOf(seat).luck) throw CocException("${seat.displayName}只剩 ${statusOf(seat).luck} 点幸运")
         if (seat.control != Control.Ai && !o.hidden) gates?.confirmRoll(seat, "$name${if (o.attack) "攻击" else "检定"}${if (o.reason.isEmpty()) "" else "：${o.reason}"}")
         val v = value()
+        val boost = if (o.hidden) null else SceneActions.boostOf(this, seat)
+        val mode = if (boost != null && system == RuleSystem.Dnd5e) minOf(1, o.mode + 1) else o.mode
+        val modifier = o.modifier + if (boost != null && system == RuleSystem.Cpred) 1 else 0
         val parts = listOf(
-            v.parts, if (system != RuleSystem.Custom && o.modifier != 0) "调整${RpgRules.signed(o.modifier)}" else "", if (o.luck > 0) "幸运+${o.luck}" else "",
+            v.parts, if (system != RuleSystem.Custom && modifier != 0) "调整${RpgRules.signed(modifier)}" else "", if (o.luck > 0) "幸运+${o.luck}" else "",
         ).filter { it.isNotEmpty() }.joinToString(" ")
-        val sum = v.modifier + o.modifier + o.luck
+        val sum = v.modifier + modifier + o.luck
         val r = when (system) {
-            RuleSystem.Dnd5e -> RpgRules.d20(sum, parts, o.target, o.mode, o.attack, rng)
+            RuleSystem.Dnd5e -> RpgRules.d20(sum, parts, o.target, mode, o.attack, rng)
             RuleSystem.Cpred -> RpgRules.d10(sum, parts, o.target, rng)
-            else -> RpgRules.free(o.dice, v.modifier, v.parts, o.modifier, o.target, o.low, rng)
+            else -> RpgRules.free(o.dice, v.modifier, v.parts, modifier, o.target, o.low, rng)
         }
         emit(
             listOfNotNull(
                 TestEvent(newId(), seat.id, seat.displayName, name, r, o.luck.takeIf { it > 0 }, o.reason, if (o.hidden) Visibility.Kp else Visibility.Public),
                 if (o.luck > 0) change(seat, StatusPatch(luck = maxOf(0, statusOf(seat).luck - o.luck)), "花费 ${o.luck} 点幸运") else null,
+                boost,
             ),
         )
         return r
     }
 
     private fun ActionContext.named(seat: Seat, name: String): () -> RpgValue = { RpgRules.resolve(seat.character!!, name, statusOf(seat)) }
-    private fun mode(a: Args) = a.int("advantage", -1, 1, 0)
+    fun mode(a: Args) = a.int("advantage", -1, 1, 0)
 
-    private class FreeRoll(val dice: String, val low: Boolean, val target: Int?)
+    class FreeRoll(val dice: String, val low: Boolean, val target: Int?)
 
     /** 通用规则没有指明掷法时按规则书。 */
-    private fun ActionContext.freeRoll(a: Args): FreeRoll {
+    fun ActionContext.freeRoll(a: Args): FreeRoll {
         val low = a.choice("compare", if (check?.low == true) "at_most" else "at_least", "at_least", "at_most") == "at_most"
         return FreeRoll(a.str("dice", check?.dice ?: "1D20"), low, a.optInt("target", -999, 999) ?: check?.target.takeUnless { low })
     }
@@ -213,8 +217,10 @@ internal object RpgActions {
         Dice.range(damage)
         if (statusOf(seat).life == LifeState.Dead) throw CocException("${me}已经死亡")
         if (system == RuleSystem.Dnd5e) {
-            val hit = RpgRules.d20(a.int("to_hit", -10, 30), "", seat.character!!.rpg!!.armor, mode(a), true, rng)
-            emit(listOf(npcTest(npc, how, hit, reason = "攻击$me")))
+            // 有人掩护时按半身掩护算
+            val cover = SceneActions.boostOf(this, seat, cover = true)
+            val hit = RpgRules.d20(a.int("to_hit", -10, 30), "", seat.character!!.rpg!!.armor + if (cover == null) 0 else 2, mode(a), true, rng)
+            emit(listOfNotNull(npcTest(npc, how, hit, reason = "攻击$me"), cover))
             if (!hit.success) return "$npc $how：${RpgRules.describe(hit)}，没有命中$me"
             val crit = hit.outcome == Outcome.Critical
             return "$npc $how：${RpgRules.describe(hit)}。$me${hurt(seat, Dice.roll(if (crit) RpgRules.doubleDice(damage) else damage, rng), HurtOptions(critical = crit), "${npc}的$how")}"
@@ -356,7 +362,7 @@ internal object RpgActions {
     fun initiative(ctx: ActionContext, a: Args): List<Combatant> {
         val s = ctx.state()
         val npcArgs = a.objects("npcs")
-        val order = s.investigators.filter { s.status.getValue(it.id).life == LifeState.Ok }
+        val order = Actions.here(s).filter { s.status.getValue(it.id).life == LifeState.Ok }
             .map { Combatant(it.id, it.displayName, RpgRules.initiative(it.character!!, s.status[it.id], ctx.rng).total, it.id) } +
             npcArgs.mapIndexed { i, n -> Actions.makeNpc(ctx.system, "npc$i", n, ctx.rng(if (ctx.system == RuleSystem.Cpred) 10 else 20) + n.int("initiative", -99, 99, 0)) }
         return order.sortedByDescending { it.dex }

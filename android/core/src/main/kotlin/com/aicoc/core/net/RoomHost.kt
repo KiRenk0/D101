@@ -8,6 +8,7 @@ import com.aicoc.core.CocException
 import com.aicoc.core.Control
 import com.aicoc.core.GameEvent
 import com.aicoc.core.GameLog
+import com.aicoc.core.Memories
 import com.aicoc.core.RuleSystem
 import com.aicoc.core.SafetyKind
 import com.aicoc.core.Seat
@@ -48,11 +49,11 @@ class RoomHostOptions(
     val approve: suspend (String, String, String) -> Boolean,
     val assign: suspend (String, String, Character?) -> Unit,
     val act: suspend (String, GuestMsg) -> Unit,
-    val ready: () -> List<String> = { emptyList() },
-    val onReady: suspend (String, Boolean) -> Unit = { _, _ -> },
+    val ready: () -> Map<String, Stance> = { emptyMap() },
+    val onReady: suspend (String, Stance?) -> Unit = { _, _ -> },
     val changed: () -> Unit = {},
-    /** 新入座的人需要补发的倒计时和投票人数 */
-    val desk: () -> List<HostMsg> = { emptyList() },
+    /** 新入座的人需要补发的倒计时、投票人数等，参数为座位编号 */
+    val desk: (String) -> List<HostMsg> = { emptyList() },
 )
 
 /** 房主一侧的逻辑：鉴权、入座、旁观、准备、按可见范围分发。所有方法都在同一线程调用。 */
@@ -117,7 +118,7 @@ class RoomHost(private val o: RoomHostOptions) {
                 need(filled(m.seatId, 80))
                 m.character?.validated()
             }
-            is SayMsg -> need((m.channel == Channel.Say || m.channel == Channel.Action || m.channel == Channel.Ooc) && filled(m.text, 4000))
+            is SayMsg -> need((m.channel == Channel.Say || m.channel == Channel.Action || m.channel == Channel.Ooc) && filled(m.text, 4000) && (m.to == null || (m.to.size <= 8 && m.to.all { filled(it, 80) })))
             is CheckMsg -> need(
                 filled(m.skill, 40) && (m.extra == null || (
                     m.extra.advantage in -1..1 && m.extra.luck in 0..10 && (m.extra.dice == null || m.extra.dice.length <= 40)
@@ -125,6 +126,9 @@ class RoomHost(private val o: RoomHostOptions) {
             )
             is RollMsg -> need(filled(m.expr, 100))
             is PushMsg -> need(filled(m.checkId, 80) && m.how.length <= 4000)
+            is BaseMsg -> need(
+                m.action in setOf("store", "take") && filled(m.base, 80) && filled(m.item, 210) && (m.count == null || m.count in 1..Backpack.MAX_COUNT),
+            )
             is ItemMsg -> need(
                 m.action in ItemMsg.allowed && filled(m.item, 210) && (m.count == null || m.count in 1..Backpack.MAX_COUNT) && (m.to?.length ?: 0) <= 80 &&
                     (m.container?.length ?: 0) <= 210 && (m.action == "edit") == (m.detail != null) && (m.detail == null || Backpack.valid(m.detail)),
@@ -135,7 +139,14 @@ class RoomHost(private val o: RoomHostOptions) {
             is SafetyMsg, is BallotMsg -> Unit
             is TokenMsg -> Cell.parse(m.to)
             is PointMsg -> Cell.parse(m.at)
-            is AnswerMsg, AdvanceMsg, SpectateMsg, is ReadyMsg -> Unit
+            is InviteMsg -> need(filled(m.seatId, 80))
+            is RulingMsg -> need(filled(m.rulingId, 80) && (m.helper?.length ?: 0) <= 80)
+            is ShareMsg -> need(filled(m.eventId, 80))
+            is TalkMsg -> need(filled(m.seatId, 80) && filled(m.text, 2000))
+            is MemoryMsg -> need(
+                (m.dueDays == null || m.dueDays in 1..3650) && filled(m.action, 20) && (m.due?.length ?: 0) <= 40 && (m.id?.length ?: 0) <= 80 && (m.text?.length ?: 0) <= Memories.MAX_TEXT && (m.present == null || (m.present.size <= 8 && m.present.all { filled(it, 80) })),
+            )
+            is AnswerMsg, AdvanceMsg, SpectateMsg, is ReadyMsg, is HoldMsg, is PonderMsg -> Unit
         }
     }
 
@@ -165,9 +176,9 @@ class RoomHost(private val o: RoomHostOptions) {
                 }
                 m is ReadyMsg && c.stage == Stage.Seated -> {
                     if (c.seatId == Seat.SPECTATOR) send(id, ErrorMsg("旁观者只能观看，不能操作"))
-                    else o.onReady(c.seatId, m.ready)
+                    else o.onReady(c.seatId, m.stance)
                 }
-                (m is SayMsg || m is CheckMsg || m is RollMsg || m is PushMsg || m is AdvanceMsg || m is ItemMsg || m is TokenMsg || m is PointMsg || m is WallMsg || m is BallotMsg) && c.stage == Stage.Seated -> {
+                (m is SayMsg || m is CheckMsg || m is RollMsg || m is PushMsg || m is AdvanceMsg || m is HoldMsg || m is InviteMsg || m is RulingMsg || m is PonderMsg || m is ShareMsg || m is MemoryMsg || m is TalkMsg || m is BaseMsg || m is ItemMsg || m is TokenMsg || m is PointMsg || m is WallMsg || m is BallotMsg) && c.stage == Stage.Seated -> {
                     if (c.seatId == Seat.SPECTATOR) send(id, ErrorMsg("旁观者只能观看，不能操作"))
                     else o.act(c.seatId, m)
                 }
@@ -258,7 +269,7 @@ class RoomHost(private val o: RoomHostOptions) {
         if (seatId != Seat.SPECTATOR) {
             gates.values.filter { it.info.seatId == seatId }.forEach { send(id, GateMsg(it.info)) }
         }
-        o.desk().forEach { send(id, it) }
+        o.desk(seatId).forEach { send(id, it) }
         o.changed()
     }
 
@@ -281,7 +292,9 @@ class RoomHost(private val o: RoomHostOptions) {
     }
 
     fun draftChanged(d: Draft?) {
-        if (d?.private != true) broadcast(DraftMsg(d))
+        if (d?.private == true) return
+        val to = d?.to
+        if (to == null) broadcast(DraftMsg(d)) else for (seat in to) toSeat(seat, DraftMsg(d.copy(to = null)))
     }
 
     fun deskChanged(m: HostMsg) = broadcast(m)
@@ -290,9 +303,9 @@ class RoomHost(private val o: RoomHostOptions) {
 
     fun busyChanged(busy: Boolean) = broadcast(BusyMsg(busy))
 
-    fun readyChanged(ready: List<String>) = broadcast(ReadyStateMsg(ready.toList()))
+    fun readyChanged(ready: Map<String, Stance>) = broadcast(ReadyStateMsg(ready.toMap()))
 
-    private fun toSeat(seatId: String, m: HostMsg) {
+    fun toSeat(seatId: String, m: HostMsg) {
         for ((id, c) in clients) {
             if (c.stage == Stage.Seated && c.seatId == seatId) send(id, m)
         }

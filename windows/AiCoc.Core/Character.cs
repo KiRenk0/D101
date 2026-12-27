@@ -54,6 +54,8 @@ public sealed record Character
     public double? CarryMax { get; init; }
     public string Cash { get; init; } = "";
     public string Backstory { get; init; } = "";
+    /// <summary>立场与心事；没有填写时为空</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Persona? Persona { get; init; }
     /// <summary>data: URL，限制体积以免拖慢联机</summary>
     public string? Avatar { get; init; }
     public CardSource Source { get; init; }
@@ -106,6 +108,7 @@ public sealed record Character
         Need(Weapons.Count <= 30 && Weapons.All(w => w.Name.Length <= 60 && w.Skill.Length <= 40 && w.Damage.Length <= 60 && w.Range.Length <= 30 && w.Attacks.Length <= 20 && w.Ammo.Length <= 20 && w.Malfunction.Length <= 10), "武器");
         Need(Items.Count <= 100 && Items.All(x => x.Length <= 200) && Cash.Length <= 200 && (Bag is null || Backpack.Valid(Bag)) && CarryMax is null or (>= 0 and <= 99999), "物品");
         Need(Backstory.Length <= 20000, "背景");
+        Need(Persona is null || new[] { Persona.Cares, Persona.Line, Persona.Voice, Persona.Want }.All(x => x is { Length: <= Core.Persona.Max }), "立场");
         Need(System == RuleSystem.Coc7 ? Rpg is null : Rpg is { } r && HpMax is > 0 && r.Valid(), "规则数据");
         Need(Avatar is null || Avatar.Length <= 400_000, "头像");
         Need(Settled is null || (Settled.Count <= SettledGame.Keep && Settled.All(x => x.Game.Length is > 0 and <= 100 && x.Lines is not { Count: > 500 })), "结算记录");

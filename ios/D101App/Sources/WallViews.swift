@@ -90,6 +90,7 @@ struct WallScreen: View {
     private var shared: Bool { !table.isKp && table.mine.count > 1 }
 
     private func label(_ p: WallPin) -> String {
+        if shared, let vis = pins.first(where: { $0.value.id == p.id })?.vis, vis != .public { return "私人内容" }
         if !p.title.isEmpty { return p.title }
         return p.text.count > 14 ? "\(p.text.prefix(14))…" : p.text
     }
@@ -243,17 +244,23 @@ struct WallScreen: View {
         var out: [WallSource] = []
         for e in s.clues {
             guard case .clue(let c) = e.kind, !had.contains(c.clueId) else { continue }
-            out.append(WallSource(id: "clue:\(c.clueId)", label: "线索 · \(c.title)", msg: WallMsg(action: "pin", kind: .clue, ref: c.clueId), vis: e.vis))
+            out.append(WallSource(id: "clue:\(c.clueId)", label: sourceLabel("线索", c.title, e.vis), msg: WallMsg(action: "pin", kind: .clue, ref: c.clueId), vis: e.vis))
         }
         for h in s.handoutList where !had.contains(h.body.handoutId) {
-            out.append(WallSource(id: "handout:\(h.body.handoutId)", label: "手书 · \(h.body.title)", msg: WallMsg(action: "pin", kind: .handout, ref: h.body.handoutId), vis: h.event.vis))
+            out.append(WallSource(id: "handout:\(h.body.handoutId)", label: sourceLabel("手书", h.body.title, h.event.vis), msg: WallMsg(action: "pin", kind: .handout, ref: h.body.handoutId), vis: h.event.vis))
         }
-        let world = WorldDirectory.build(visibleState: s, notes: table.worldNotes).filter { !$0.custom && !names.contains($0.name) }
+        let world = WorldDirectory.build(visibleState: shared ? table.publicView().state : s, notes: table.worldNotes).filter { !$0.custom && !names.contains($0.name) }
         for w in world.prefix(60) {
             let person = w.kind == "npc"
             out.append(WallSource(id: "world:\(w.id)", label: "\(person ? "人物" : "地点") · \(w.name)", msg: WallMsg(action: "pin", kind: person ? PinKind.person : PinKind.place, title: w.name), vis: .public))
         }
         return out
+    }
+
+    /// 共用屏幕时不露出私人线索和手书的标题。
+    private func sourceLabel(_ kind: String, _ title: String, _ vis: D101Core.Visibility) -> String {
+        guard shared, case .seats(let list) = vis else { return "\(kind) · \(title)" }
+        return "私人\(kind)（只给 \(list.map { state.seat($0)?.displayName ?? $0 }.joined(separator: "、"))）"
     }
 
     private func card(_ p: Posted<WallPin>) -> WallCard {
@@ -269,8 +276,8 @@ struct WallScreen: View {
         var text = pin.text
         if pin.kind == .clue { text = s.clueList.first { $0.clueId == pin.ref }?.text ?? "" }
         if pin.kind == .handout { text = s.handoutList.first { $0.body.handoutId == pin.ref }?.body.caption ?? "" }
-        if hide { text = "私人内容，请在对话中由本人查看" }
-        return WallCard(id: pin.id, kind: pin.kind, title: pin.title, text: text, at: CGPoint(x: CGFloat(pin.x), y: CGFloat(pin.y)), image: hide ? nil : pin.ref.flatMap { images[$0] }, mark: mark)
+        if hide { text = "请在对话中由本人查看" }
+        return WallCard(id: pin.id, kind: pin.kind, title: hide ? "私人内容" : pin.title, text: text, at: CGPoint(x: CGFloat(pin.x), y: CGFloat(pin.y)), image: hide ? nil : pin.ref.flatMap { images[$0] }, mark: mark)
     }
 
     /// 图片只解码一次。

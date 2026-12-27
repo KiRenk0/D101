@@ -4,11 +4,14 @@ import D101Core
 private enum MapDialog: Identifiable {
     case place
     case goTo(MapToken)
+    /// 空表示新放一件
+    case prop(MapToken?)
 
     var id: String {
         switch self {
         case .place: return "place"
         case .goTo(let t): return "go:\(t.id)"
+        case .prop(let t): return "prop:\(t?.id ?? "")"
         }
     }
 }
@@ -97,6 +100,8 @@ struct MapPanelView: View {
                 if let host { PlaceTokenSheet(host: host).environmentObject(app) }
             case .goTo(let t):
                 GoToSheet(token: t) { to in try await go(t.id, to) }.environmentObject(app)
+            case .prop(let t):
+                if let host { PropForm(host: host, token: t, onMap: true) }
             }
         }
         .fullScreenCover(item: $editing) { t in
@@ -148,6 +153,10 @@ struct MapPanelView: View {
 
     private var hint: String {
         if !found.isEmpty { return found }
+        if now == "move", let id = stage.selected, let t = board?.token(id), t.prop != nil {
+            let about = MapRules.propText(t)
+            return "\(t.name) \(t.at.description)\(about.isEmpty ? "" : "：\(about)")"
+        }
         switch now {
         case "move": return table.isKp ? "拖动棋子移动。双指缩放，拖空白处平移" : "拖动自己的棋子移动。双指缩放，拖空白处平移"
         case "measure": return "从一格拖到另一格，查看距离和视线"
@@ -170,6 +179,7 @@ struct MapPanelView: View {
                     .pickerStyle(.menu)
                     Button("移到…") { dialog = .goTo(t) }
                     if table.isKp {
+                        if t.prop != nil { Button("修改物件") { dialog = .prop(t) } }
                         if t.seatId == nil {
                             Button(t.hidden ? "现身" : "隐藏") { act("move_token", ["token": .string(t.id), "hidden": .bool(!t.hidden)]) }
                         }
@@ -178,7 +188,10 @@ struct MapPanelView: View {
                 }
                 if !stage.auto { Button("看全图") { stage.auto = true } }
                 if let host {
-                    if table.isKp { Button { dialog = .place } label: { Label("放置棋子", systemImage: "plus") } }
+                    if table.isKp {
+                        Button { dialog = .place } label: { Label("放置棋子", systemImage: "plus") }
+                        sceneButtons(b)
+                    }
                     maps(host, b)
                 }
             }
@@ -187,6 +200,18 @@ struct MapPanelView: View {
         }
         .buttonStyle(.bordered)
         .controlSize(.small)
+    }
+
+    /// 分头行动时不能改动共用的地图。
+    @ViewBuilder
+    private func sceneButtons(_ b: MapState) -> some View {
+        let dark = b.map.dark
+        Button { dialog = .prop(nil) } label: { Label("放置物件", systemImage: "shippingbox") }
+            .disabled(state.split != nil)
+        Button { act("set_light", ["dark": .bool(!dark)]) } label: {
+            Label(dark ? "恢复明亮" : "全图变暗", systemImage: dark ? "sun.max" : "moon")
+        }
+        .disabled(state.split != nil)
     }
 
     @ViewBuilder
@@ -278,7 +303,9 @@ struct MapPanelView: View {
         case "point":
             attempt { try table.point(at: c.description) }
         case "move":
-            guard let t = b.tokens.last(where: { $0.cells.contains(c) }) else { return false }
+            // 人和不挡路的物件可能在同一格，先选人
+            let here = b.tokens.filter { $0.cells.contains(c) }
+            guard let t = here.last(where: { $0.prop == nil }) ?? here.last else { return false }
             stage.selected = t.id
             drag = mine(t) ? t.id : nil
             return drag != nil
@@ -295,7 +322,7 @@ struct MapPanelView: View {
     private func move(_ c: Cell, from a: Cell) {
         guard let b = board, c != last, has(b, c) else { return }
         last = c
-        let grid = MapGrid(b.map)
+        let grid = b.grid()
         switch now {
         case "move":
             guard let id = drag, let t = b.token(id) else { return }

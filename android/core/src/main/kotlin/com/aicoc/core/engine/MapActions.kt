@@ -35,7 +35,7 @@ object MapActions {
     private fun board(s: GameState): MapState = s.board ?: throw CocException("还没有展开地图，请先用 draw_map 画一张")
 
     /** 坐标或棋子名字都可以。 */
-    private fun spot(s: MapState, text: String): Cell {
+    internal fun spot(s: MapState, text: String): Cell {
         find(s, text)?.let { return it.at }
         val c = Cell.parse(text)
         return if (c.x < s.map.width && c.y < s.map.height) c else throw CocException("$c 超出了地图，右下角是 ${Cell(s.map.width - 1, s.map.height - 1)}")
@@ -47,20 +47,21 @@ object MapActions {
         return (if (n.length > 1) s.tokens.filter { n in it.name || it.name in n } else emptyList()).singleOrNull()
     }
 
-    private fun tokenId(s: MapState, name: String): String {
+    internal fun tokenId(s: MapState, name: String): String {
         var id = name
         var n = 2
         while (s.token(id) != null) id = "$name#${n++}"
         return id
     }
 
-    private fun fits(s: MapState, g: MapGrid, at: Cell, size: Int, self: String? = null): Boolean = MapGrid.footprint(at, size).all { c ->
-        g.inside(c) && g.at(c) != BattleMap.SOLID && g.at(c) != BattleMap.OBSTACLE && s.tokens.none { it.id != self && c in it.cells }
+    /** @param flat 不挡路的东西，可以和别的棋子在同一格 */
+    internal fun fits(s: MapState, g: MapGrid, at: Cell, size: Int, self: String? = null, flat: Boolean = false): Boolean = MapGrid.footprint(at, size).all { c ->
+        g.inside(c) && g.at(c) != BattleMap.SOLID && g.at(c) != BattleMap.OBSTACLE && (flat || s.tokens.none { it.id != self && it.prop?.block != PropBlock.None && c in it.cells })
     }
 
     /** 离 near 大约 distance 格、能走到又没被占的格子。 */
     private fun free(s: MapState, near: Cell, distance: Int = 0): Cell? {
-        val g = MapGrid(s.map)
+        val g = s.grid()
         return (g.reach(near, MapGrid.ANY) + near).filter { fits(s, g, it, 1) }.minWithOrNull(compareBy({ abs(MapGrid.distance(near, it) - distance) }, { it.y }, { it.x }))
     }
 
@@ -80,6 +81,8 @@ object MapActions {
 
     /** 开战时为还没有棋子的角色和敌人安排位置。没有展开地图时返回空。 */
     internal fun placeFighters(game: GameState, combat: Combat): Pair<MapEvent, String>? {
+        // 分头行动时不动全队共用的地图
+        if (game.split != null) return null
         val old = game.board ?: return null
         var s = placeParty(old, game)
         val placed = mutableListOf<String>()
@@ -99,7 +102,7 @@ object MapActions {
         val s = game.board ?: return ""
         val a = find(s, who) ?: return ""
         val b = find(s, target)?.takeIf { it != a } ?: return ""
-        return "\n地图：${a.name}与${b.name}相距 ${MapRules.length(s.map, MapGrid.distance(a.at, b.at, a.side, b.side))}${if (MapRules.sees(MapGrid(s.map), a, b)) "" else "，视线被挡住，请判断是否合理"}"
+        return "\n地图：${a.name}与${b.name}相距 ${MapRules.length(s.map, MapGrid.distance(a.at, b.at, a.side, b.side))}${if (MapRules.sees(s.grid(), a, b)) "" else "，视线被挡住，请判断是否合理"}"
     }
 
     private suspend fun draw(ctx: ActionContext, a: Args): String {
@@ -143,14 +146,15 @@ object MapActions {
         // 玩家只能按自己知道的情况走，隐藏的敌人不会因此露馅
         val seen = if (player) s.public() else s
         val foes = game.combat?.order.orEmpty().filter { it.seatId == null && it.hp != 0 }.mapTo(HashSet()) { it.name }
-        val (blocked, friends) = seen.tokens.filter { it.id != t.id }.partition { if (t.seatId == null) it.seatId != null else it.name in foes }
-        val path = MapGrid(seen.map).path(t.at, to, t.side, blocked.flatMapTo(HashSet()) { it.cells }, friends.flatMapTo(HashSet()) { it.cells })
+        // 挡路的物件已经算进网格，不挡路的可以直接走过去
+        val (blocked, friends) = seen.tokens.filter { it.id != t.id && it.prop == null }.partition { if (t.seatId == null) it.seatId != null else it.name in foes }
+        val path = seen.grid(t.id).path(t.at, to, t.side, blocked.flatMapTo(HashSet()) { it.cells }, friends.flatMapTo(HashSet()) { it.cells })
             ?: throw CocException("${t.name}走不到 $to：中间有墙、关着的门、障碍或别的棋子")
         val turn = MapRules.turnOf(game.combat)
         return t.copy(x = to.x, y = to.y, moved = if (turn == null) 0 else (if (t.turn == turn) t.moved else 0) + path.cost, turn = turn) to path
     }
 
-    private fun MapState.with(t: MapToken) = copy(tokens = tokens.map { if (it.id == t.id) t else it })
+    internal fun MapState.with(t: MapToken) = copy(tokens = tokens.map { if (it.id == t.id) t else it })
     private fun card(game: GameState, t: MapToken): Character? = t.seatId?.let { game.seat(it)?.character }
 
     /** KP 放置、移动、隐藏或移除棋子。 */
@@ -218,6 +222,9 @@ object MapActions {
             if (at.x >= old.map.width || at.y >= old.map.height || !old.isExplored(at)) throw CocException("那里还没有探索过")
             val left = MapRules.left(t, card(game, t), old.map, game.combat)
             val (moved, path) = planMove(game, old, t, at, true)
+            // 黑暗里看不见的东西也挡得住人
+            val bumped = old.tokens.filter { it.prop != null && it.prop.block != PropBlock.None }.flatMapTo(HashSet()) { it.cells }
+            if (path.cells.any { c -> MapGrid.footprint(c, t.side).any { it in bumped } }) throw CocException("走不过去，中间有东西挡着")
             if (left != null && left < path.cost) throw CocException("这一轮还能走 $left 格，到 $at 需要 ${path.cost} 格。想疾跑请告诉主持人")
             text = "${me}移动到 $at"
             listOf(old.with(moved).look(moved, path.cells).since(old, detail = "$me ${t.at} → $at，走了 ${MapRules.length(old.map, path.cost)}"))
@@ -228,7 +235,7 @@ object MapActions {
     private fun area(ctx: ActionContext, a: Args): String {
         val s = board(ctx.state())
         val length = a.number("length", null) ?: throw CocException("参数不正确：length 不能为空")
-        val cells = MapGrid(s.map).area(a.str("shape", "circle"), spot(s, a.str("origin")), floor(length / s.map.cellSize + 1e-9).toInt(), if (a.has("toward")) spot(s, a.str("toward")) else null).toSet()
+        val cells = s.grid().area(a.str("shape", "circle"), spot(s, a.str("origin")), floor(length / s.map.cellSize + 1e-9).toInt(), if (a.has("toward")) spot(s, a.str("toward")) else null).toSet()
         val hit = s.tokens.filter { t -> t.cells.any { it in cells } }.map { it.name + if (it.hidden) "（隐藏）" else "" }
         return "范围共 ${cells.size} 格，其中有：${hit.joinToString("、").ifEmpty { "没有棋子" }}"
     }

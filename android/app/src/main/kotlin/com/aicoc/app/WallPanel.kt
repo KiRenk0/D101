@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.aicoc.core.Desk
+import com.aicoc.core.GameEvent
 import com.aicoc.core.PinKind
 import com.aicoc.core.Seat
 import com.aicoc.core.Visibility
@@ -107,7 +108,8 @@ class WallPanel(private val screen: PlayScreen) {
 
     /** 几名玩家共用屏幕时，私人内容不直接显示 */
     private val shared get() = !t.isKp && t.mine.size > 1
-    private fun label(p: WallPin) = p.title.ifEmpty { if (p.text.length > 14) p.text.take(14) + "…" else p.text }
+    private fun hidden(e: WallEvent) = shared && e.vis != Visibility.Public
+    private fun label(e: WallEvent): String = if (hidden(e)) "私人内容" else e.pin!!.let { p -> p.title.ifEmpty { if (p.text.length > 14) p.text.take(14) + "…" else p.text } }
 
     /** 私密的卡由能看到它们的那个本机座位来操作。 */
     private fun seatFor(vararg vis: Visibility) = if (t.isKp) Seat.KP else t.mine.firstOrNull { id -> vis.all { it.canSee(id) } } ?: me
@@ -140,16 +142,18 @@ class WallPanel(private val screen: PlayScreen) {
         val s = state
         val had = s.pins.mapNotNullTo(HashSet()) { it.pin!!.ref }
         val names = s.pins.mapTo(HashSet()) { it.pin!!.title }
-        return s.clueList.filter { it.clueId !in had }.map { "Clue:${it.clueId}" to "线索 · ${it.title}" } +
-            s.handoutList.filter { it.handoutId !in had }.map { "Handout:${it.handoutId}" to "手书 · ${it.title}" } +
-            WorldDirectory.build(s, t.worldNotes).filter { !it.custom && it.name !in names }.take(60).map { w -> if (w.kind == "npc") "Person:${w.name}" to "人物 · ${w.name}" else "Place:${w.name}" to "地点 · ${w.name}" }
+        // 共用屏幕时，私人的线索和手书不列出标题
+        fun shown(e: GameEvent) = !shared || e.vis == Visibility.Public
+        return s.clueList.filter { it.clueId !in had && shown(it) }.map { "Clue:${it.clueId}" to "线索 · ${it.title}" } +
+            s.handoutList.filter { it.handoutId !in had && shown(it) }.map { "Handout:${it.handoutId}" to "手书 · ${it.title}" } +
+            WorldDirectory.build(if (shared) screen.common else s, t.worldNotes).filter { !it.custom && it.name !in names }.take(60).map { w -> if (w.kind == "npc") "Person:${w.name}" to "人物 · ${w.name}" else "Place:${w.name}" to "地点 · ${w.name}" }
     }
 
     /** 除了在画布上点选，也可以从列表里选；读屏时用这一行。 */
     @Composable
     private fun Tools(pins: List<WallEvent>) = Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(12.dp, 4.dp, 12.dp, 8.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
         if (t.isSpectator) return@Row
-        ChipPick("选择卡片", pins.map { it.pin!!.id to "${kindName(it.pin!!.kind)} · ${label(it.pin!!)}" }, stage.selected.orEmpty()) { stage.selected = it }
+        ChipPick("选择卡片", pins.map { it.pin!!.id to "${kindName(it.pin!!.kind)} · ${label(it)}" }, stage.selected.orEmpty()) { stage.selected = it }
         val sel = pins.find { it.pin!!.id == stage.selected } ?: return@Row
         val pin = sel.pin!!
         if (pin.kind != PinKind.Clue && pin.kind != PinKind.Handout) Btn("编辑") { write(sel) }
@@ -157,10 +161,10 @@ class WallPanel(private val screen: PlayScreen) {
         val linked = state.links.filter { it.link!!.from == pin.id || it.link!!.to == pin.id }
         val ends = linked.flatMapTo(hashSetOf(pin.id)) { listOf(it.link!!.from, it.link!!.to) }
         val others = pins.filter { it.pin!!.id !in ends }
-        if (others.isNotEmpty()) ChipPick("连到", others.map { it.pin!!.id to label(it.pin!!) }, "") { id -> screen.task { link(pin.id, id) } }
+        if (others.isNotEmpty()) ChipPick("连到", others.map { it.pin!!.id to label(it) }, "") { id -> screen.task { link(pin.id, id) } }
         for (l in linked) {
             val other = pins.find { it.pin!!.id == if (l.link!!.from == pin.id) l.link!!.to else l.link!!.from }
-            Btn("与“${other?.pin?.let(::label).orEmpty()}”的连线") { editLink(l) }
+            Btn("与“${other?.let(::label).orEmpty()}”的连线") { editLink(l) }
         }
     }
 
@@ -298,12 +302,12 @@ class WallPanel(private val screen: PlayScreen) {
                 scale(stage.scale / density, stage.scale / density, Offset.Zero)
             }) {
                 val pen = 2.5f * density
-                val lines = s.links.mapNotNull { l -> center(l.link!!.from)?.let { a -> center(l.link!!.to)?.let { b -> Triple(a, b, l.link!!.text) } } }
+                val lines = s.links.mapNotNull { l -> center(l.link!!.from)?.let { a -> center(l.link!!.to)?.let { b -> Triple(a, b, if (hidden(l)) "" else l.link!!.text) } } }
                 for ((a, b, _) in lines) drawLine(coc.danger, a, b, pen, StrokeCap.Round)
                 stage.linking?.let { (id, to) -> center(id)?.let { drawLine(coc.danger, it, to * density, pen, pathEffect = PathEffect.dashPathEffect(floatArrayOf(pen * 3, pen * 2))) } }
                 for (e in pins) {
                     val p = e.pin!!
-                    val hide = shared && e.vis != Visibility.Public
+                    val hide = hidden(e)
                     val mark = when (val v = e.vis) {
                         Visibility.Public -> ""
                         Visibility.Kp -> " · 仅 KP"
@@ -326,7 +330,7 @@ class WallPanel(private val screen: PlayScreen) {
                     val image = if (hide || hand == null) null else images.getOrPut(hand.handoutId) { decodeAvatar(hand.image) }
                     val selected = stage.selected == p.id
                     val paper = if (p.kind == PinKind.Note) lerp(scheme.surfaceContainerLow, scheme.primary, 0.16f) else scheme.surfaceContainerLow
-                    card(corner(p) * density, paper, color, if (selected) scheme.primary else scheme.outlineVariant, selected, kindName(p.kind) + mark, p.title, text, image, scheme.onSurface, scheme.onSurfaceVariant, base, measure)
+                    card(corner(p) * density, paper, color, if (selected) scheme.primary else scheme.outlineVariant, selected, kindName(p.kind) + mark, if (hide) "私人内容" else p.title, text, image, scheme.onSurface, scheme.onSurfaceVariant, base, measure)
                 }
                 // 推理写在卡片之上，两张卡靠得近时也看得见
                 for ((a, b, text) in lines) if (text.isNotEmpty()) {

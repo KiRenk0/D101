@@ -68,7 +68,7 @@ public sealed record Seat
     /// <summary>队友只能看到公开信息；自己的卡完整保留。</summary>
     public Seat PublicFor(string viewer) => Id == viewer || Character is null ? this : this with
     {
-        Character = Character with { PlayerName = "", Residence = "", Birthplace = "", Skills = [], Weapons = [], Items = [], Bag = null, CarryMax = null, Cash = "", Backstory = "", Settled = null, Rpg = Character.Rpg is { } r ? new() { Origin = r.Origin, Level = r.Level, Armor = r.Armor, HeadArmor = r.HeadArmor } : null },
+        Character = Character with { PlayerName = "", Residence = "", Birthplace = "", Skills = [], Weapons = [], Items = [], Bag = null, CarryMax = null, Cash = "", Backstory = "", Persona = null, Settled = null, Rpg = Character.Rpg is { } r ? new() { Origin = r.Origin, Level = r.Level, Armor = r.Armor, HeadArmor = r.HeadArmor } : null },
     };
 }
 
@@ -124,6 +124,13 @@ public sealed record StatusPatch
     public List<BagItem>? Bag { get; init; }
     public RpgState? Rpg { get; init; }
 
+    /// <summary>别人也看得到的那部分状态，会合时补发。技能、成长、物品等只属于本人，不在里面。</summary>
+    public static StatusPatch Shown(Status s) => new()
+    {
+        Hp = s.Hp, Mp = s.Mp, San = s.San, Luck = s.Luck, MajorWound = s.MajorWound, Life = s.Life, Sanity = s.Sanity,
+        DayStartSan = s.DayStartSan, SanLostToday = s.SanLostToday, Conditions = s.Conditions, ConditionRounds = s.ConditionRounds ?? [], Rpg = s.Rpg,
+    };
+
     public Status Apply(Status s) => s with
     {
         Hp = Hp ?? s.Hp, Mp = Mp ?? s.Mp, San = San ?? s.San, Luck = Luck ?? s.Luck,
@@ -163,6 +170,22 @@ public sealed record StatusPatch
 [JsonDerivedType(typeof(WallEvent), "wall")]
 [JsonDerivedType(typeof(SafetyEvent), "safety")]
 [JsonDerivedType(typeof(VoteEvent), "vote")]
+[JsonDerivedType(typeof(RulingEvent), "ruling")]
+[JsonDerivedType(typeof(RulingNoteEvent), "rulingNote")]
+[JsonDerivedType(typeof(RulingAnswerEvent), "rulingAnswer")]
+[JsonDerivedType(typeof(HouseRuleEvent), "houseRule")]
+[JsonDerivedType(typeof(SplitEvent), "split")]
+[JsonDerivedType(typeof(MemoryEvent), "memory")]
+[JsonDerivedType(typeof(ConsequenceEvent), "consequence")]
+[JsonDerivedType(typeof(StandingEvent), "standing")]
+[JsonDerivedType(typeof(PropEvent), "prop")]
+[JsonDerivedType(typeof(BoostEvent), "boost")]
+[JsonDerivedType(typeof(TimeEvent), "time")]
+[JsonDerivedType(typeof(PlaceEvent), "place")]
+[JsonDerivedType(typeof(RouteEvent), "route")]
+[JsonDerivedType(typeof(TravelEvent), "travel")]
+[JsonDerivedType(typeof(DowntimeEvent), "downtime")]
+[JsonDerivedType(typeof(BaseEvent), "base")]
 [JsonDerivedType(typeof(SummaryEvent), "summary")]
 [JsonDerivedType(typeof(AssistantEvent), "assistant")]
 [JsonDerivedType(typeof(SeatEvent), "seat")]
@@ -230,6 +253,45 @@ public sealed class GameState
     [JsonIgnore] public bool Paused { get; set; }
     /// <summary>正在进行的投票</summary>
     [JsonIgnore] public VoteEvent? Vote { get; set; }
+    /// <summary>正在等玩家决定的裁定，每个座位最多一条</summary>
+    [JsonIgnore] public List<RulingEvent> Rulings { get; } = [];
+    [JsonIgnore] public Dictionary<string, RulingNoteEvent> RulingNotes { get; } = [];
+    /// <summary>本桌的规矩</summary>
+    [JsonIgnore] public List<HouseRuleEvent> HouseRules { get; } = [];
+    /// <summary>正在分头行动；没有时为空</summary>
+    [JsonIgnore] public SplitEvent? Split { get; set; }
+    /// <summary>每个座位所在的场景。分头行动时各组不同</summary>
+    [JsonIgnore] public Dictionary<string, Scene> SeatScenes { get; } = [];
+    public PartyGroup? GroupOf(string seatId) => Split?.Groups.Find(g => g.Seats.Contains(seatId));
+    [JsonIgnore] public PartyGroup? FocusGroup => Split is { } x ? x.Groups.Find(g => g.Id == x.Focus) : null;
+    /// <summary>两个人在同一处；没有分头行动时总是</summary>
+    public bool Together(string a, string b) => Split is null || GroupOf(a) is { } g && g.Seats.Contains(b);
+    /// <summary>主持人镜头所在的场景</summary>
+    [JsonIgnore] public Scene? SceneNow => FocusGroup is { Seats: [var first, ..] } ? SeatScenes.GetValueOrDefault(first) : Scene;
+    /// <summary>共同回忆</summary>
+    [JsonIgnore] public List<MemoryEvent> Memories { get; } = [];
+    /// <summary>还没兑现和已经兑现的后果，只有 KP 的状态里有</summary>
+    [JsonIgnore] public List<ConsequenceEvent> Consequences { get; } = [];
+    [JsonIgnore] public List<StandingEvent> Standings { get; } = [];
+    /// <summary>没有地图时记下的物件</summary>
+    [JsonIgnore] public List<PropEvent> Props { get; } = [];
+    /// <summary>还没用掉的配合，键见 BoostEvent.Key</summary>
+    [JsonIgnore] public Dictionary<string, BoostEvent> Boosts { get; } = [];
+    /// <summary>故事里过去的总时数</summary>
+    [JsonIgnore] public int Hours { get; set; }
+    [JsonIgnore] public List<PlaceEvent> Places { get; } = [];
+    [JsonIgnore] public List<RouteEvent> Routes { get; } = [];
+    /// <summary>全队所在地点的编号</summary>
+    [JsonIgnore] public string? Here { get; set; }
+    [JsonIgnore] public List<Project> Projects { get; } = [];
+    /// <summary>各座位的空闲时间用到了哪个时刻</summary>
+    [JsonIgnore] public Dictionary<string, int> Spent { get; } = [];
+    [JsonIgnore] public List<BaseEvent> Bases { get; } = [];
+    private string? _story;
+    /// <summary>这一局属于哪个故事：第一条记录的编号；分支沿用原来那局的</summary>
+    [JsonIgnore] public string? Story { get => _story ?? First; set => _story = value; }
+    /// <summary>日志里最早的那一条，即使后来撤回了也不变</summary>
+    [JsonIgnore] public string? First { get; init; }
     public Summary? Summary { get; set; }
     public int LastSeq { get; init; }
 }
@@ -260,7 +322,7 @@ public static class GameLog
 
     public static GameState Replay(IEnumerable<Seat> seats, IReadOnlyList<GameEvent> log)
     {
-        var s = new GameState { Events = Live(log), Seats = [.. seats], LastSeq = log.Count > 0 ? log[^1].Seq : 0 };
+        var s = new GameState { Events = Live(log), Seats = [.. seats], LastSeq = log.Count > 0 ? log[^1].Seq : 0, First = log.Count > 0 ? log[0].Id : null };
         foreach (var seat in s.Seats)
             if (seat.Character is { } c) s.Status[seat.Id] = Core.Status.Initial(c);
         foreach (var ev in s.Events)
@@ -272,6 +334,12 @@ public static class GameLog
                     break;
                 case SceneEvent e:
                     s.Scene = new(e.Title, e.Description, e.Time);
+                    foreach (var id in e.Vis.IsPublic ? s.Seats.Select(x => x.Id) : e.Vis.Seats) {
+                        s.SeatScenes[id] = s.Scene;
+                        // 换了地方，之前的配合就不算了
+                        s.Boosts.Remove(BoostEvent.KeyOf(id, false));
+                        s.Boosts.Remove(BoostEvent.KeyOf(id, true));
+                    }
                     break;
                 case ClueEvent e:
                     s.Clues.RemoveAll(c => c.ClueId == e.ClueId);
@@ -311,6 +379,60 @@ public static class GameLog
                     if (e.Open) s.Vote = e;
                     else if (s.Vote?.VoteId == e.VoteId) s.Vote = null;
                     break;
+                case RulingEvent e:
+                    Put(s.Rulings, e, x => x.SeatId == e.SeatId);
+                    break;
+                case RulingNoteEvent e:
+                    s.RulingNotes[e.RulingId] = e;
+                    break;
+                case RulingAnswerEvent e:
+                    s.Rulings.RemoveAll(x => x.RulingId == e.RulingId);
+                    break;
+                // 重新写了行动，就是改了主意
+                case MessageEvent { Channel: Channel.Action } e:
+                    s.Rulings.RemoveAll(x => x.SeatId == e.By);
+                    break;
+                case SplitEvent e:
+                    s.Split = e.Groups.Count > 0 ? e : null;
+                    break;
+                case MemoryEvent e:
+                    Put(s.Memories, e, x => x.Memory.Id == e.Memory.Id, e.Removed);
+                    break;
+                case PropEvent e:
+                    Put(s.Props, e, x => x.Prop.Id == e.Prop.Id, e.Removed);
+                    break;
+                case BoostEvent e:
+                    if (e.Used) s.Boosts.Remove(e.Key);
+                    else s.Boosts[e.Key] = e;
+                    break;
+                case TimeEvent e:
+                    s.Hours = e.Hours;
+                    break;
+                case PlaceEvent e:
+                    Put(s.Places, e, x => x.Item.Id == e.Item.Id, e.Removed);
+                    break;
+                case RouteEvent e:
+                    Put(s.Routes, e, x => x.Item.Id == e.Item.Id, e.Removed);
+                    break;
+                case TravelEvent e:
+                    s.Here = e.PlaceId;
+                    break;
+                case DowntimeEvent e:
+                    s.Spent[e.SeatId] = e.Until;
+                    if (e.Item is { } project) Put(s.Projects, project, x => x.Id == project.Id, project.Need == 0);
+                    break;
+                case BaseEvent e:
+                    Put(s.Bases, e, x => x.Item.Id == e.Item.Id, e.Removed);
+                    break;
+                case ConsequenceEvent e:
+                    Put(s.Consequences, e, x => x.Item.Id == e.Item.Id, e.Removed);
+                    break;
+                case StandingEvent e:
+                    Put(s.Standings, e, x => x.Item.Id == e.Item.Id, e.Removed);
+                    break;
+                case HouseRuleEvent e:
+                    Put(s.HouseRules, e, x => x.RuleId == e.RuleId, e.Removed);
+                    break;
                 case SummaryEvent e:
                     s.Summary = new(e.UpToSeq, e.Text);
                     break;
@@ -320,11 +442,17 @@ public static class GameLog
                     if (e.Removed)
                     {
                         if (i >= 0) s.Seats.RemoveAt(i);
+                        s.Rulings.RemoveAll(x => x.SeatId == e.Seat.Id);
                         break;
                     }
                     if (i >= 0) s.Seats[i] = e.Seat;
                     else s.Seats.Add(e.Seat);
-                    if (e.Seat.Character is { } c && old?.Character?.Id != c.Id) s.Status[e.Seat.Id] = Core.Status.Initial(c);
+                    if (e.Seat.Character is { } c && old?.Character?.Id != c.Id)
+                    {
+                        s.Status[e.Seat.Id] = Core.Status.Initial(c);
+                        // 之前的空闲时间不属于新来的人
+                        s.Spent[e.Seat.Id] = s.Hours;
+                    }
                     break;
             }
         }
@@ -336,7 +464,7 @@ public static class GameLog
     /// 摘要和 AI 助理对话可能含模组内幕，不论标记为何，一律只给 KP。
     /// </summary>
     public static List<GameEvent> Visible(IEnumerable<GameEvent> log, string viewer) =>
-        viewer == Seat.KpId ? [.. log] : [.. log.Where(e => e is not (SummaryEvent or AssistantEvent) && e.Vis.CanSee(viewer))];
+        viewer == Seat.KpId ? [.. log] : [.. log.Where(e => e is not (SummaryEvent or AssistantEvent or RulingNoteEvent or ConsequenceEvent) && e.Vis.CanSee(viewer))];
 
     /// <summary>某座位能看的日志，地图换成玩家能看的版本。原始的地图事件只有 KP 能看到，已经被 Visible 挡下。</summary>
     public static IEnumerable<GameEvent> WithMaps(IEnumerable<GameEvent> log, string viewer, int after = 0)
@@ -363,6 +491,6 @@ public static class GameLog
         Seq = lastSeq + 1,
         Ts = ts ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
         By = by,
-        Vis = body is SummaryEvent or AssistantEvent or MapEvent ? Visibility.Kp : vis ?? Visibility.Public,
+        Vis = body is SummaryEvent or AssistantEvent or MapEvent or RulingNoteEvent or ConsequenceEvent ? Visibility.Kp : vis ?? Visibility.Public,
     };
 }

@@ -8,12 +8,17 @@ public struct GameClock: Codable, Equatable, Sendable, Identifiable {
     public var filled: Int
     /// 战斗每过一轮自动推进几格
     public var eachRound: Int
+    /// 每换一次场景自动推进几格，用于没人去管的事
+    public var eachScene: Int
+    /// 故事里每过一天自动推进几格
+    public var eachDay: Int
 
-    public init(id: String, title: String, size: Int, filled: Int, eachRound: Int = 0) {
-        self.id = id; self.title = title; self.size = size; self.filled = filled; self.eachRound = eachRound
+    public init(id: String, title: String, size: Int, filled: Int, eachRound: Int = 0, eachScene: Int = 0, eachDay: Int = 0) {
+        self.id = id; self.title = title; self.size = size; self.filled = filled
+        self.eachRound = eachRound; self.eachScene = eachScene; self.eachDay = eachDay
     }
 
-    enum CodingKeys: String, CodingKey { case id, title, size, filled, eachRound }
+    enum CodingKeys: String, CodingKey { case id, title, size, filled, eachRound, eachScene, eachDay }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -22,6 +27,19 @@ public struct GameClock: Codable, Equatable, Sendable, Identifiable {
         size = try c.decode(Int.self, forKey: .size)
         filled = try c.decode(Int.self, forKey: .filled)
         eachRound = try c.decodeIfPresent(Int.self, forKey: .eachRound) ?? 0
+        eachScene = try c.decodeIfPresent(Int.self, forKey: .eachScene) ?? 0
+        eachDay = try c.decodeIfPresent(Int.self, forKey: .eachDay) ?? 0
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(title, forKey: .title)
+        try c.encode(size, forKey: .size)
+        try c.encode(filled, forKey: .filled)
+        try c.encode(eachRound, forKey: .eachRound)
+        if eachScene != 0 { try c.encode(eachScene, forKey: .eachScene) }
+        if eachDay != 0 { try c.encode(eachDay, forKey: .eachDay) }
     }
 
     public var full: Bool { filled >= size }
@@ -209,7 +227,7 @@ public enum Desk {
     /// 不影响剧情的事件：撤回时保留，“换个说法”时跳过。
     public static func aside(_ e: GameEvent) -> Bool {
         switch e.kind {
-        case .wall, .vote, .safety: return true
+        case .wall, .vote, .safety, .houseRule, .memory: return true
         default: return false
         }
     }
@@ -247,6 +265,8 @@ public enum Desk {
         return live.filter { e in
             guard e.seq >= from, aside(e) else { return false }
             if case .wall(let w) = e.kind, let ref = w.pin?.ref { return sources.contains(ref) }
+            // 回忆随剧情撤回，但真人删掉的不能因此又冒出来
+            if case .memory(let m) = e.kind { return m.removed }
             return true
         }
     }

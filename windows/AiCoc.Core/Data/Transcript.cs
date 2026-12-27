@@ -32,6 +32,20 @@ public static partial class Transcript
         DrawEvent e => Desk.Text(e),
         SafetyEvent e => $"安全牌：{Desk.Name(e.Kind)}",
         VoteEvent e => Desk.Text(e),
+        RulingEvent e => $"{Who(seats, e.SeatId)}的打算：{e.Goal}{(e.Check.Length > 0 ? $"\n检定：{e.Check}" : "")}{(e.Risk.Length > 0 ? $"\n可能的代价：{e.Risk}" : "")}",
+        RulingNoteEvent e => e.Fail.Length > 0 ? $"失败的后果：{e.Fail}" : "",
+        RulingAnswerEvent e => $"{Who(seats, e.SeatId)}{Rulings.Text(e, id => Who(seats, id))}",
+        SplitEvent e => e.Note,
+        ConsequenceEvent e => e.Removed ? "" : $"{(e.Item.Done ? "已兑现" : "后果")}：{Ledger.Line(e.Item)}",
+        StandingEvent e => e.Note,
+        TimeEvent e => e.Note,
+        TravelEvent e => e.Note,
+        DowntimeEvent e => e.Note,
+        BaseEvent e => e.Note,
+        PropEvent e => $"{e.Prop.Name}{(e.Removed ? "没有了" : e.Prop.State.Length > 0 ? $"：{e.Prop.State}" : "")}",
+        BoostEvent e => e.Text(id => Who(seats, id), seats.FirstOrDefault(x => x.Character is not null)?.Character!.System ?? default),
+        MemoryEvent e => e.Removed ? "" : $"记住了：{e.Memory.Text}",
+        HouseRuleEvent e => e.Removed ? $"不再使用的桌规：{e.Text}" : $"桌规：{e.Text}",
         ClueEvent e => $"线索 · {e.Title}\n{e.Text}",
         HandoutEvent e => e.Caption.Length > 0 ? $"手书 · {e.Title}\n{e.Caption}" : $"手书 · {e.Title}",
         SceneEvent e => $"{e.Title}{(e.Time is { Length: > 0 } ? $"（{e.Time}）" : "")}{(e.Description.Length > 0 ? $"\n{e.Description}" : "")}",
@@ -48,7 +62,7 @@ public static partial class Transcript
         var checks = live.OfType<CheckEvent>().ToLookup(e => e.CheckId);
         return [.. live.Where(e =>
         {
-            if (e is SummaryEvent or AssistantEvent or SeatEvent or WallEvent or ClockEvent { Note: "" }) return false;
+            if (e is SummaryEvent or AssistantEvent or SeatEvent or WallEvent or ClockEvent { Note: "" } or RulingNoteEvent { Fail: "" } or MemoryEvent or ConsequenceEvent or StandingEvent { Note: "" } or PlaceEvent or RouteEvent or TimeEvent { Note: "" } or TravelEvent { Note: "" } or DowntimeEvent { Note: "" } or BaseEvent { Note: "" }) return false;
             // 地图事件只给 KP，但“展开地图”这样的说明是公开的
             if (e is MapEvent { Note: null }) return false;
             if (!includePrivate && !e.Vis.IsPublic && e is not MapEvent) return false;

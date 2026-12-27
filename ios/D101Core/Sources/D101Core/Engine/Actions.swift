@@ -173,19 +173,36 @@ public enum Actions {
     ///   - rules: 本局选用了规则书，另给查阅工具
     ///   - picture: 当前地图有底图，另给看图工具
     ///   - tables: 桌上有随机表或牌堆，另给抽表工具
-    public static func toolsFor(_ s: RuleSystem, rules: Bool = false, picture: Bool = false, tables: Bool = false) -> [ToolDef] {
+    ///   - now: 按当前局面省去用不上的工具，未传时返回完整列表
+    public static func toolsFor(_ s: RuleSystem, rules: Bool = false, picture: Bool = false, tables: Bool = false, now: GameState? = nil) -> [ToolDef] {
         var all = s == .coc7 ? tools : (RpgActions.tools[s.rawValue] ?? [])
+        if let tool = RulingActions.tool(s) { all.append(tool) }
+        if let tool = PartyActions.tool { all.append(tool) }
+        if let tool = MemoryActions.tool { all.append(tool) }
+        all += WorldActions.tools
+        all += SceneActions.tools
+        all += JourneyActions.tools
         if rules, let tool = rulesTool { all.append(tool) }
         if picture, let tool = MapActions.lookTool { all.append(tool) }
         if tables, let tool = DeskActions.drawTool { all.append(tool) }
-        return all
+        guard let now else { return all }
+        return all.filter { tool in
+            switch tool.name {
+            case "split_party": return now.investigators.count > 1
+            case "set_light", "noise": return now.board != nil
+            case "travel": return now.places.count > 1
+            case "downtime": return now.hours >= Journey.dayHours || !now.projects.isEmpty
+            case "base": return now.hours > 0 || !now.places.isEmpty || !now.bases.isEmpty
+            default: return true
+            }
+        }
     }
 
     private static let sharedTools: Set<String> = [
         "roll_dice", "give_clue", "set_scene", "whisper", "combat", "move_item",
         "lookup_module", "lookup_lore", "lookup_rules",
     ]
-    private static let noTick: Set<String> = [Skills.credit, Skills.mythos]
+    static let noTick: Set<String> = [Skills.credit, Skills.mythos]
 
     /// 不在跑团时整理角色卡上的物品，规则与局内相同。
     public static func moveOnCard(_ card: Character, _ m: ItemMsg) async throws -> Character {
@@ -363,12 +380,14 @@ public enum Actions {
         }
         let stBefore = ctx.state().status[seat.id] ?? Status.initial(card)
         let v = Sheet.resolve(card, raw: skill, status: stBefore)
-        var result = Rules.check(skill: v.value, difficulty: o.difficulty, bonus: o.bonus, rng: ctx.rng)
+        // 有人帮忙时多一颗奖励骰，用过就没了
+        let boost: GameEvent? = o.pushed || o.hidden ? nil : SceneActions.boost(ctx, seat)
+        var result = Rules.check(skill: v.value, difficulty: o.difficulty, bonus: min(2, o.bonus + (boost == nil ? 0 : 1)), rng: ctx.rng)
         let vis = hiddenVis(o.hidden)
         func makeEv(spent: Int?) -> GameEvent {
             .check(CheckBody(checkId: o.checkId, seatId: seat.id, name: seat.displayName, skillName: v.name, result: result, pushed: o.pushed, final: o.final, luckSpent: spent, reason: o.reason), vis: vis)
         }
-        try await ctx.emit([makeEv(spent: nil)])
+        try await ctx.emit([makeEv(spent: nil)] + (boost.map { [$0] } ?? []))
 
         var spent = 0
         let cost = Rules.luckCost(result)
@@ -432,8 +451,23 @@ public enum Actions {
                 if enemy.hp == nil { throw CocError("\(target)没有登记生命，尚未掷骰，请先核对敌人数值") }
             }
         }
-        if MapActions.names.contains(name) { return try await MapActions.run(ctx, name: name, a) }
+        if MapActions.names.contains(name) {
+            // 地图和迷雾由全队共用，分头行动时改动会让另一组看到
+            if ctx.state().split != nil && name != "map_area" && name != "look_map" {
+                throw CocError("分头行动时不能改动共用的地图，请用文字描述位置，会合后再用")
+            }
+            return try await MapActions.run(ctx, name: name, a)
+        }
         if DeskActions.names.contains(name) { return try await DeskActions.run(ctx, name: name, a) }
+        if RulingActions.names.contains(name) {
+            if fromModel && name != "offer_ruling" { throw CocError("只有真人可以回应裁定或修改桌规") }
+            return try await RulingActions.run(ctx, name: name, a)
+        }
+        if JourneyActions.names.contains(name) { return try await JourneyActions.run(ctx, name: name, a) }
+        if SceneActions.names.contains(name) { return try await SceneActions.run(ctx, name: name, a) }
+        if WorldActions.names.contains(name) { return try await WorldActions.run(ctx, name: name, a, fromModel: fromModel) }
+        if name == MemoryActions.name { return try await MemoryActions.run(ctx, a, fromModel: fromModel) }
+        if name == PartyActions.name { return try await PartyActions.run(ctx, a, fromModel: fromModel) }
         if name != "attack" && name != "npc_attack" { return try await runRules(ctx, name, a) }
         // 攻击照规则结算，再附上地图上的距离。以攻击前的位置为准；参数不对时由动作本身报错
         var hint = ""
@@ -444,7 +478,7 @@ public enum Actions {
         return try await runRules(ctx, name, a) + hint
     }
 
-    private static func runRules(_ ctx: ActionContext, _ name: String, _ a: Args) async throws -> String {
+    static func runRules(_ ctx: ActionContext, _ name: String, _ a: Args) async throws -> String {
         if ctx.system != .coc7 && !sharedTools.contains(name) {
             return try await RpgActions.run(ctx, name: name, a: a)
         }
@@ -550,11 +584,7 @@ public enum Actions {
             return "线索“\(title)”已记录"
 
         case "set_scene":
-            let title = try a.str("title")
-            let desc = try a.str("description", fallback: "")
-            let time = try a.str("time", fallback: "")
-            try await ctx.emit([.scene(title: title, description: desc, time: time.isEmpty ? nil : time)])
-            return "场景已切换为“\(title)”"
+            return try await WorldActions.setScene(ctx, a)
 
         case "whisper":
             let to = try a.list("to")
@@ -905,8 +935,18 @@ public enum Actions {
         let act = try a.choice("action", fallback: "", "start", "next", "end", "add", "update")
         switch act {
         case "end":
-            if s.combat != nil { try await ctx.emit([.combat(nil)]) }
-            return "战斗结束"
+            let how: String
+            switch try a.choice("outcome", fallback: "", "", "won", "fled", "talked", "evaded", "captured") {
+            case "won": how = "打赢了"
+            case "fled": how = "成功撤离"
+            case "talked": how = "谈成了"
+            case "evaded": how = "躲过去了"
+            case "captured": how = "制服了对方"
+            default: how = ""
+            }
+            let over: String? = how.isEmpty ? nil : "战斗结束：\(how)"
+            if s.combat != nil { try await ctx.emit([.combat(nil, note: over)]) }
+            return over ?? "战斗结束"
 
         case "start":
             if ctx.system != .coc7 {
@@ -917,7 +957,7 @@ public enum Actions {
             }
             let npcArgs = try a.objects("npcs")
             let npcs = try npcArgs.enumerated().map { i, n in try makeNpc(system: ctx.system, id: "npc\(i)", n, dex: try n.int("dex", 0, 999)) }
-            let pcs = s.investigators.filter { s.status[$0.id]?.life == .ok }.map { Combatant(id: $0.id, name: $0.displayName, dex: $0.character?.attrs.DEX ?? 50, seatId: $0.id) }
+            let pcs = s.here.filter { s.status[$0.id]?.life == .ok }.map { Combatant(id: $0.id, name: $0.displayName, dex: $0.character?.attrs.DEX ?? 50, seatId: $0.id) }
             let order = (pcs + npcs).sorted { $0.dex > $1.dex }
             if order.isEmpty { throw CocError("没有可以参战的角色") }
             let spots = try await begin(ctx, Combat(round: 1, turn: 0, order: order))
@@ -1003,7 +1043,7 @@ public enum Actions {
             var expiredNotes: [String] = []
             var evs: [GameEvent] = []
             if round > c.round {
-                for seat in s.investigators {
+                for seat in s.here {
                     guard let st = s.status[seat.id], let rounds = st.conditionRounds, !rounds.isEmpty else { continue }
                     let ticked = Rules.tickConditions(st.conditions, rounds: rounds)
                     let expNote = ticked.expired.isEmpty ? "" : "状态到期已解除：\(ticked.expired.joined(separator: "、"))"

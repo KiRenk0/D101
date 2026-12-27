@@ -83,6 +83,7 @@ public struct Seat: Codable, Equatable, Identifiable, Sendable {
         ch.carryMax = nil
         ch.cash = ""
         ch.backstory = ""
+        ch.persona = nil
         ch.settled = nil
         if let r = ch.rpg {
             ch.rpg = RpgSheet(origin: r.origin, level: r.level, armor: r.armor, headArmor: r.headArmor)
@@ -193,6 +194,15 @@ public struct StatusPatch: Codable, Equatable, Sendable {
         self.conditions = conditions; self.conditionRounds = conditionRounds
         self.ammo = ammo; self.skills = skills; self.ticked = ticked; self.items = items; self.rpg = rpg
         self.bag = bag
+    }
+
+    /// 别人也看得到的那部分状态，会合时补发。技能、成长、物品等只属于本人，不在里面。
+    public static func shown(_ s: Status) -> StatusPatch {
+        StatusPatch(
+            hp: s.hp, mp: s.mp, san: s.san, luck: s.luck, majorWound: s.majorWound, life: s.life, sanity: s.sanity,
+            dayStartSan: s.dayStartSan, sanLostToday: s.sanLostToday,
+            conditions: s.conditions, conditionRounds: s.conditionRounds ?? [:], rpg: s.rpg
+        )
     }
 
     public func applyTo(_ s: Status) -> Status {
@@ -385,6 +395,22 @@ public enum GameEventKind: Equatable, Sendable {
     case wall(WallBody)
     case safety(SafetyKind)
     case vote(VoteBody)
+    case ruling(RulingBody)
+    case rulingNote(RulingNoteBody)
+    case rulingAnswer(RulingAnswerBody)
+    case houseRule(HouseRuleBody)
+    case split(SplitBody)
+    case memory(MemoryBody)
+    case consequence(ConsequenceBody)
+    case standing(StandingBody)
+    case prop(PropBody)
+    case boost(BoostBody)
+    case time(TimeBody)
+    case place(PlaceBody)
+    case route(RouteBody)
+    case travel(TravelBody)
+    case downtime(DowntimeBody)
+    case base(BaseBody)
     case summary(Summary)
     case assistant(AssistantBody)
     case seat(SeatBody)
@@ -410,10 +436,14 @@ public struct GameEvent: Codable, Equatable, Sendable, Identifiable {
     public var isAssistant: Bool { if case .assistant = kind { return true }; return false }
     public var isMap: Bool { if case .map = kind { return true }; return false }
     public var isSeat: Bool { if case .seat = kind { return true }; return false }
+    /// 裁定里只有 KP 知道的部分
+    public var isRulingNote: Bool { if case .rulingNote = kind { return true }; return false }
+    /// 之后会带来的影响，只有 KP 知道
+    public var isConsequence: Bool { if case .consequence = kind { return true }; return false }
     public var isRetract: Bool { if case .retract = kind { return true }; return false }
 
     public func stamped(id: String, seq: Int, ts: Int64, by: String, vis: Visibility) -> GameEvent {
-        let finalVis: Visibility = (isSummary || isAssistant || isMap) ? .kp : vis
+        let finalVis: Visibility = (isSummary || isAssistant || isMap || isRulingNote || isConsequence) ? .kp : vis
         return GameEvent(kind, vis: finalVis, by: by, id: id, seq: seq, ts: ts)
     }
 
@@ -469,6 +499,54 @@ public struct GameEvent: Codable, Equatable, Sendable, Identifiable {
     public static func vote(_ body: VoteBody) -> GameEvent {
         GameEvent(.vote(body), vis: .public, by: Seat.kp)
     }
+    public static func ruling(_ body: RulingBody) -> GameEvent {
+        GameEvent(.ruling(body), vis: .public, by: Seat.kp)
+    }
+    public static func rulingNote(_ body: RulingNoteBody) -> GameEvent {
+        GameEvent(.rulingNote(body), vis: .kp, by: Seat.kp)
+    }
+    public static func rulingAnswer(_ body: RulingAnswerBody) -> GameEvent {
+        GameEvent(.rulingAnswer(body), vis: .public, by: Seat.kp)
+    }
+    public static func houseRule(_ body: HouseRuleBody) -> GameEvent {
+        GameEvent(.houseRule(body), vis: .public, by: Seat.kp)
+    }
+    public static func split(_ body: SplitBody) -> GameEvent {
+        GameEvent(.split(body), vis: .public, by: Seat.kp)
+    }
+    public static func memory(_ body: MemoryBody, vis: Visibility) -> GameEvent {
+        GameEvent(.memory(body), vis: vis, by: Seat.kp)
+    }
+    public static func consequence(_ body: ConsequenceBody) -> GameEvent {
+        GameEvent(.consequence(body), vis: .kp, by: Seat.kp)
+    }
+    public static func standing(_ body: StandingBody, vis: Visibility) -> GameEvent {
+        GameEvent(.standing(body), vis: vis, by: Seat.kp)
+    }
+    public static func prop(_ body: PropBody, vis: Visibility = .public) -> GameEvent {
+        GameEvent(.prop(body), vis: vis, by: Seat.kp)
+    }
+    public static func boost(_ body: BoostBody, vis: Visibility = .public) -> GameEvent {
+        GameEvent(.boost(body), vis: vis, by: Seat.kp)
+    }
+    public static func time(_ body: TimeBody) -> GameEvent {
+        GameEvent(.time(body), vis: .public, by: Seat.kp)
+    }
+    public static func place(_ body: PlaceBody, vis: Visibility) -> GameEvent {
+        GameEvent(.place(body), vis: vis, by: Seat.kp)
+    }
+    public static func route(_ body: RouteBody, vis: Visibility) -> GameEvent {
+        GameEvent(.route(body), vis: vis, by: Seat.kp)
+    }
+    public static func travel(_ body: TravelBody) -> GameEvent {
+        GameEvent(.travel(body), vis: .public, by: Seat.kp)
+    }
+    public static func downtime(_ body: DowntimeBody) -> GameEvent {
+        GameEvent(.downtime(body), vis: .public, by: Seat.kp)
+    }
+    public static func base(_ body: BaseBody) -> GameEvent {
+        GameEvent(.base(body), vis: .public, by: Seat.kp)
+    }
     public static func summary(upToSeq: Int, text: String) -> GameEvent {
         GameEvent(.summary(Summary(upToSeq: upToSeq, text: text)), vis: .kp, by: Seat.kp)
     }
@@ -510,7 +588,7 @@ public struct GameEvent: Codable, Equatable, Sendable, Identifiable {
         let seq = try c.decodeIfPresent(Int.self, forKey: .seq) ?? 0
         let ts = try c.decodeIfPresent(Int64.self, forKey: .ts) ?? 0
         let by = try c.decodeIfPresent(String.self, forKey: .by) ?? Seat.kp
-        let defaultVis: Visibility = (type == "summary" || type == "assistant") ? .kp : .public
+        let defaultVis: Visibility = (type == "summary" || type == "assistant" || type == "rulingNote" || type == "consequence") ? .kp : .public
         let vis = try c.decodeIfPresent(Visibility.self, forKey: .vis) ?? defaultVis
         self.meta = EventMeta(id: id, seq: seq, ts: ts, by: by, vis: vis)
         switch type {
@@ -601,6 +679,38 @@ public struct GameEvent: Codable, Equatable, Sendable, Identifiable {
             kind = .safety(try c.decode(SafetyKind.self, forKey: .kind))
         case "vote":
             kind = .vote(try VoteBody(from: decoder))
+        case "ruling":
+            kind = .ruling(try RulingBody(from: decoder))
+        case "rulingNote":
+            kind = .rulingNote(try RulingNoteBody(from: decoder))
+        case "rulingAnswer":
+            kind = .rulingAnswer(try RulingAnswerBody(from: decoder))
+        case "houseRule":
+            kind = .houseRule(try HouseRuleBody(from: decoder))
+        case "split":
+            kind = .split(try SplitBody(from: decoder))
+        case "memory":
+            kind = .memory(try MemoryBody(from: decoder))
+        case "consequence":
+            kind = .consequence(try ConsequenceBody(from: decoder))
+        case "standing":
+            kind = .standing(try StandingBody(from: decoder))
+        case "prop":
+            kind = .prop(try PropBody(from: decoder))
+        case "boost":
+            kind = .boost(try BoostBody(from: decoder))
+        case "time":
+            kind = .time(try TimeBody(from: decoder))
+        case "place":
+            kind = .place(try PlaceBody(from: decoder))
+        case "route":
+            kind = .route(try RouteBody(from: decoder))
+        case "travel":
+            kind = .travel(try TravelBody(from: decoder))
+        case "downtime":
+            kind = .downtime(try DowntimeBody(from: decoder))
+        case "base":
+            kind = .base(try BaseBody(from: decoder))
         case "summary":
             kind = .summary(Summary(
                 upToSeq: try c.decode(Int.self, forKey: .upToSeq),
@@ -708,6 +818,54 @@ public struct GameEvent: Codable, Equatable, Sendable, Identifiable {
         case .vote(let b):
             try c.encode("vote", forKey: .type)
             try b.encode(to: encoder)
+        case .ruling(let b):
+            try c.encode("ruling", forKey: .type)
+            try b.encode(to: encoder)
+        case .rulingNote(let b):
+            try c.encode("rulingNote", forKey: .type)
+            try b.encode(to: encoder)
+        case .rulingAnswer(let b):
+            try c.encode("rulingAnswer", forKey: .type)
+            try b.encode(to: encoder)
+        case .houseRule(let b):
+            try c.encode("houseRule", forKey: .type)
+            try b.encode(to: encoder)
+        case .split(let b):
+            try c.encode("split", forKey: .type)
+            try b.encode(to: encoder)
+        case .memory(let b):
+            try c.encode("memory", forKey: .type)
+            try b.encode(to: encoder)
+        case .consequence(let b):
+            try c.encode("consequence", forKey: .type)
+            try b.encode(to: encoder)
+        case .standing(let b):
+            try c.encode("standing", forKey: .type)
+            try b.encode(to: encoder)
+        case .prop(let b):
+            try c.encode("prop", forKey: .type)
+            try b.encode(to: encoder)
+        case .boost(let b):
+            try c.encode("boost", forKey: .type)
+            try b.encode(to: encoder)
+        case .time(let b):
+            try c.encode("time", forKey: .type)
+            try b.encode(to: encoder)
+        case .place(let b):
+            try c.encode("place", forKey: .type)
+            try b.encode(to: encoder)
+        case .route(let b):
+            try c.encode("route", forKey: .type)
+            try b.encode(to: encoder)
+        case .travel(let b):
+            try c.encode("travel", forKey: .type)
+            try b.encode(to: encoder)
+        case .downtime(let b):
+            try c.encode("downtime", forKey: .type)
+            try b.encode(to: encoder)
+        case .base(let b):
+            try c.encode("base", forKey: .type)
+            try b.encode(to: encoder)
         case .summary(let b):
             try c.encode("summary", forKey: .type)
             try c.encode(b.upToSeq, forKey: .upToSeq)
@@ -754,6 +912,43 @@ public struct GameState: Codable, Equatable, Sendable {
     public var paused = false
     /// 正在进行的投票
     public var vote: VoteBody?
+    /// 正在等玩家决定的裁定，每个座位最多一条
+    public var rulings: [PendingRuling] = []
+    public var rulingNotes: [String: RulingNoteBody] = [:]
+    /// 本桌的规矩
+    public var houseRules: [HouseRuleBody] = []
+    /// 正在分头行动；没有时为空
+    public var split: SplitBody?
+    /// 每个座位所在的场景。分头行动时各组不同
+    public var seatScenes: [String: Scene] = [:]
+    /// 共同回忆
+    public var memories: [Posted<Memory>] = []
+    /// 还没兑现和已经兑现的后果，只有 KP 的状态里有
+    public var consequences: [Posted<Consequence>] = []
+    public var standings: [Posted<Standing>] = []
+    /// 没有地图时记下的物件
+    public var props: [Posted<SceneProp>] = []
+    /// 还没用掉的配合，编号见 BoostBody.id
+    public var boosts: [Posted<BoostBody>] = []
+    /// 故事里过去的总时数
+    public var hours = 0
+    public var places: [Posted<RegionPlace>] = []
+    public var routes: [Posted<RegionRoute>] = []
+    /// 全队所在地点的编号
+    public var hereId: String?
+    public var projects: [Project] = []
+    /// 各座位的空闲时间用到了哪个时刻
+    public var spent: [String: Int] = [:]
+    public var bases: [Posted<HomeBase>] = []
+    /// 日志里最早那一条的编号，即使后来撤回了也不变
+    var firstId: String?
+    /// 分支存档沿用的故事标记；不是分支时为空
+    var storyMark: String?
+    /// 这一局属于哪个故事：第一条记录的编号；分支沿用原来那局的
+    public var story: String? {
+        get { storyMark ?? firstId }
+        set { storyMark = newValue }
+    }
 
     // 地图和桌面由日志推出，不写进 JSON
     enum CodingKeys: String, CodingKey { case events, seats, status, scene, clues, combat, summary, lastSeq }
@@ -784,6 +979,29 @@ public struct GameState: Codable, Equatable, Sendable {
     }
 
     public func seat(_ id: String) -> Seat? { seats.first { $0.id == id } }
+    public func groupOf(_ seatId: String) -> PartyGroup? { split?.groups.first { $0.seats.contains(seatId) } }
+    /// 镜头所在的那组；没有分头行动时为空
+    public var focusGroup: PartyGroup? {
+        guard let split else { return nil }
+        return split.groups.first { $0.id == split.focus }
+    }
+    /// 两个人在同一处；没有分头行动时总是
+    public func together(_ a: String, _ b: String) -> Bool { split == nil || groupOf(a)?.seats.contains(b) == true }
+    /// 主持人镜头所在的场景
+    public var sceneNow: Scene? {
+        guard let first = focusGroup?.seats.first else { return scene }
+        return seatScenes[first]
+    }
+    /// 镜头所在场景里记下的物件
+    public var propsHere: [Posted<SceneProp>] {
+        let place = sceneNow?.title ?? ""
+        return props.filter { $0.value.place == place }
+    }
+    /// 镜头所在处的角色。没有分头行动时是全部
+    public var here: [Seat] {
+        guard let group = focusGroup else { return investigators }
+        return investigators.filter { group.seats.contains($0.id) }
+    }
     public var investigators: [Seat] { seats.filter { $0.id != Seat.kp && $0.character != nil } }
 }
 
@@ -821,6 +1039,23 @@ public enum GameLog {
         var links: [Posted<WallLink>] = []
         var paused = false
         var vote: VoteBody? = nil
+        var rulings: [PendingRuling] = []
+        var rulingNotes: [String: RulingNoteBody] = [:]
+        var houseRules: [HouseRuleBody] = []
+        var split: SplitBody? = nil
+        var seatScenes: [String: Scene] = [:]
+        var memories: [Posted<Memory>] = []
+        var consequences: [Posted<Consequence>] = []
+        var standings: [Posted<Standing>] = []
+        var props: [Posted<SceneProp>] = []
+        var boosts: [Posted<BoostBody>] = []
+        var hours = 0
+        var places: [Posted<RegionPlace>] = []
+        var routes: [Posted<RegionRoute>] = []
+        var hereId: String? = nil
+        var projects: [Project] = []
+        var spent: [String: Int] = [:]
+        var bases: [Posted<HomeBase>] = []
         for s in seats {
             if let ch = s.character { status[s.id] = Status.initial(ch) }
         }
@@ -830,6 +1065,15 @@ public enum GameLog {
                 if let cur = status[b.seatId] { status[b.seatId] = b.set.applyTo(cur) }
             case .scene(let sc):
                 scene = sc
+                let there: [String]
+                switch e.vis {
+                case .public: there = seats.map(\.id)
+                case .kp: there = []
+                case .seats(let list): there = list
+                }
+                for id in there { seatScenes[id] = sc }
+                // 换了地方，之前的配合就不算了
+                boosts.removeAll { there.contains($0.value.seatId) }
             case .clue(let cl):
                 clues.removeAll {
                     if case .clue(let old) = $0.kind { return old.clueId == cl.clueId }
@@ -855,17 +1099,65 @@ public enum GameLog {
                 if k == .pause { paused = true } else if k == .resume { paused = false }
             case .vote(let b):
                 if b.open { vote = b } else if vote?.voteId == b.voteId { vote = nil }
+            case .ruling(let b):
+                let item = PendingRuling(seq: e.seq, body: b)
+                if let i = rulings.firstIndex(where: { $0.body.seatId == b.seatId }) { rulings[i] = item } else { rulings.append(item) }
+            case .rulingNote(let b):
+                rulingNotes[b.rulingId] = b
+            case .rulingAnswer(let b):
+                rulings.removeAll { $0.body.rulingId == b.rulingId }
+            // 重新写了行动，就是改了主意
+            case .message(let m) where m.channel == .action:
+                rulings.removeAll { $0.body.seatId == e.by }
+            case .split(let b):
+                split = b.groups.isEmpty ? nil : b
+            case .memory(let b):
+                if b.removed { memories.removeAll { $0.value.id == b.memory.id } } else { put(&memories, b.memory, e) }
+            case .consequence(let b):
+                if b.removed { consequences.removeAll { $0.value.id == b.item.id } } else { put(&consequences, b.item, e) }
+            case .standing(let b):
+                if b.removed { standings.removeAll { $0.value.id == b.item.id } } else { put(&standings, b.item, e) }
+            case .prop(let b):
+                if b.removed { props.removeAll { $0.value.id == b.prop.id } } else { put(&props, b.prop, e) }
+            case .boost(let b):
+                if b.used { boosts.removeAll { $0.value.id == b.id } } else { put(&boosts, b, e) }
+            case .time(let b):
+                hours = b.hours
+            case .place(let b):
+                if b.removed { places.removeAll { $0.value.id == b.item.id } } else { put(&places, b.item, e) }
+            case .route(let b):
+                if b.removed { routes.removeAll { $0.value.id == b.item.id } } else { put(&routes, b.item, e) }
+            case .travel(let b):
+                hereId = b.placeId
+            case .downtime(let b):
+                spent[b.seatId] = b.until
+                if let p = b.item {
+                    let i = projects.firstIndex { $0.id == p.id }
+                    if p.need == 0 {
+                        if let i { projects.remove(at: i) }
+                    } else if let i { projects[i] = p } else { projects.append(p) }
+                }
+            case .base(let b):
+                if b.removed { bases.removeAll { $0.value.id == b.item.id } } else { put(&bases, b.item, e) }
+            case .houseRule(let b):
+                let i = houseRules.firstIndex { $0.ruleId == b.ruleId }
+                if b.removed {
+                    if let i { houseRules.remove(at: i) }
+                } else if let i { houseRules[i] = b } else { houseRules.append(b) }
             case .summary(let sm):
                 summary = sm
             case .seat(let sb):
                 let idx = seats.firstIndex(where: { $0.id == sb.seat.id })
                 if sb.removed {
                     if let idx { seats.remove(at: idx) }
+                    rulings.removeAll { $0.body.seatId == sb.seat.id }
                 } else {
                     let old = idx.map { seats[$0] }
                     if let idx { seats[idx] = sb.seat } else { seats.append(sb.seat) }
                     if let ch = sb.seat.character, old?.character?.id != ch.id {
                         status[sb.seat.id] = Status.initial(ch)
+                        // 之前的空闲时间不属于新来的人
+                        spent[sb.seat.id] = hours
                     }
                 }
             default:
@@ -878,12 +1170,30 @@ public enum GameLog {
         state.links = links
         state.paused = paused
         state.vote = vote
+        state.rulings = rulings
+        state.rulingNotes = rulingNotes
+        state.houseRules = houseRules
+        state.split = split
+        state.seatScenes = seatScenes
+        state.memories = memories
+        state.consequences = consequences
+        state.standings = standings
+        state.props = props
+        state.boosts = boosts
+        state.hours = hours
+        state.places = places
+        state.routes = routes
+        state.hereId = hereId
+        state.projects = projects
+        state.spent = spent
+        state.bases = bases
+        state.firstId = log.first?.id
         return state
     }
 
     public static func visible(_ log: [GameEvent], viewer: String) -> [GameEvent] {
         if viewer == Seat.kp { return log }
-        return log.filter { !$0.isSummary && !$0.isAssistant && $0.vis.canSee(viewer) }
+        return log.filter { !$0.isSummary && !$0.isAssistant && !$0.isRulingNote && !$0.isConsequence && $0.vis.canSee(viewer) }
     }
 
     /// 某座位能看的日志，地图换成玩家能看的版本。原始的地图事件只有 KP 能看到，已经被 visible 挡下。

@@ -10,7 +10,7 @@ public sealed class SettingsPage : PageView
     public override string Title => "设置";
     public override string Section => "settings";
 
-    public override void Refresh() => Content = Ui.Col(16, Profiles(), Appearance(), FontPanel(), Habits(), BackupPanel(), Storage(), UpdatePanel.Panel(Refresh), About());
+    public override void Refresh() => Content = Ui.Col(16, Profiles(), Appearance(), FontPanel(), Habits(), Sounds(), BackupPanel(), Storage(), UpdatePanel.Panel(Refresh), About());
 
     // ---------- 接口 ----------
 
@@ -259,7 +259,37 @@ public sealed class SettingsPage : PageView
 
     private Border Habits() => Ui.Panel("跑团习惯", null,
         Ui.Toggle("检定时由我亲自掷骰", "关闭后自动掷出，失败时也不再询问是否花费幸运。", S.Prefs.ManualRoll, v => S.SetPrefs(S.Prefs with { ManualRoll = v })),
-        Ui.Toggle("AI 队友自动跟着行动", "AI 主持时，你发言后队友会先行动，再由 KP 推进。每名队友多一次模型请求。", S.Prefs.AutoMates, v => S.SetPrefs(S.Prefs with { AutoMates = v })));
+        Ui.Toggle("AI 队友自动跟着行动", "AI 主持时，你发言后，被叫到名字的队友会先回应；没叫到谁时，最多一两名队友开口，也可能谁都不说。话多话少可以在每局的“节奏”里选。", S.Prefs.AutoMates, v => S.SetPrefs(S.Prefs with { AutoMates = v })));
+
+    // ---------- 声音 ----------
+
+    private static Border Sounds()
+    {
+        void Set(Prefs p)
+        {
+            S.SetPrefs(p);
+            Ambient.SetVolume(p.SoundVolume);
+        }
+        var voices = Voice.All();
+        return Ui.Panel("声音", null,
+            Ui.Toggle("朗读主持人和 AI 角色的话", "用 Windows 自带的语音，不联网。只读所有人都看得到的内容，私密内容和暗骰不会读出来。文字始终照常显示。", S.Prefs.Read, v =>
+            {
+                Set(S.Prefs with { Read = v });
+                if (!v) Voice.Stop();
+            }),
+            voices.Count == 0 ? Ui.Muted("这台电脑上没有可用的系统语音。") : Ui.Fields(
+                Ui.Field("语音", Ui.Select(voices.Where(v => v.Chinese).Select(v => new Option(v.Name, v.Name)).Prepend(new("", "自动")), voices.Any(v => v.Name == S.Prefs.ReadVoice) ? S.Prefs.ReadVoice : "", v => Set(S.Prefs with { ReadVoice = v })).Name("朗读语音"), "不同角色用不同的音高区分"),
+                Ui.Field("语速（-5 到 5）", Ui.Number(S.Prefs.ReadRate, v => Set(S.Prefs with { ReadRate = v }), -5, 5, "朗读语速")),
+                Ui.Field("朗读音量", Ui.Number(S.Prefs.ReadVolume, v => Set(S.Prefs with { ReadVolume = v }), 0, 100, "朗读音量"))),
+            Ui.Row(Ui.Btn("试听", () =>
+            {
+                Voice.Stop();
+                Voice.Say(new(Seat.KpId, "雨声盖住了轮子的响动。"));
+                Voice.Say(new("npc:沈医生", "这么晚了，你们找谁？"));
+            }, icon: Icon.Speaker224), Ui.Btn("停下", Voice.Stop).Name("停下试听")),
+            Ui.Field("环境声音量", Ui.Number(S.Prefs.SoundVolume, v => Set(S.Prefs with { SoundVolume = v }), 0, 100, "环境声音量"), "在跑团页的“桌面”栏里添加和播放"),
+            Ui.Toggle("减弱动效", "掷骰直接显示结果，不再滚动数字。", S.Prefs.Calm, v => Set(S.Prefs with { Calm = v })));
+    }
 
     // ---------- 备份 ----------
 

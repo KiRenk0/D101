@@ -158,6 +158,14 @@ data class StatusPatch(
         val (items, bag) = Backpack.write(list)
         return copy(items = items, bag = bag ?: if (s.bag == null) null else emptyList())
     }
+
+    companion object {
+        /** 别人也看得到的那部分状态，会合时补发。技能、成长、物品等只属于本人，不在里面。 */
+        fun shown(s: Status) = StatusPatch(
+            hp = s.hp, mp = s.mp, san = s.san, luck = s.luck, majorWound = s.majorWound, life = s.life, sanity = s.sanity,
+            dayStartSan = s.dayStartSan, sanLostToday = s.sanLostToday, conditions = s.conditions, conditionRounds = s.conditionRounds.orEmpty(), rpg = s.rpg,
+        )
+    }
 }
 
 /** 事件的公共部分。id、seq、ts 由存储在追加时填写。 */
@@ -345,8 +353,50 @@ data class GameState(
     @Transient val paused: Boolean = false,
     /** 正在进行的投票 */
     @Transient val vote: VoteEvent? = null,
+    /** 正在等玩家决定的裁定，每个座位最多一条 */
+    @Transient val rulings: List<RulingEvent> = emptyList(),
+    /** 键为裁定的编号 */
+    @Transient val rulingNotes: Map<String, RulingNoteEvent> = emptyMap(),
+    /** 本桌的规矩 */
+    @Transient val houseRules: List<HouseRuleEvent> = emptyList(),
+    /** 正在分头行动；没有时为空 */
+    @Transient val split: SplitEvent? = null,
+    /** 每个座位所在的场景。分头行动时各组不同 */
+    @Transient val seatScenes: Map<String, Scene> = emptyMap(),
+    /** 共同回忆 */
+    @Transient val memories: List<MemoryEvent> = emptyList(),
+    /** 还没兑现和已经兑现的后果，只有 KP 的状态里有 */
+    @Transient val consequences: List<ConsequenceEvent> = emptyList(),
+    @Transient val standings: List<StandingEvent> = emptyList(),
+    /** 没有地图时记下的物件 */
+    @Transient val props: List<PropEvent> = emptyList(),
+    /** 还没用掉的配合，键见 BoostEvent.key */
+    @Transient val boosts: Map<String, BoostEvent> = emptyMap(),
+    /** 分支存档沿用的故事标记；没有时按第一条记录算 */
+    @Transient val branchOf: String? = null,
+    /** 最早一条记录被撤回也不改变故事编号。 */
+    @Transient val first: String? = events.firstOrNull()?.id,
+    @Transient val hours: Int = 0,
+    @Transient val here: String? = null,
+    @Transient val places: List<PlaceEvent> = emptyList(),
+    @Transient val routes: List<RouteEvent> = emptyList(),
+    @Transient val bases: List<BaseEvent> = emptyList(),
+    @Transient val projects: List<Project> = emptyList(),
+    @Transient val spent: Map<String, Int> = emptyMap(),
 ) {
+    /** 这一局属于哪个故事：第一条记录的编号；分支沿用原来那局的 */
+    val story: String? get() = branchOf ?: first
     val board: MapState? get() = maps[activeMap]
+    fun groupOf(seatId: String): PartyGroup? = split?.groups?.find { seatId in it.seats }
+    val focusGroup: PartyGroup? get() = split?.let { x -> x.groups.find { it.id == x.focus } }
+
+    /** 两个人在同一处；没有分头行动时总是 */
+    fun together(a: String, b: String): Boolean = split == null || groupOf(a)?.seats?.contains(b) == true
+
+    /** 主持人镜头所在的场景 */
+    val sceneNow: Scene? get() = focusGroup?.seats?.firstOrNull().let { if (it == null) scene else seatScenes[it] }
+    /** 记在当前场景里的物件 */
+    val propsHere: List<PropEvent> get() = sceneNow?.title.orEmpty().let { here -> props.filter { it.prop.place == here } }
     /** 全队公共物品 */
     val stash: List<BagItem> get() = events.lastOrNull { it is StashEvent }?.let { (it as StashEvent).items }.orEmpty()
     val clueList: List<ClueEvent> get() = clues.filterIsInstance<ClueEvent>()
@@ -394,10 +444,41 @@ object GameLog {
         val links = ArrayList<WallEvent>()
         var paused = false
         var vote: VoteEvent? = null
+        val rulings = ArrayList<RulingEvent>()
+        val rulingNotes = HashMap<String, RulingNoteEvent>()
+        val houseRules = ArrayList<HouseRuleEvent>()
+        var split: SplitEvent? = null
+        val seatScenes = HashMap<String, Scene>()
+        var hours = 0
+        var here: String? = null
+        val places = ArrayList<PlaceEvent>()
+        val routes = ArrayList<RouteEvent>()
+        val bases = ArrayList<BaseEvent>()
+        val projects = ArrayList<Project>()
+        val spent = mutableMapOf<String, Int>()
+        val memories = ArrayList<MemoryEvent>()
+        val consequences = ArrayList<ConsequenceEvent>()
+        val standings = ArrayList<StandingEvent>()
+        val props = ArrayList<PropEvent>()
+        val boosts = LinkedHashMap<String, BoostEvent>()
         for (s in seats) s.character?.let { status[s.id] = Status.initial(it) }
         for (e in events) when (e) {
             is StatusEvent -> status[e.seatId]?.let { status[e.seatId] = e.set.applyTo(it) }
-            is SceneEvent -> scene = Scene(e.title, e.description, e.time)
+            is SceneEvent -> {
+                val now = Scene(e.title, e.description, e.time)
+                scene = now
+                val there = when (val v = e.vis) {
+                    Visibility.Public -> seats.map { it.id }
+                    Visibility.Kp -> emptyList()
+                    is Visibility.Seats -> v.seats
+                }
+                for (id in there) {
+                    seatScenes[id] = now
+                    // 换了地方，之前的配合就不算了
+                    boosts.remove(BoostEvent.keyOf(id, false))
+                    boosts.remove(BoostEvent.keyOf(id, true))
+                }
+            }
             is ClueEvent -> {
                 clues.removeAll { it.clueId == e.clueId }
                 clues += e
@@ -418,20 +499,47 @@ object GameLog {
             }
             is SafetyEvent -> if (e.kind == SafetyKind.Pause) paused = true else if (e.kind == SafetyKind.Resume) paused = false
             is VoteEvent -> if (e.open) vote = e else if (vote?.voteId == e.voteId) vote = null
+            is RulingEvent -> put(rulings, e) { it.seatId == e.seatId }
+            is RulingNoteEvent -> rulingNotes[e.rulingId] = e
+            is RulingAnswerEvent -> rulings.removeAll { it.rulingId == e.rulingId }
+            // 重新写了行动，就是改了主意
+            is MessageEvent -> if (e.channel == Channel.Action) rulings.removeAll { it.seatId == e.by }
+            is SplitEvent -> split = e.takeIf { it.groups.isNotEmpty() }
+            is TimeEvent -> hours = e.hours
+            is TravelEvent -> here = e.placeId
+            is PlaceEvent -> if (e.removed) places.removeAll { it.item.id == e.item.id } else put(places, e) { it.item.id == e.item.id }
+            is RouteEvent -> if (e.removed) routes.removeAll { it.item.id == e.item.id } else put(routes, e) { it.item.id == e.item.id }
+            is BaseEvent -> if (e.removed) bases.removeAll { it.item.id == e.item.id } else put(bases, e) { it.item.id == e.item.id }
+            is DowntimeEvent -> {
+                spent[e.seatId] = e.until
+                e.item?.let { p -> if (p.need == 0) projects.removeAll { it.id == p.id } else put(projects, p) { it.id == p.id } }
+            }
+            is MemoryEvent -> if (e.removed) memories.removeAll { it.memory.id == e.memory.id } else put(memories, e) { it.memory.id == e.memory.id }
+            is ConsequenceEvent -> if (e.removed) consequences.removeAll { it.item.id == e.item.id } else put(consequences, e) { it.item.id == e.item.id }
+            is StandingEvent -> if (e.removed) standings.removeAll { it.item.id == e.item.id } else put(standings, e) { it.item.id == e.item.id }
+            is PropEvent -> if (e.removed) props.removeAll { it.prop.id == e.prop.id } else put(props, e) { it.prop.id == e.prop.id }
+            is BoostEvent -> if (e.used) boosts.remove(e.key) else boosts[e.key] = e
+            is HouseRuleEvent -> if (e.removed) houseRules.removeAll { it.ruleId == e.ruleId } else put(houseRules, e) { it.ruleId == e.ruleId }
             is SummaryEvent -> summary = Summary(e.upToSeq, e.text)
             is SeatEvent -> {
                 val i = seats.indexOfFirst { it.id == e.seat.id }
                 if (e.removed) {
                     if (i >= 0) seats.removeAt(i)
+                    rulings.removeAll { it.seatId == e.seat.id }
                 } else {
                     val old = seats.getOrNull(i)
                     if (i >= 0) seats[i] = e.seat else seats += e.seat
-                    e.seat.character?.let { if (old?.character?.id != it.id) status[e.seat.id] = Status.initial(it) }
+                    e.seat.character?.takeIf { old?.character?.id != it.id }?.let {
+                        status[e.seat.id] = Status.initial(it)
+                        spent[e.seat.id] = hours
+                    }
                 }
             }
             else -> Unit
         }
-        return GameState(events, seats, status, scene, clues, combat, summary, log.lastOrNull()?.seq ?: 0, maps, active, clocks, pins, links, paused, vote)
+        return GameState(events, seats, status, scene, clues, combat, summary, log.lastOrNull()?.seq ?: 0, maps, active, clocks, pins, links, paused, vote, rulings, rulingNotes, houseRules, split, seatScenes, memories, consequences, standings, props, boosts,
+            first = log.firstOrNull()?.id, hours = hours, here = here, places = places, routes = routes, bases = bases, projects = projects, spent = spent,
+        )
     }
 
     /**
@@ -439,7 +547,7 @@ object GameLog {
      * 摘要和 AI 助理对话可能含模组内幕，不论标记为何，一律只给 KP。
      */
     fun visible(log: List<GameEvent>, viewer: String): List<GameEvent> =
-        if (viewer == Seat.KP) log else log.filter { it !is SummaryEvent && it !is AssistantEvent && it.vis.canSee(viewer) }
+        if (viewer == Seat.KP) log else log.filter { it !is SummaryEvent && it !is AssistantEvent && it !is RulingNoteEvent && it !is ConsequenceEvent && it.vis.canSee(viewer) }
 
     /** 某座位能看的日志，地图换成玩家能看的版本。原始的地图事件只有 KP 能看到，已经被 visible 挡下。 */
     fun withMaps(log: List<GameEvent>, viewer: String, after: Int = 0): List<GameEvent> {
@@ -447,7 +555,7 @@ object GameLog {
         return if (viewer == Seat.KP) seen else (seen + MapFog.party(log, after)).sortedBy { it.seq }
     }
 
-    /** 给事件编号。摘要、助理对话和地图强制为仅 KP 可见。 */
+    /** 给事件编号。摘要、助理对话、地图、裁定的后果和长期后果强制为仅 KP 可见。 */
     fun stamp(lastSeq: Int, body: GameEvent, by: String, vis: Visibility = body.vis, ts: Long = System.currentTimeMillis(), id: String = newId()): GameEvent =
-        body.stamped(id, lastSeq + 1, ts, by, if (body is SummaryEvent || body is AssistantEvent || body is MapEvent) Visibility.Kp else vis)
+        body.stamped(id, lastSeq + 1, ts, by, if (body is SummaryEvent || body is AssistantEvent || body is MapEvent || body is RulingNoteEvent || body is ConsequenceEvent) Visibility.Kp else vis)
 }

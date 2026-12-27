@@ -1,12 +1,22 @@
 package com.aicoc.core.data
 
+import com.aicoc.core.CampaignTime
+import com.aicoc.core.HomeBase
+import com.aicoc.core.Project
+import com.aicoc.core.RegionPlace
+import com.aicoc.core.RegionRoute
 import com.aicoc.core.Character
 import com.aicoc.core.CocException
+import com.aicoc.core.Consequence
 import com.aicoc.core.GameEvent
 import com.aicoc.core.GameLog
+import com.aicoc.core.Memory
+import com.aicoc.core.MemoryEvent
+import com.aicoc.core.Pace
 import com.aicoc.core.RandomTable
 import com.aicoc.core.RuleSystem
 import com.aicoc.core.Seat
+import com.aicoc.core.Standing
 import com.aicoc.core.engine.Book
 import com.aicoc.core.engine.RulePack
 import com.aicoc.core.engine.SampleSet
@@ -21,6 +31,9 @@ import kotlinx.serialization.Serializable
 
 data class CampaignDraft(val facts: List<String>, val relations: List<String>, val openClues: List<String>)
 
+@Serializable
+data class CampaignEnding(val game: String, val title: String, val text: String)
+
 /** 战役：串联多局跑团，继承已知事实、人物关系、遗留线索与常用角色。 */
 @Serializable
 data class Campaign(
@@ -33,13 +46,26 @@ data class Campaign(
     val createdAt: Long = 0,
     val updatedAt: Long = 0,
     @EncodeDefault(EncodeDefault.Mode.NEVER) val system: RuleSystem = RuleSystem.Coc7,
+    /** 共同回忆，各自注明当时谁在场 */
+    val memories: List<Memory>? = null,
+    /** 还会带来影响的选择，只给 KP 看 */
+    val consequences: List<Consequence>? = null,
+    val standings: List<Standing>? = null,
+    /** 每一局的结局回访 */
+    val endings: List<CampaignEnding>? = null,
+    val places: List<RegionPlace>? = null,
+    val routes: List<RegionRoute>? = null,
+    val bases: List<HomeBase>? = null,
+    val projects: List<Project>? = null,
+    val time: CampaignTime? = null,
 ) {
     fun toContext(): String {
-        if (facts.isEmpty() && relations.isEmpty() && openClues.isEmpty()) return ""
+        if (facts.isEmpty() && relations.isEmpty() && openClues.isEmpty() && endings.isNullOrEmpty()) return ""
         val parts = mutableListOf("# 战役延续（《$title》）")
         if (facts.isNotEmpty()) parts += "## 已知事实\n" + facts.joinToString("\n") { "- $it" }
         if (relations.isNotEmpty()) parts += "## 人物关系\n" + relations.joinToString("\n") { "- $it" }
         if (openClues.isNotEmpty()) parts += "## 遗留线索\n" + openClues.joinToString("\n") { "- $it" }
+        if (!endings.isNullOrEmpty()) parts += "## 之前几局的结局\n${endings.takeLast(3).joinToString("\n\n") { "《${it.title}》\n${it.text}" }}"
         return parts.joinToString("\n\n")
     }
 
@@ -104,8 +130,18 @@ data class Game(
     /** 安全边界：不出现的内容、只能淡化处理的内容 */
     val lines: String? = null,
     val veils: String? = null,
+    /** 开桌约定里的节奏；没有特别约定时为空 */
+    val pace: Pace? = null,
+    /** 每次开桌，每名加入者最多请求几次行动灵感；为空时用 DEFAULT_GUEST_IDEAS，0 为不开放 */
+    val guestIdeas: Int? = null,
+    /** 由别的存档分支出来时，原来那个故事的标记，见 GameState.story */
+    val story: String? = null,
 ) {
     val limits: String get() = com.aicoc.core.Desk.limits(lines.orEmpty(), veils.orEmpty())
+
+    companion object {
+        const val DEFAULT_GUEST_IDEAS = 10
+    }
 }
 
 data class Stamped<T>(val value: T, val updated: Long)
@@ -225,10 +261,16 @@ class Store(private val db: Sql) : AutoCloseable {
     /** 从指定序号处复制出一份新存档分支，原存档与日志保持不变。 */
     fun branchGame(gameId: String, upToSeq: Int, title: String? = null): Game = transaction {
         val orig = game(gameId) ?: throw CocException("找不到这个存档")
-        val log = log(gameId).filter { it.seq <= upToSeq }.map { it.stamped(newId(), it.seq, it.ts, it.by, it.vis) }
+        val all = log(gameId)
+        val ids = all.filter { it.seq <= upToSeq }.associate { it.id to newId() }
+        val log = all.filter { it.seq <= upToSeq }.map { e ->
+            // 回忆要指向新存档里的那一条
+            val from = (e as? MemoryEvent)?.memory?.eventId?.let(ids::get)
+            (if (e is MemoryEvent && from != null) e.copy(memory = e.memory.copy(eventId = from)) else e).stamped(ids.getValue(e.id), e.seq, e.ts, e.by, e.vis)
+        }
         val now = now()
         val nextTitle = title?.trim()?.takeIf { it.isNotEmpty() } ?: "${orig.title}（分支）"
-        val copy = orig.copy(id = newId(), title = nextTitle.take(60), createdAt = now, updatedAt = now)
+        val copy = orig.copy(id = newId(), title = nextTitle.take(60), story = orig.story ?: all.firstOrNull()?.id, createdAt = now, updatedAt = now)
         save(copy, now)
         addRaw(copy.id, log)
         setting<String>("notes:$gameId")?.let { setSetting("notes:${copy.id}", it) }

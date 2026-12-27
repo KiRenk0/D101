@@ -33,6 +33,12 @@ public sealed class PlayPage : PageView
     private readonly List<(string Id, string Label, SidePanel Panel)> _panels = [];
     private readonly List<string> _keys = [];
     private readonly HashSet<string> _opened = [];
+    /// <summary>共用设备时现在是谁在看；空表示大家一起看</summary>
+    private string _reader = "";
+    private PublicWindow? _public;
+    private readonly Reader _voice;
+    private readonly HashSet<string> _rolled = [];
+    private readonly int _opening;
     private readonly Composer _composer;
     private readonly MapPane _map;
     private readonly WallPane _wall;
@@ -55,6 +61,8 @@ public sealed class PlayPage : PageView
     {
         _t = table;
         _host = table as HostTable;
+        _voice = new(table);
+        _opening = table.View.State.LastSeq;
         _log.Children.Add(_entries);
         _log.Children.Add(_tail);
         _scroll = Ui.Scroll(_log);
@@ -186,8 +194,10 @@ public sealed class PlayPage : PageView
         _panels.Add(("sheet", "角色", new SheetPanel(_t, OpenBag)));
         _panels.Add(("bag", "背包", new BagPanel(_t)));
         _panels.Add(("desk", "桌面", new DeskPanel(_t)));
+        _panels.Add(("journey", "行程", new JourneyPanel(_t)));
         _panels.Add(("clues", "线索", new CluesPanel(_t)));
         _panels.Add(("world", "人物地点", new WorldPanel(_t, SearchFor)));
+        _panels.Add(("memory", "记事", new MemoryPanel(_t, JumpTo)));
         _panels.Add(("notes", "笔记", new NotesPanel(_t)));
         if (_host is not null) _panels.Add(("seats", "座位", new SeatsPanel(_host)));
         if (_host is not null && isKp)
@@ -226,8 +236,10 @@ public sealed class PlayPage : PageView
         ShowTabs();
     }
 
-    public override string Title => _t.View.State.Scene?.Title ?? _t.Title;
-    public override string Subtitle => _t.View.State.Scene is { } s ? string.Join(" · ", new[] { s.Time, _t.Title }.Where(x => !string.IsNullOrEmpty(x))) : "尚未开场";
+    /// <summary>共用屏幕时，标题只写大家都知道的场景</summary>
+    private Scene? Shown => _t.Shared ? _t.PublicView().State.Scene : _t.View.State.Scene;
+    public override string Title => Shown?.Title ?? _t.Title;
+    public override string Subtitle => Shown is { } s ? string.Join(" · ", new[] { s.Time, _t.Title }.Where(x => !string.IsNullOrEmpty(x))) : "尚未开场";
     public override bool Full => true;
     public override IEnumerable<UIElement> Actions
     {
@@ -240,17 +252,33 @@ public sealed class PlayPage : PageView
                 yield return Ui.Btn("用量", () => PlayDialogs.Usage(_host), icon: Icon.DataBarVertical24);
                 yield return Ui.Btn("本局设置", () => PlayDialogs.Settings(_host), icon: Icon.Settings24);
                 yield return Ui.Btn("前情摘要", () => PlayDialogs.Summary(_host), icon: Icon.DocumentText24);
+                yield return Ui.Btn("幕后", () => PlayDialogs.Backstage(_host), icon: Icon.EyeOff24);
                 yield return Ui.Btn(_host.Room is { } r ? (r.SpectatorCount > 0 ? $"房间 {r.SeatedCount} 人 · {r.SpectatorCount} 旁观" : $"房间 {r.SeatedCount} 人") : "开房", () => PlayDialogs.Room(_host), icon: Icon.PeopleTeam24);
             }
+            yield return Ui.Btn("公共桌面", OpenPublic, icon: Icon.Tv24);
             yield return Ui.Btn("导出记录", () => PlayDialogs.Export(_t), icon: Icon.ArrowUpload24);
             yield return Ui.Btn("结团", () => PlayDialogs.End(_t), icon: Icon.Flag24);
         }
+    }
+
+    private void OpenPublic()
+    {
+        if (_public is null)
+        {
+            _public = new(_t);
+            _public.Closed += (_, _) => _public = null;
+            _public.Show();
+        }
+        _public.Activate();
     }
 
     public override async Task<bool> CanLeave() => _host?.Room is null || await Shell.Confirm("离开并关闭房间？", "其他玩家会断开连接，进度已经保存。");
     public override void Closed()
     {
         _closed = true;
+        _public?.Close();
+        Voice.Stop();
+        Ambient.Stop();
         _clock.Stop();
         _composer.Save();
         _map.Closed();
@@ -364,6 +392,7 @@ public sealed class PlayPage : PageView
         _pending = false;
         if (_closed) return;
         var v = _t.View;
+        _voice.Update(_t);
         var myGates = _t.Gates.Where(g => _t.Mine.Contains(g.SeatId)).Select(g => g.Id).ToHashSet();
         if ((_wasBusy && !_t.Busy) || myGates.Any(id => !_lastGates.Contains(id))) Shell.FlashIfInactive();
         _wasBusy = _t.Busy;
@@ -397,12 +426,38 @@ public sealed class PlayPage : PageView
         var denied = (_t as GuestTable)?.Guest is { Status: GuestStatus.Denied } g ? g.Reason : null;
         var showRecap = _host is not null && !_recapDismissed && _recapDays >= 2 && _t.View.Log.Count > 0;
         var timer = _panel is DeskPanel ? null : _t.Timer;
-        var sig = $"{timer?.EndsAt}|{_t.View.State.Paused}|{_t.Offline}|{_t.IsSpectator}|{denied}|{showRecap}|{_recapDays}|{string.Join(',', _host?.Joins.Select(j => j.ClientId) ?? [])}";
+        var holder = _t.Holder;
+        var split = _t.View.State.Split;
+        var sig = $"{split?.Seq}|{_reader}|{string.Join(',', _t.Mine)}|{holder}|{_t.Busy}|{timer?.EndsAt}|{_t.View.State.Paused}|{_t.Offline}|{_t.IsSpectator}|{denied}|{showRecap}|{_recapDays}|{string.Join(',', _host?.Joins.Select(j => j.ClientId) ?? [])}";
         if (sig == _bannerSig) return;
         _bannerSig = sig;
         _banner.Children.Clear();
         if (_t.View.State.Paused)
             _banner.Children.Add(Ui.Note(Ui.Row(Ui.Text("有人按了“暂停”。先歇一会儿，准备好了再继续，不用问是谁或为什么。").Grow(200), _t.IsSpectator ? null : Ui.Btn("继续", () => _t.Safety(SafetyKind.Resume), Look.Primary))));
+        if (holder is not null)
+        {
+            var mine = _t.Mine.Contains(holder);
+            var name = _t.View.State.Seats.Find(x => x.Id == holder)?.DisplayName ?? "";
+            var aiKp = _t.View.State.Seats.Find(x => x.Id == Seat.KpId)?.Control == SeatControl.Ai;
+            var text = !mine ? $"{name}喊了“等等”，先听听要说什么。" : !aiKp ? "已经向 KP 示意，等你说完再继续。" : _t.Busy ? "主持人正在停下，已经开始的掷骰会先做完。你可以先说。" : "主持人停下来了，请说。发出后会从这里接着讲。";
+            _banner.Children.Add(Ui.Note(Ui.Row(Ui.Text(text).Grow(200), mine || _t.IsKp ? Ui.Btn(mine ? "没事，继续" : "知道了", () => _t.Hold(mine ? holder : Seat.KpId, false)) : null)));
+        }
+        if (split is not null)
+        {
+            string Name(string id) => _t.View.State.Seats.Find(x => x.Id == id)?.DisplayName ?? id;
+            var here = _t.View.State.FocusGroup;
+            var mine = _t.IsKp || _t.Mine.Any(id => here?.Seats.Contains(id) == true);
+            _banner.Children.Add(Ui.Note(Ui.Col(2, Ui.Text($"分头行动　{Party.Describe(split, Name)}"), Ui.Muted(mine ? $"镜头在{here?.Title}。这里发生的事另一边看不到。" : $"{here?.Title}那边正在进行。你可以先写下打算，轮到你们时主持人会回应。"))));
+        }
+        if (_t.Shared)
+            _banner.Children.Add(Ui.Row(Ui.Muted("现在谁在看屏幕"), Ui.Select(_t.Mine.Select(id => new Option(id, _t.View.State.Seats.Find(x => x.Id == id)?.DisplayName ?? id)).Prepend(new("", "大家一起看")), _reader, id =>
+            {
+                _reader = id;
+                _opened.Clear();
+                _searchInput.Clear();
+                UpdateSearch();
+                Refresh();
+            }).Name("现在谁在看屏幕")));
         // 倒计时在哪一栏都看得见
         if (timer is not null) _banner.Children.Add(Ui.Row(Ui.Muted(timer.Title), DeskPanel.Left(timer, 18)));
         if (_t.IsSpectator) _banner.Children.Add(Ui.Note(Ui.Text("旁观中（仅看公开内容，不能操作）")));
@@ -431,7 +486,10 @@ public sealed class PlayPage : PageView
                 c.System == RuleSystem.Cpred && c.Rpg!.Stats.TryGetValue("幸运", out var luck) ? Bar("幸运", st.Luck, luck, "Accent") : null, // 联机时看不到队友的幸运上限
                 c.System == RuleSystem.Dnd5e ? Ui.Muted($"护甲等级 {c.Rpg!.Armor}{(st.Rpg?.TempHp > 0 ? $"　临时生命 {st.Rpg.TempHp}" : "")}", 12) : null,
                 flags.Length > 0 ? Ui.Text(flags, 12, color: "Danger") : null,
-                _host is not null && _t.IsKp && seat.Control == SeatControl.Ai ? Ui.Btn("让他们行动", () => _host.MateTurn(seat.Id), busy: "思考中…").Enabled(!_t.Busy) : null).Grow(110)));
+                Talker(s, seat) is { } me ? Ui.Btn("聊聊", () => PlayDialogs.Talk(_t, me, seat)).Name($"找{seat.DisplayName}聊聊").Enabled(!_t.Busy) : null,
+                // AI 主持的战斗里按顺序行动，不能插队；镜头不在这边的也先等一等
+                _host is not null && seat.Control == SeatControl.Ai && (_t.IsKp || (s.Combat is null && s.Events.Count > 0 && _host.Mates.Any(m => m.Id == seat.Id)))
+                    ? Ui.Btn("让他们行动", () => _host.MateTurn(seat.Id), busy: "思考中…").Enabled(!_t.Busy) : null).Grow(110)));
         }
         if (s.Combat is not { } f) return;
         _party.Children.Add(Ui.Box(Ui.Col(4, [Ui.Text($"战斗 第 {f.Round} 轮", 14, true),
@@ -458,6 +516,10 @@ public sealed class PlayPage : PageView
                 return Ui.Text($"{(i == f.Turn ? "▶ " : "　 ")}{x.Name}{num}{detail}", 13, i == f.Turn, i == f.Turn ? "Mark" : "Ink");
             })]), "Panel2", null, 12, 6));
     }
+
+    /// <summary>本机谁可以找这名 AI 同伴聊天；现在不行时为空</summary>
+    private Seat? Talker(GameState s, Seat mate) => mate.Control != SeatControl.Ai || s.Combat is not null || s.Events.Count == 0 ? null
+        : s.Seats.Find(x => x.Id != Seat.KpId && x.Character is not null && _t.Mine.Contains(x.Id) && s.Together(x.Id, mate.Id));
 
     private static Grid Bar(string label, int value, int max, string color)
     {
@@ -489,6 +551,13 @@ public sealed class PlayPage : PageView
             MapEvent m => m.Note is not null,
             ClockEvent c => c.Note.Length > 0,
             WallEvent => false,
+            // 旧事重新带进来时不逐条显示
+            MemoryEvent m => !m.Removed && m.Memory.EventId is { } from && events.Any(x => x.Id == from),
+            ConsequenceEvent => false,
+            StandingEvent t => t.Note.Length > 0,
+            PlaceEvent or RouteEvent => false,
+            TimeEvent or TravelEvent or DowntimeEvent or BaseEvent => AiCoc.Core.Data.Transcript.Plain(e, v.State.Seats).Length > 0,
+            RulingNoteEvent n => n.Fail.Length > 0,
             // 花费幸运后会再记一次，只显示后一次
             CheckEvent c => c.LuckSpent is > 0 || !checks[c.CheckId].Any(x => x.LuckSpent is > 0),
             _ => true,
@@ -497,7 +566,7 @@ public sealed class PlayPage : PageView
         var more = items.Count > _count;
         if (more) items = items[^_count..];
         bool CanPush(CheckEvent c) => c.SeatId is { } id && id != Seat.KpId && _t.Mine.Contains(id) && !c.Final && !c.Pushed && !c.Vis.IsKp && c.SkillName != "幸运" && checks[c.CheckId].Last().Id == c.Id && Rules.CanPush(c.Result) && !_t.Busy;
-        var next = items.Select(e => ($"{e.Id}|{(e is CheckEvent c && CanPush(c) ? _pushing == c.Id ? 2 : 1 : 0)}|{_opened.Contains(e.Id)}|{_t.IsKp}|{_highlightedId == e.Id}", Event: (GameEvent?)e)).ToList();
+        var next = items.Select(e => ($"{e.Id}|{(e is CheckEvent c && CanPush(c) ? _pushing == c.Id ? 2 : 1 : 0)}|{(e is RulingEvent r && v.State.Rulings.Contains(r) ? _t.Busy ? 2 : 1 : 0)}|{_opened.Contains(e.Id)}|{_reader}|{_t.IsKp}|{_highlightedId == e.Id}", Event: (GameEvent?)e)).ToList();
         if (more) next.Insert(0, ("more", null));
 
         // 只重建从第一处不同开始的部分
@@ -590,7 +659,8 @@ public sealed class PlayPage : PageView
         string Who(string id) => s.Seats.Find(x => x.Id == id)?.DisplayName ?? id;
         var only = string.Join('、', ev.Vis.Seats.Select(Who));
         // 共用屏幕时，私密内容要由本人点开
-        var shared = !_t.IsKp && _t.Mine.Count(x => x != Seat.KpId) > 1 && !ev.Vis.IsPublic && !ev.Vis.IsKp;
+        // 每个本机角色都看得到的不用遮
+        var shared = _t.Shared && !ev.Vis.IsPublic && !ev.Vis.IsKp && !_t.Mine.All(ev.Vis.CanSee) && !(_reader.Length > 0 && ev.Vis.CanSee(_reader));
         if (shared && !_opened.Contains(ev.Id))
             return Ui.Note(Ui.Row(Ui.Text($"有一条只给 {only} 的内容").Grow(160), Ui.Btn("我是本人，查看", () => Reveal(ev.Id, true))));
 
@@ -614,12 +684,28 @@ public sealed class PlayPage : PageView
             DrawEvent e => Small(e.Text.Length == 0 ? Ui.Text(Desk.Text(e), 13) : Ui.Row(Ui.Muted(e.Title), Ui.Text(e.Text, 15, true), e.Roll is { } r ? Ui.Muted($"{r.Expr} = {r.Total}", 12) : Ui.Muted($"剩 {e.Left} 张{(e.Shuffled ? "，刚重新洗过" : "")}", 12))),
             SafetyEvent e => Small(Ui.Text(e.Kind switch { SafetyKind.Pause => "安全牌：暂停", SafetyKind.Resume => "继续游戏", SafetyKind.Skip => "安全牌：跳过这一段", _ => "安全牌：淡化这一段" }, 13)),
             VoteEvent e => Small(Ui.Text(Desk.Text(e), 13)),
+            RulingEvent e => RulingCard(e, s),
+            RulingNoteEvent e => Small(Ui.Text($"失败的后果：{e.Fail}", 13)),
+            RulingAnswerEvent e => Small(Ui.Text($"{Who(e.SeatId)}{Rulings.Text(e, Who)}", 13)),
+            MemoryEvent e => Small(Ui.Text($"记住了　{Memories.Line(e.Memory)}", 13)),
+            TimeEvent or TravelEvent or DowntimeEvent or BaseEvent => Small(Ui.Text(AiCoc.Core.Data.Transcript.Plain(ev, s.Seats), 13)),
+            PropEvent e => Small(Ui.Text(AiCoc.Core.Data.Transcript.Plain(e, s.Seats), 13)),
+            BoostEvent e => Small(Ui.Text(AiCoc.Core.Data.Transcript.Plain(e, s.Seats), 13)),
+            StandingEvent e => Small(Ui.Text(e.Note, 13)),
+            SplitEvent e => Small(Ui.Text(e.Note, 13)),
+            HouseRuleEvent e => Small(Ui.Text($"{(e.Removed ? "不再使用的桌规" : "桌规")}：{e.Text}", 13)),
             ClueEvent e => Ui.Note(Ui.Col(2, Ui.Text($"发现线索　{e.Title}", 14, true), Ui.Text(e.Text).Story())),
             HandoutEvent e => HandoutCard(e),
             SceneEvent e => SceneLine(e),
             CombatEvent e => Small(Ui.Text(!string.IsNullOrEmpty(e.Note) ? e.Note : e.Combat is { } c ? $"战斗第 {c.Round} 轮，轮到 {c.Order[c.Turn].Name}" : "战斗结束", 13)),
             _ => Small(Ui.Text("", 13)),
         };
+        // 刚掷出的骰子滚几下，各设备收到时一起看到
+        if (ev.Seq > _opening && ev.Vis.IsPublic && ev is RollEvent or CheckEvent { LuckSpent: null } or TestEvent && !_rolled.Contains(ev.Id))
+        {
+            _rolled.Add(ev.Id);
+            body = DiceShow.Roll(body, ev is CheckEvent ? 100 : ev is RollEvent ro ? Math.Max(6, ro.Result.Total) : 20);
+        }
         if (!ev.Vis.IsPublic && ev is not MapEvent)
             body = Ui.Col(4, body, Ui.Row(Ui.Text(ev.Vis.IsKp ? "仅 KP 可见" : $"仅 {only} 可见", 12, color: "Mark"), shared ? Ui.Btn("收起", () => Reveal(ev.Id, false)) : null));
 
@@ -632,6 +718,12 @@ public sealed class PlayPage : PageView
                 Clipboard.SetText(copyText);
                 Shell.Toast("已复制");
                 return Task.CompletedTask;
+            }));
+        // 只有自己这边知道的见闻，可以决定告诉大家
+        if (!_t.IsSpectator && !ev.Vis.IsPublic && ev is ClueEvent or HandoutEvent or MessageEvent { Channel: not Channel.Ooc } && _t.Mine.FirstOrDefault(id => id != Seat.KpId && ev.Vis.Seats.Contains(id)) is { } teller && !ev.Vis.IsKp && !ev.Vis.IsPublic)
+            actions.Children.Add(Ui.IconBtn(Icon.Megaphone24, "告诉大家", async () =>
+            {
+                if (await Shell.Confirm("告诉大家？", s.Split is null ? "其他人会看到这条内容，说出去就收不回来了。" : "身边的人会看到这条内容，说出去就收不回来了。", "告诉大家")) await _t.Share(_reader.Length > 0 && ev.Vis.CanSee(_reader) ? _reader : teller, ev.Id);
             }));
         if (_host is not null)
         {
@@ -655,6 +747,27 @@ public sealed class PlayPage : PageView
         if (_highlightedId == ev.Id)
             return new Border { Child = g, BorderThickness = new(2), CornerRadius = new(8), Padding = new(2) }.Res(Border.BorderBrushProperty, "Mark");
         return g;
+    }
+
+    private Border RulingCard(RulingEvent e, GameState s)
+    {
+        var name = s.Seats.Find(x => x.Id == e.SeatId)?.DisplayName ?? "";
+        var open = s.Rulings.Contains(e);
+        var mine = open && _t.Mine.Contains(e.SeatId);
+        Task Answer(RulingChoice c, string? helper = null) => _t.AnswerRuling(e.SeatId, e.RulingId, c, helper);
+        var others = Core.Engine.Actions.Investigators(s).Where(x => x.Id != e.SeatId && s.Together(e.SeatId, x.Id)).ToList();
+        var box = Ui.Box(Ui.Col(6,
+            Ui.Text($"{name}的打算　{e.Goal}", 14, true),
+            e.Check.Length > 0 ? Ui.Text($"检定：{e.Check}", 14) : Ui.Muted("不用掷骰"),
+            e.Risk.Length > 0 ? Ui.Text($"可能的代价：{e.Risk}", 14) : null,
+            mine ? Ui.Row(
+                Ui.Btn("照做", () => Answer(RulingChoice.Do), Look.Primary).Enabled(!_t.Busy),
+                others.Count > 0 ? Ui.Btn("找人帮忙", () => PlayDialogs.Helper(others, id => Answer(RulingChoice.Help, id))).Enabled(!_t.Busy) : null,
+                Ui.Btn("不做了", () => Answer(RulingChoice.Drop)).Enabled(!_t.Busy)) : null,
+            mine ? Ui.Muted("也可以在下面写别的行动，直接改主意。", 12) : open ? Ui.Muted($"等待{name}决定", 12) : null,
+            _host is not null && !open ? Ui.Row(Ui.Btn("记成桌规", () => PlayDialogs.HouseRule(_host, null, $"{e.Goal}：{(e.Check.Length > 0 ? e.Check : "不用掷骰")}{(e.Risk.Length > 0 ? $"，代价是{e.Risk}" : "")}"))) : null), line: open ? "Accent" : "Line");
+        if (mine) box.BorderThickness = new(2);
+        return box;
     }
 
     private static UIElement HandoutCard(HandoutEvent h)
@@ -744,6 +857,8 @@ internal sealed class Composer
     private readonly UiButton _send;
     private readonly Flow _dice;
     private string _seat = "", _mode = "", _to = "public", _sig = "";
+    /// <summary>只说给这些座位听</summary>
+    private List<string> _whisper = [];
     private bool _secret;
     private readonly DispatcherTimer _save = new() { Interval = TimeSpan.FromSeconds(1) };
     private Unsent? _saved;
@@ -774,7 +889,7 @@ internal sealed class Composer
         _send.Click += async (_, _) => await Send();
         var expr = Ui.Input("1D6", _ => { }, max: 100).Name("骰子表达式");
         expr.Width = 110;
-        _dice = Ui.Row([.. new[] { "1D100", "1D20", "1D10", "1D8", "1D6", "1D4", "1D3" }.Select(x => Ui.Btn(x, () => _t.Roll(x))), expr, Ui.Btn("掷", () => _t.Roll(expr.Text))]);
+        _dice = Ui.Row([.. new[] { "1D100", "1D20", "1D10", "1D8", "1D6", "1D4", "1D3" }.Select(x => Ui.Btn(x, () => _t.Roll(x, Me(_t.View.State)?.Id))), expr, Ui.Btn("掷", () => _t.Roll(expr.Text, Me(_t.View.State)?.Id))]);
         _dice.Visibility = Visibility.Collapsed;
         _pins.Visibility = Visibility.Collapsed;
         _ideas.Visibility = Visibility.Collapsed;
@@ -787,9 +902,10 @@ internal sealed class Composer
     // ---------- 没发出的内容 ----------
 
     private Unsent? Now() => _text.Text.Trim().Length == 0 ? null
-        : new(_text.Text) { Seat = _seat, Mode = Enum.TryParse<Channel>(_mode, out var m) ? m : null, To = _to, Npc = _npc.Text, Secret = _secret };
+        : new(_text.Text) { Seat = _seat, Mode = Enum.TryParse<Channel>(_mode, out var m) ? m : null, To = _to, Npc = _npc.Text, Secret = _secret, Whisper = _whisper.Count > 0 ? [.. _whisper] : null };
     private void Put(Unsent u)
     {
+        _whisper = [.. u.Whisper ?? []];
         (_seat, _mode, _to, _secret, _npc.Text, _text.Text) = (u.Seat, u.Mode?.ToString() ?? "", u.To, u.Secret, u.Npc, u.Text);
         _sig = "";
         _text.CaretIndex = _text.Text.Length;
@@ -820,11 +936,16 @@ internal sealed class Composer
     public void TakeBack(MessageEvent e)
     {
         var rest = _text.Text.Trim();
+        var others = e.By == Seat.KpId || e.Vis.IsKp ? [] : e.Vis.Seats.Where(x => x != e.By).ToList();
+        // 分头行动时说给自己这组听的，不算私密
+        var ours = _t.View.State.GroupOf(e.By) is { } g && g.Seats.Count == e.Vis.Seats.Count && g.Seats.All(e.Vis.Seats.Contains);
+        if (ours) others = [];
         var to = e.Vis.IsPublic ? rest.Length > 0 ? _to : "public" : e.Vis.Seats is [var one] ? one : "kp";
         Put(new(rest.Length > 0 ? $"{e.Text}\n{rest}" : e.Text)
         {
             Seat = e.By, Mode = e.Channel, To = e.By == Seat.KpId ? to : _to, Npc = e.Channel == Channel.Npc ? e.Speaker : _npc.Text,
-            Secret = e.By == Seat.KpId ? _secret : !e.Vis.IsPublic || (rest.Length > 0 && _secret),
+            Secret = e.By == Seat.KpId ? _secret : (!e.Vis.IsPublic && !ours && e.Vis.Seats.Count == 1) || (rest.Length > 0 && _secret),
+            Whisper = others.Count > 0 ? others : null,
         });
         Update(_t.View);
         _text.Focus();
@@ -835,7 +956,7 @@ internal sealed class Composer
     {
         if (_send is null) return;
         var me = Me(_t.View.State);
-        _send.IsEnabled = me is not null && _text.Text.Trim().Length > 0 && (!_t.Busy || me.Id == Seat.KpId);
+        _send.IsEnabled = me is not null && _text.Text.Trim().Length > 0 && (!_t.Busy || me.Id == Seat.KpId || _t.Holder == me.Id);
     }
 
     public void Update(View v)
@@ -848,8 +969,8 @@ internal sealed class Composer
         var mates = _host?.Mates.Count ?? 0;
         var combatAi = _host?.CurrentCombatAiMate(s);
         var pinList = me?.Character is { } mc ? _t.PinnedSkills(mc.Id) : [];
-        var ideas = me is null ? [] : _host?.IdeasFor(me.Id) ?? [];
-        var sig = $"{me?.Id}|{_t.IsSpectator}|{string.Join(',', _t.ReadySeats)}|{string.Join(',', _t.ReadyTargets)}|{_mode}|{string.Join(',', s.Seats.Select(x => x.Id + x.DisplayName + x.Control))}|{_t.Busy}|{last is null}|{last?.By}|{mates}|{combatAi?.Id}|{s.Combat is not null}|{_host?.CanRewrite}|{_host?.TurnHasMechanics}|{string.Join(',', pinList)}|{_host?.Pondering}|{string.Join('\n', ideas)}";
+        var ideas = me is null ? [] : _t.IdeasFor(me.Id);
+        var sig = $"{me?.Id}|{_t.IsSpectator}|{string.Join(',', _t.Stances)}|{_t.Holder}|{string.Join(',', _t.ReadyTargets)}|{_mode}|{string.Join(',', s.Seats.Select(x => x.Id + x.DisplayName + x.Control))}|{_t.Busy}|{last is null}|{last?.By}|{mates}|{combatAi?.Id}|{s.Combat is not null}|{_host?.CanRewrite}|{_host?.TurnHasMechanics}|{string.Join(',', pinList)}|{_t.CanPonder}|{Program.Services.Prefs.Read}|{_secret}|{string.Join(',', _whisper)}|{_t.Pondering}|{string.Join('\n', ideas)}";
         if (sig == _sig) return;
         _sig = sig;
         _pins.Children.Clear();
@@ -910,21 +1031,39 @@ internal sealed class Composer
                 _to = x;
                 Later();
             }).Name("谁能看到"));
-        if (!kp && _mode != "Ooc") Add(Ui.Check("只让 KP 知道", _secret, x =>
+        if (!kp && _mode != "Ooc")
         {
-            _secret = x;
-            Later();
-        }));
+            Add(Ui.Check("只让 KP 知道", _secret, x =>
+            {
+                _secret = x;
+                if (x) _whisper = [];
+                Later();
+                Update(_t.View);
+            }));
+            var others = Core.Engine.Actions.Investigators(s).Where(x => x.Id != me.Id).ToList();
+            var missing = _whisper.Any(id => others.All(x => x.Id != id));
+            if (others.Count > 0 || missing)
+                Add(Hint(Ui.Btn(missing ? "请重选收信人" : _whisper.Count > 0 ? $"悄悄告诉 {string.Join('、', others.Where(x => _whisper.Contains(x.Id)).Select(x => x.DisplayName))} ✓" : "递纸条", () => PlayDialogs.Whisper(others, _whisper, picked =>
+                {
+                    (_whisper, _secret) = ([.. picked], false);
+                    Later();
+                    Update(_t.View);
+                }), _whisper.Count > 0 ? Look.Primary : Look.Secondary), "只说给选中的人听。KP 始终看得到"));
+        }
         Add(Ui.Btn("骰子", () => { _dice.Visibility = _dice.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible; }));
         Add(Safety());
+        if (!kp && _t.Holder is null && (_t.Busy ? aiKp : !aiKp))
+            Add(Hint(Ui.Btn(aiKp ? "等等" : "我要插话", () => _t.Hold(me.Id, true), icon: Icon.HandRight24), aiKp ? "让主持人在下一个动作前停下，听你说完再继续。已经掷出的骰子不变" : "向 KP 示意你有话要说"));
+        Add(Hint(Ui.Btn("说话输入", Dictate, icon: Icon.Mic24), "用 Windows 自带的语音输入，转成文字后先放进输入框，改好再发"));
+        if (Program.Services.Prefs.Read) Add(Hint(Ui.Btn("别读了", Voice.Stop, icon: Icon.SpeakerMute24), "停下正在朗读的内容，之后的新内容照常朗读"));
         if (_t.Busy)
         {
             if (_host is not null) Add(Ui.Btn("停止", _host.Stop, Look.Danger, Icon.Stop24));
             return;
         }
-        if (_host is not null && !kp && me.Character is not null && last is not null && !_host.Pondering && ideas.Count == 0)
+        if (_t.CanPonder && !kp && me.Character is not null && last is not null && !_t.Pondering && ideas.Count == 0)
         {
-            var ponder = Ui.Btn("行动灵感", () => _host.Ponder(me.Id), icon: Icon.Lightbulb24);
+            var ponder = Ui.Btn("行动灵感", () => _t.Ponder(me.Id), icon: Icon.Lightbulb24);
             ponder.ToolTip = "不知道做什么？让 AI 按你的角色知道的事给几个方向，选中后还可以修改";
             Add(ponder);
         }
@@ -946,12 +1085,19 @@ internal sealed class Composer
             if (!kp && targets.Count >= 2)
             {
                 var readySet = _t.ReadySeats.ToHashSet();
-                var isReady = readySet.Contains(me.Id);
+                Stance? stance = _t.Stances.TryGetValue(me.Id, out var told) ? told : null;
                 var count = targets.Count(readySet.Contains);
                 var waiting = s.Seats.Where(x => targets.Contains(x.Id) && !readySet.Contains(x.Id)).Select(x => x.DisplayName).ToList();
-                Add(Ui.Btn(isReady ? "已说完 ✓" : "我说完了", () => _t.SetReady(me.Id, !isReady), isReady ? Look.Primary : Look.Secondary));
+                UiButton Say(Stance v, string label, string done, string tip) =>
+                    Hint(Ui.Btn(stance == v ? done : label, () => _t.SetStance(me.Id, stance == v ? null : v), stance == v ? Look.Primary : Look.Secondary), tip);
+                Add(Say(Stance.Done, "我说完了", "已说完 ✓", "所有人都说完或让过后，KP 会自动继续"));
+                Add(Say(Stance.Pass, "这轮让过", "已让过 ✓", "这轮不行动，主持人不会追着问你"));
+                Add(Say(Stance.More, "还要补充", "等我补充 ✓", "请大家先等等你"));
+                Add(Hint(Ui.Btn("请人发言", () => PlayDialogs.Invite(_t, me.Id)), "请主持人找机会问问某人，不显示是谁提的"));
                 var progress = Ui.Muted($"已准备 {count}/{targets.Count}", 12);
                 if (waiting.Count > 0) progress.ToolTip = $"等待：{string.Join("、", waiting)}";
+                var more = s.Seats.Where(y => y.Id != me.Id && _t.Stances.GetValueOrDefault(y.Id) == Stance.More && _t.Stances.ContainsKey(y.Id)).Select(y => y.DisplayName).ToList();
+                if (more.Count > 0) progress.Text += $"，{string.Join("、", more)}还要补充";
                 Add(progress);
                 if (_host is not null)
                 {
@@ -972,6 +1118,27 @@ internal sealed class Composer
         }
     }
 
+    private async Task Dictate()
+    {
+        const string told = "voiceNotice";
+        if (!Program.Services.Store.Setting<bool>(told))
+        {
+            if (!await Shell.Current.Confirm("使用 Windows 语音输入", "会打开系统自带的语音输入（与按 Win+H 相同）。声音由 Windows 处理，可能会联网发送给微软；D101 只收到转好的文字，不保存录音。", "知道了，打开")) return;
+            Program.Services.Store.SetSetting(told, true);
+        }
+        // 开口说话时先安静下来
+        Voice.Stop();
+        _text.Focus();
+        Voice.Dictate();
+    }
+
+    /// <summary>只加提示，读屏软件读到的仍是按钮上的字。</summary>
+    private static UiButton Hint(UiButton b, string text)
+    {
+        b.ToolTip = text;
+        return b;
+    }
+
     /// <summary>始终可以按，生成中也一样。</summary>
     private UiButton Safety()
     {
@@ -983,12 +1150,12 @@ internal sealed class Composer
     private void ShowIdeas(IReadOnlyList<string> ideas)
     {
         _ideas.Children.Clear();
-        _ideas.Visibility = _host is not null && (_host.Pondering || ideas.Count > 0) ? Visibility.Visible : Visibility.Collapsed;
-        if (_host is null || _ideas.Visibility != Visibility.Visible) return;
-        if (_host.Pondering)
+        _ideas.Visibility = _t.Pondering || ideas.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (_ideas.Visibility != Visibility.Visible) return;
+        if (_t.Pondering)
         {
             _ideas.Children.Add(Ui.Muted("正在想几个方向，你可以照常输入…", 12));
-            _ideas.Children.Add(Ui.Btn("不用想了", _host.StopPondering));
+            _ideas.Children.Add(Ui.Btn("不用想了", _t.StopPondering));
             return;
         }
         _ideas.Children.Add(Ui.Muted("可以试试：", 12));
@@ -999,8 +1166,9 @@ internal sealed class Composer
             _ideas.Children.Add(b);
         }
         if (_t.Busy) return;
-        _ideas.Children.Add(Ui.Btn("换一批", () => Me(_t.View.State) is { } me ? _host.Ponder(me.Id) : Task.CompletedTask, icon: Icon.ArrowClockwise24));
-        _ideas.Children.Add(Ui.Btn("收起", _host.ClearIdeas));
+        if ((_t as GuestTable)?.Guest.Ideas.Left != 0)
+            _ideas.Children.Add(Ui.Btn("换一批", () => Me(_t.View.State) is { } me ? _t.Ponder(me.Id) : Task.CompletedTask, icon: Icon.ArrowClockwise24));
+        _ideas.Children.Add(Ui.Btn("收起", _t.ClearIdeas));
     }
 
     /// <summary>把建议放进输入框，不直接发送。已经写了内容时接在后面。</summary>
@@ -1020,11 +1188,14 @@ internal sealed class Composer
         if (Me(_t.View.State) is not { } me) return;
         var text = _text.Text.Trim();
         var mode = Enum.Parse<Channel>(_mode);
+        if (me.Id != Seat.KpId && _whisper.Count > 0 && (mode == Channel.Ooc || _whisper.Any(id => id == me.Id || !_t.View.State.Seats.Any(x => x.Id == id && x.Character is not null))))
+            throw new CocException("纸条不能作为场外发言公开。请切回说话或行动，重新选择收信人或取消递纸条。");
+        Voice.Stop();
         _text.Text = "";
         _onSend();
         var ok = await Ui.Attempt(() =>
         {
-            if (me.Id != Seat.KpId || _host is null) return _t.Say(me.Id, mode, text, _secret && mode != Channel.Ooc);
+            if (me.Id != Seat.KpId || _host is null) return _t.Say(me.Id, mode, text, _secret && mode != Channel.Ooc, mode == Channel.Ooc ? null : _whisper.ToList());
             var vis = _to switch { "public" => Vis.Public, "kp" => Vis.Kp, _ => Vis.For(_to) };
             return mode switch
             {

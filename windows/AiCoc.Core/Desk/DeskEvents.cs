@@ -7,6 +7,10 @@ public sealed record GameClock(string Id, string Title, int Size, int Filled)
 {
     /// <summary>战斗每过一轮自动推进几格</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public int EachRound { get; init; }
+    /// <summary>每换一次场景自动推进几格，用于没人去管的事</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public int EachScene { get; init; }
+    /// <summary>故事里每过一天自动推进几格</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public int EachDay { get; init; }
     [JsonIgnore] public bool Full => Filled >= Size;
     public GameClock Add(int by) => this with { Filled = Math.Clamp(Filled + by, 0, Size) };
 }
@@ -78,7 +82,7 @@ public static class Desk
     public const int MaxPins = 200, WallWidth = 4000, WallHeight = 3000;
 
     /// <summary>不影响剧情的事件：撤回时保留，“换个说法”时跳过。</summary>
-    public static bool Aside(GameEvent e) => e is WallEvent or VoteEvent or SafetyEvent;
+    public static bool Aside(GameEvent e) => e is WallEvent or VoteEvent or SafetyEvent or HouseRuleEvent or MemoryEvent;
 
     /// <summary>上次洗牌之后抽出的牌。</summary>
     public static List<string> Drawn(IEnumerable<GameEvent> live, string tableId)
@@ -108,7 +112,8 @@ public static class Desk
     public static List<GameEvent> Kept(IReadOnlyList<GameEvent> live, int from)
     {
         var sources = live.Where(e => e.Seq < from).Select(e => e switch { ClueEvent c => c.ClueId, HandoutEvent h => h.HandoutId, _ => "" }).ToHashSet();
-        return [.. live.Where(e => e.Seq >= from && Aside(e) && (e is not WallEvent { Pin.Ref: { } id } || sources.Contains(id)))];
+        // 回忆随剧情撤回，但真人删掉的不能因此又冒出来
+        return [.. live.Where(e => e.Seq >= from && Aside(e) && e is not MemoryEvent { Removed: false } && (e is not WallEvent { Pin.Ref: { } id } || sources.Contains(id)))];
     }
 
     public static string Name(SafetyKind k) => k switch { SafetyKind.Pause => "暂停", SafetyKind.Resume => "继续", SafetyKind.Skip => "跳过", _ => "淡化" };

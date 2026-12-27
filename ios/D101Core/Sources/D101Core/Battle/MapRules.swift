@@ -49,23 +49,34 @@ public enum MapRules {
     /// 当前地图的文字说明。传入玩家视角的地图时，自然只含玩家知道的内容。
     public static func describe(_ s: MapState, kp: Bool) -> String {
         let m = s.map
-        let grid = MapGrid(m)
+        let grid = s.grid()
+        let people = s.tokens.filter { $0.prop == nil }
+        let props = s.tokens.filter { $0.prop != nil }
         let unit = m.unit.isEmpty ? "格" : m.unit
         var lines = ["地图《\(m.title)》：\(m.width)×\(m.height) 格，每格 \(Backpack.number(m.cellSize)) \(unit)，左上角 A1，右下角 \(Cell(m.width - 1, m.height - 1))"]
         if !m.areas.isEmpty {
             lines.append("区域：" + m.areas.map { "\($0.name) \($0.from)–\($0.to)" }.joined(separator: "；"))
         }
-        if !s.tokens.isEmpty {
-            let list = s.tokens.prefix(30).map { t -> String in
+        if m.dark { lines.append("一片漆黑，只有光源照到的地方和身边一格看得清") }
+        if !people.isEmpty {
+            let list = people.prefix(30).map { t -> String in
                 let size = t.side > 1 ? "（占 \(t.side)×\(t.side)）" : ""
-                return "\(t.name) \(t.at)\(size)\(kp && t.hidden ? "（隐藏）" : "")"
+                let light = t.light.map { $0 > 0 ? "（光照 \($0) 格）" : "" } ?? ""
+                return "\(t.name) \(t.at)\(size)\(light)\(kp && t.hidden ? "（隐藏）" : "")"
             }
             lines.append("棋子：" + list.joined(separator: "；"))
         }
+        if !props.isEmpty {
+            let list = props.prefix(30).map { t -> String in
+                let about = propText(t)
+                return "\(t.name) \(t.at)\(about.isEmpty ? "" : "（\(about)）")\(kp && t.hidden ? "（玩家还没发现）" : "")"
+            }
+            lines.append("物件：" + list.joined(separator: "；"))
+        }
         // 只列角色与其他棋子的距离，全部两两列出太长。排序要稳定，各端才一致
         var pairs: [(order: Int, far: Int, a: MapToken, b: MapToken)] = []
-        for a in s.tokens where a.seatId != nil {
-            for b in s.tokens where b.seatId == nil {
+        for a in people where a.seatId != nil {
+            for b in people where b.seatId == nil {
                 pairs.append((pairs.count, MapGrid.distance(a.at, b.at, a.side, b.side), a, b))
             }
         }
@@ -84,6 +95,21 @@ public enum MapRules {
             lines.append("标注：" + list.joined(separator: "；"))
         }
         return lines.joined(separator: "\n")
+    }
+
+    /// 物件的状态、挡不挡路和光照
+    public static func propText(_ t: MapToken) -> String {
+        var out: [String] = []
+        if let p = t.prop {
+            if !p.state.isEmpty { out.append(p.state) }
+            switch p.block {
+            case .clear: break
+            case .move: out.append("挡路")
+            case .sight: out.append("挡住路和视线")
+            }
+        }
+        if let n = t.light, n > 0 { out.append("照亮 \(n) 格") }
+        return out.joined(separator: "，")
     }
 
     public static func sees(_ grid: MapGrid, _ a: MapToken, _ b: MapToken) -> Bool {

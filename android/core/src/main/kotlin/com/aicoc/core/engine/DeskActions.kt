@@ -15,10 +15,10 @@ internal object DeskActions {
         else -> wall(ctx, a)
     }
 
-    private fun fraction(c: GameClock) = "${c.filled}/${c.size}${if (c.full) "，已满" else ""}"
+    fun fraction(c: GameClock) = "${c.filled}/${c.size}${if (c.full) "，已满" else ""}"
     private fun vis(kp: Boolean) = if (kp) Visibility.Kp else Visibility.Public
 
-    private suspend fun clock(ctx: ActionContext, a: Args): String {
+    suspend fun clock(ctx: ActionContext, a: Args): String {
         val action = a.choice("action", "", "start", "advance", "edit", "remove")
         val title = a.str("title").trim()
         if (title.length !in 1..60) throw CocException("进度钟的名字应为 1–60 字")
@@ -28,7 +28,7 @@ internal object DeskActions {
             if (action == "start") {
                 if (old != null) throw CocException("已经有叫“$title”的进度钟，用 advance 推进")
                 if (s.clocks.size >= 30) throw CocException("进度钟太多了，先移除用不到的")
-                val made = GameClock(newId(), title, a.int("size", 2, 24, 6), 0).add(a.int("by", 0, 24, 0)).copy(eachRound = a.int("each_round", 0, 24, 0))
+                val made = GameClock(newId(), title, a.int("size", 2, 24, 6), 0).add(a.int("by", 0, 24, 0)).copy(eachRound = a.int("each_round", 0, 24, 0), eachScene = a.int("each_scene", 0, 24, 0), eachDay = a.int("each_day", 0, 24, 0))
                 text = "进度钟“$title”开始，${fraction(made)}"
                 return@update listOf(ClockEvent(made, note = text, vis = vis(a.bool("hidden"))))
             }
@@ -40,7 +40,7 @@ internal object DeskActions {
             }
             val vis = if (a.has("hidden")) vis(a.bool("hidden")) else old.vis
             var next = if (action == "advance") clock.add(a.int("by", -24, 24, 1)) else clock
-            next = next.copy(size = a.int("size", 2, 24, next.size), eachRound = a.int("each_round", 0, 24, next.eachRound)).add(0)
+            next = next.copy(size = a.int("size", 2, 24, next.size), eachRound = a.int("each_round", 0, 24, next.eachRound), eachScene = a.int("each_scene", 0, 24, next.eachScene), eachDay = a.int("each_day", 0, 24, next.eachDay)).add(0)
             text = "“${clock.title}”${if (next.filled == clock.filled) "现在" else if (next.filled > clock.filled) "推进到" else "退回到"} ${fraction(next)}"
             if (next == clock && vis == old.vis) return@update emptyList()
             // 由公开改为只给 KP：先让玩家那边的消失

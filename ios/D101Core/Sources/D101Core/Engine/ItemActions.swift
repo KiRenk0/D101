@@ -48,6 +48,8 @@ enum ItemActions {
         try await ctx.update { (s: GameState) throws -> [GameEvent] in
             guard let st = s.status[who.id] else { throw CocError("\(me)已经离场") }
             let held = st.held
+            // 公共物品的清单人人看得到，分头时改动会让另一组知道这边的事
+            if s.split != nil && ["stash", "take", "discard"].contains(action) { throw CocError("分头行动时不能动公共物品，会合后再整理") }
             func mine(_ list: [BagItem], _ note: String, vis: Visibility = .public) -> GameEvent {
                 GameEvent.status(seatId: who.id, set: StatusPatch().carrying(st, list), note: note, vis: vis)
             }
@@ -71,6 +73,7 @@ enum ItemActions {
 
             case "give":
                 guard let to, let other = s.status[to.id] else { throw CocError("对方已经离场") }
+                if !s.together(who.id, to.id) { throw CocError("\(to.displayName)不在这里，会合后才能转交") }
                 let r = try Backpack.take(held, id: try Backpack.find(held, text).id, count: count)
                 let theirs = try Backpack.put(other.held, r.taken)
                 let vis: Visibility = secret ? .seats([who.id, to.id]) : .public

@@ -152,6 +152,9 @@ abstract class Screen(val app: AppModel) {
     open val subtitle: String? get() = null
     open val root: Root? get() = null
 
+    /** 不要标题栏，内容占满整个屏幕 */
+    open val bare: Boolean get() = false
+
     /** 提示条与标题栏的距离，用来让开页面顶部的标签 */
     open val messageGap: Dp get() = 0.dp
 
@@ -323,6 +326,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     val picked = Slot<List<Uri>>()
     val savedTo = Slot<Uri?>()
     val scanned = Slot<String?>()
+    val dictated = Slot<String?>()
 
     class Slot<T> {
         private var waiting: CompletableDeferred<T>? = null
@@ -341,6 +345,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         fun pick(multiple: Boolean, mime: String)
         fun save(name: String)
         fun scan()
+        fun dictate() {}
     }
 
     private fun need() = launcher ?: throw CocException("界面还没有准备好，请再试一次")
@@ -367,6 +372,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     var requestNotifyPermission: (() -> Unit)? = null
 
     suspend fun scan(): String? = scanned.await { need().scan() }
+    suspend fun dictate(): String? = dictated.await { need().dictate() }
 
     /** 从微信、QQ 或文件管理器打开/分享文件。 */
     fun importIncomingUri(uri: Uri) {
@@ -457,6 +463,10 @@ class MainActivity : ComponentActivity() {
     private val saveMd = registerForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { app.savedTo.complete(it) }
     private val saveHtml = registerForActivityResult(ActivityResultContracts.CreateDocument("text/html")) { app.savedTo.complete(it) }
     private val scan = registerForActivityResult(ScanContract()) { app.scanned.complete(it.contents) }
+    private val speech = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val spoken = if (res.resultCode == RESULT_OK) res.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull() else null
+        app.dictated.complete(spoken)
+    }
     private val notifyPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
     private var askedNotify = false
 
@@ -482,6 +492,19 @@ class MainActivity : ComponentActivity() {
             override fun scan() = this@MainActivity.scan.launch(
                 ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt("对准房主屏幕上的二维码").setBeepEnabled(false).setOrientationLocked(false),
             )
+            override fun dictate() {
+                val intent = Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "zh-CN")
+                    putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "说出你想发出的内容")
+                }
+                try {
+                    this@MainActivity.speech.launch(intent)
+                } catch (_: android.content.ActivityNotFoundException) {
+                    app.dictated.complete(null)
+                    app.say("这台设备没有可用的语音识别")
+                }
+            }
         }
         if (savedInstanceState == null) handleIntent(intent)
         setContent {
@@ -597,7 +620,7 @@ private fun Page(app: AppModel, s: Screen, wide: Boolean) {
     Scaffold(
         Modifier.imePadding(),
         topBar = {
-            TopAppBar(
+            if (!s.bare) TopAppBar(
                 title = {
                     Column {
                         Text(s.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLargeEmphasized)

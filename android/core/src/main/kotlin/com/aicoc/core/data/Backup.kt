@@ -235,6 +235,7 @@ object Backup {
         var copied = 0
         var skipped = 0
         return store.transaction {
+            val cardId = mutableMapOf<String, String>()
             for (row in data.characters) {
                 val c = row.character.copy(id = row.id)
                 val old = store.character(c.id)
@@ -242,7 +243,9 @@ object Backup {
                     store.save(c, row.updatedAt)
                     added++
                 } else if (onlyMissing || old == c) skipped++ else {
-                    store.save(c.copy(id = newId(), name = "${c.name}（导入）".take(60)), row.updatedAt)
+                    val id = newId()
+                    cardId[c.id] = id
+                    store.save(c.copy(id = id, name = "${c.name}（导入）".take(60)), row.updatedAt)
                     copied++
                 }
             }
@@ -260,7 +263,9 @@ object Backup {
                 }
             }
             val campId = mutableMapOf<String, String>()
-            for (c in data.campaigns.asReversed()) {
+            for (raw in data.campaigns.asReversed()) {
+                // 换了编号的角色，新旧编号都算在场：旧存档里仍是旧编号
+                val c = if (cardId.isEmpty()) raw else raw.copy(memories = raw.memories?.map { m -> m.copy(who = m.who + m.who.mapNotNull(cardId::get)) })
                 val old = store.campaign(c.id)
                 if (old == null) {
                     store.save(c, c.updatedAt)
